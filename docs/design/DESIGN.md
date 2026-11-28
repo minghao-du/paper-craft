@@ -32,7 +32,7 @@ Every workflow stage is executed by a skill. A stage identifies the professional
 }
 ```
 
-The Orchestrator starts a fresh specialist agent through the platform adapter, loading `skills/<target>/SKILL.md` with the task input envelope. Fixed helper operations remain part of skill execution. Their location under `packages/` does not introduce another execution provider.
+The Orchestrator chooses the adapter from the current Codex or Antigravity session. After the lifecycle kernel grants launch, the adapter starts a fresh specialist with the provider skill and the task input envelope, retains the worker handle, and uses that handle for waiting, evidence correction, and recovery within that dispatch. The kernel owns launch authorization, report validation, and workflow state. Fixed helper operations remain part of skill execution. Their location under `packages/` does not introduce another execution provider.
 
 ## Configuration and structured data
 

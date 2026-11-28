@@ -38,25 +38,12 @@ with the pure-skill architecture, execution providers are strictly skill-based:
 
 ### 1. Execution Provider Resolution & Override Boundaries
 For every stage, the Orchestrator evaluates `stage.provider`:
-- **`skill` Provider** (`type: "skill"`): Dispatches an autonomous LLM Specialist Subagent via platform adapter (`invoke_subagent`), loading the designated skill (`target: "<skill-name>"`) with a standardized slim prompt pointing to the Task Input Envelope file.
+- **`skill` Provider** (`type: "skill"`): Dispatches a specialist through the current platform adapter. Supply the designated skill (`target: "<skill-name>"`) and the absolute Task Input Envelope path in the standardized slim prompt.
 - **Provider Override Boundaries**: Role classification depends on `logical_task`, not special stage IDs. Ordinary stages (e.g. `workspace_prepare`, `issue_work`, `research_record`, or custom non-sensitive stages) allow explicit runtime provider overrides. However, evidence-sensitive roles (`issue_plan`/`scope_replan`, `issue_land`/`issue_redeliver`, `issue_verify`, `refactor_audit`, `issue_finalize`, and `workspace_cleanup`) strictly require their dispatch provider `type` and `target` to match the validated workflow definition snapshot. Unauthorized overrides on evidence-sensitive stages are rejected at dispatch time to safeguard critical delivery and acceptance integrity.
 
-### 2. Antigravity Adapter (Default)
-In Antigravity:
-- **Skill Dispatch**:
-  ```json
-  {
-    "TypeName": "self",
-    "Role": "<Specialist Role Name>",
-    "Prompt": "<Standardized Slim Prompt>"
-  }
-  ```
+### 2. Platform Adapter
 
-### 3. Extensible Dispatch Signature
-Any supporting platform must implement the abstract contract:
-- `dispatch_skill(role, envelope_path)` -> `{ execution_status, result, receipt_path, summary }`
-
-Specialist subagents consume the Task Input Envelope file and return the standard compact report contract.
+Before requesting a launch grant, select the adapter for the current session using [In-session agent platform](../lib/agent-platform.md). Verify that the native tools can launch, await, and continue the same worker. If the adapter is unavailable, halt to the Decision Board with the missing capability. The adapter supplies only worker transport. Provider resolution, workflow routing, envelopes, and report validation use the same contracts on both hosts.
 
 ---
 
@@ -103,7 +90,7 @@ Task Input Envelope: `<receipt_root>/<step_index>-input.json`
 
 Instructions:
 1. Read the Task Input Envelope at the path above to obtain your full task context, inputs, predecessor receipts, environment, and contract requirements.
-2. Bind your execution to `environment.working_directory` (using `environment.primary_checkout` when referencing unlinked primary-repo assets), read `AGENTS.md` (or `CLAUDE.md` if absent) there plus any project/compute policies it references before running domain commands or editing repository files, and follow the specialized instructions in `<skill_name>`'s `SKILL.md`. Project language rules for documentation/receipts do not override deterministic CLI-generated mechanical receipts.
+2. Bind your execution to `environment.working_directory` (using `environment.primary_checkout` when referencing unlinked primary-repo assets), read `AGENTS.md` (or `CLAUDE.md` if absent) there plus any project/compute policies it references before running domain commands or editing repository files, and follow `<absolute_provider_skill_path>`. Project language rules for documentation/receipts do not override deterministic CLI-generated mechanical receipts.
 3. Complete the assigned objective adhering to `inputs.acceptance_criteria`.
 4. Ensure a durable Markdown receipt exists at `contract.receipt_path` matching `contract.receipt_template` — if the skill's CLI kernel already wrote it (e.g. `pc-workspace`), preserve that file verbatim without translating, enriching, or rewriting it.
 5. Return ONLY the standard compact JSON execution report:
@@ -156,19 +143,17 @@ Check routing fields and reported execution environment against the dispatched t
 #### Same-Conversation Continuation for Incomplete Evidence
 
 1. Send the compact report to `complete`. An `action: "continue_same_dispatch"` response
-   identifies evidence to correct and leaves the dispatch open. Send `missing_evidence` to the
-   original worker via `send_message` using its `conversationId`. Resubmit the corrected report
-   with the same dispatch ID and assigned receipt path.
+   identifies evidence to correct and leaves the dispatch open. Use the adapter to continue the
+   original worker with `missing_evidence`. Resubmit that worker's corrected report with the
+   same dispatch ID and assigned receipt path.
 2. For `issue_work`, follow the [delivery evidence contract](../pc-issue-work/SKILL.md#task-outputs).
-   For in-flight compute, resume timer-backed monitoring (e.g. `schedule`) until the job reaches
-   verified terminal completion, evidence and quality gates pass, and self-review records the verified HEAD.
-   If the original conversation is irrecoverably unreachable, record the interruption against the active
-   dispatch and use the takeover procedure with `attempt_intent: "same"` and the prior monitoring snapshot
-   or receipt. The takeover worker monitors the existing `job_id`.
+   For in-flight compute, have the original worker resume [monitoring the recorded job](../pc-issue-work/SKILL.md#step-3-in-flight-execution-and-passive-first-waiting),
+   verify terminal completion, pass quality gates, and record self-review of the verified HEAD.
 3. For `issue_finalize`, follow the [closure contract](../pc-issue-verify/references/closure.md).
    Ask the original worker to correct the receipt and report using the observed closure state and
    supplied verification receipts. Reconcile live state before retrying outstanding operations.
-   If the original worker is unreachable, recover the active dispatch before routing onward.
+
+If the original worker is unreachable, follow [dispatch recovery](#dispatch-recovery).
 
 If a compact report is missing, unparseable, contradictory, or the referenced receipt file does not exist,
 the Orchestrator follows Constitution's **Fail Fast**:
@@ -203,17 +188,19 @@ Before creating task worktrees or initializing workflow runtime state:
 
 ### 3. Execution Loop
 For each stage defined in the loaded workflow:
-1. **Identify Stage Contract & Resolve Provider**: Read the stage's `logical_stage`, `provider` (`type: "skill"`, `target`, `args`), inputs, environment source, expected revision, predecessor receipts, expected `result`, and routing rules.
+1. **Identify Stage Contract & Resolve Provider**: Read the stage's `logical_stage`, `provider` (`type: "skill"`, `target`, `args`), inputs, environment source, expected revision, predecessor receipts, expected `result`, and routing rules. Before requesting a grant, check that the applicable target resolves to a readable absolute `SKILL.md` path. Use the bundled skill path for bundled providers and the installed skill location for custom providers.
 2. **Prepare Environment**: Apply [Workspace lifecycle and dispatch](references/workspaces.md), verifying or creating the assigned workspace before professional execution.
 3. **Dispatch and Launch**:
    - Write the [dispatch request](#dispatch-request) with a JSON serializer, then run the [`dispatch` operation](#lifecycle-operations).
-   - Launch one fresh specialist subagent only from a response with `"launch_granted": true`. Use the returned provider and paths with the [Standardized Slim Prompt](#standardized-slim-prompt-standard-15-lines).
+   - Launch one fresh specialist subagent only from a response with `"launch_granted": true`. Resolve the returned provider target to its absolute installed `SKILL.md` path. Use that path and the returned envelope path with the [Standardized Slim Prompt](#standardized-slim-prompt-standard-15-lines).
+   - Record the returned worker handle immediately in `<receipt_root>/<step_index>-worker.json` with `dispatch_id`, `platform`, and `worker_id`. Include the native parent session ID when the handle is session-scoped and the host exposes it. Serialize to JSON and publish atomically. Reuse an identical record and escalate a conflicting one. The adapter owns this recovery reference. Kernel state remains authoritative for dispatch and completion. Await the final report through the selected adapter.
    - If the response is lost or grants no launch, follow [Dispatch recovery](#dispatch-recovery).
 4. **Complete Dispatch & Verify Receipt**:
    - Execute `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" complete --receipt-root "<receipt_root>" --report '<compact_json_report>'`.
    - On `continue_same_dispatch`, follow the [same-conversation continuation](#same-conversation-continuation-for-incomplete-evidence) before routing.
    - The kernel validates report integrity (the 4 required fields), tags completion with the active dispatch's `issue_id`, and physically verifies that the assigned receipt file exists on disk and is non-empty (`st_size > 0`). If malformed, missing, or empty, halt to the Decision Board.
    - Completing a task preserves any existing pause decision (`halt`/`wait_user`). If execution outcome is unknown or in flight, verify against original execution rather than guessing or restarting.
+   - Release the worker through the adapter only after the kernel records completion.
 5. **Evaluate Routing & Resolve Decision**:
    - Match the returned native `result` against the stage's routing table.
    - Execute `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" resolve --receipt-root "<receipt_root>" --decision <continue|wait_user|halt|finish> --reason "<reason>" [--next-stage <stage>] [--plan-dispatch-id <dispatch_id>] [--no-change-dispatch-id <work_dispatch_id>] [--mark-landed <id> --landing-dispatch-id <dispatch_id>]`.
@@ -361,6 +348,10 @@ Optional string arrays `provider.args`, `acceptance_criteria`, and `predecessor_
 
 Serialize calls that operate on the same run. The kernel checks request history before checking whether a new dispatch can proceed. Reusing the same `request_id` and original payload returns the existing dispatch with `launch_granted: false`, including the completion record if completed. Changing the payload under the same ID is rejected. `init --force` only replaces an unused run directory (including corrupt initialization state with no dispatch artifacts); once work has been dispatched, start a new run in a fresh `--receipt-root`.
 
-If a response is lost, use `inspect` or replay the original request and check the original platform execution. If completion is already recorded, use it to resume routing. Otherwise, use a verified report to complete the original dispatch, or escalate if the execution cannot be verified. A new request ID cannot recover an earlier launch grant. A pause (`halt` or `wait_user`) blocks new grants until `resolve --decision continue`. Previously granted dispatches can still execute and complete.
+If a response is lost, use `inspect` or replay the original request. If completion is already recorded, use it to resume routing. Otherwise, match the saved worker record to the active dispatch ID and current platform before using its nonempty worker handle. For a session-scoped handle, confirm the originating session. If the session identity or handle is missing, require native launch evidence that uniquely ties the worker to the absolute envelope path. A matching task name in a new session is insufficient. Await in-flight execution and submit its verified final report to `complete`. A receipt by itself supplies evidence without establishing what compact report the original worker returned.
+
+When the original execution or report cannot be verified, record the observed blocker with `resolve --decision halt` or `wait_user` and preserve the active dispatch, worker reference, and any monitoring snapshot. Present the last confirmed state and the access or evidence needed to resume. A missing handle, a launch error with uncertain side effects, or an unreachable worker gives no authority to launch a replacement. A new request ID or `attempt_intent: "same"` cannot recover an earlier launch grant. A pause blocks new grants until `resolve --decision continue`. Previously granted dispatches can still execute and complete.
+
+If the original worker is verified terminal, its report is accepted by the kernel, and workflow routing or human steering authorizes a new dispatch to resume interrupted work, pass the prior receipt and monitoring snapshot to that dispatch. The new worker resumes the recorded job at its next-check deadline and verifies its outcome before considering a new submission.
 
 If an older run has a pending `prepared` dispatch, finish it with the old checkout. Start with a new receipt root only after verifying that the old dispatch was never launched.
