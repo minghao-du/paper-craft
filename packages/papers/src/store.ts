@@ -1,13 +1,11 @@
-import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, renameSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { canonicalPath, containsPath, isId, withFileLock } from './fs-utils.js'
 import {
-  canonicalPath,
   cleanReference,
-  containsPath,
   formatBibtex,
-  isId,
   isRecord,
   parseReferenceLine,
   parseRefsContent,
@@ -15,22 +13,23 @@ import {
   readRefsJsonl,
   readRefsText,
   resolveReferenceView,
-  withFileLock,
   writeLocalStateAtomic,
   writeRefsJsonlAtomic,
 } from './jsonl-repo.js'
 import type { LocalState } from './jsonl-repo.js'
 import {
+  applyNoteRenames,
   checkReadableSource,
   checkSourceRoot,
   discoverMarkdownFiles,
   extractDocumentSignals,
-  inspectNoteFile,
-  inspectNotesDir,
+  hasReadableNote,
   normalizeTitle,
   noteRelativePath,
+  planNoteRenames,
   readMarkdownRange,
   slugifyStem,
+  writeNoteDocument,
 } from './markdown.js'
 import type { DocumentSignals } from './markdown.js'
 import { executeCatalogSearch, syncSearchIndex } from './search-index.js'
@@ -57,6 +56,8 @@ import type {
   SearchResult,
   SyncOptions,
   SyncResult,
+  WriteNoteOptions,
+  WriteNoteResult,
   ZoteroSourceItem,
 } from './types.js'
 import { cleanDoi, ZoteroSqliteSource } from './zotero.js'
@@ -114,55 +115,6 @@ function compareRefsByDateDesc(left: Reference, right: Reference): number {
     (right.published.day ?? 0) - (left.published.day ?? 0) ||
     compareRefsById(left, right)
   )
-}
-
-function planNoteRenames(libraryDir: string, idChanges: IdChange[]): Array<{ oldId: string; newId: string }> {
-  inspectNotesDir(libraryDir)
-  const renames: Array<{ oldId: string; newId: string }> = []
-  for (const change of idChanges) {
-    if (inspectNoteFile(libraryDir, change.oldId).exists) {
-      renames.push({ oldId: change.oldId, newId: change.newId })
-    }
-  }
-  const movingOldIds = new Set(renames.map((r) => r.oldId))
-  for (const { oldId, newId } of renames) {
-    const dest = inspectNoteFile(libraryDir, newId)
-    if (dest.exists && !movingOldIds.has(newId)) {
-      throw new Error(
-        `Paper sync failed: cannot rename note ${noteRelativePath(oldId)} to ${noteRelativePath(newId)} because destination note already exists`,
-      )
-    }
-  }
-  return renames
-}
-
-function applyNoteRenames(libraryDir: string, renames: Array<{ oldId: string; newId: string }>): void {
-  if (renames.length === 0) return
-  const notesDir = join(libraryDir, 'notes')
-  const staged: Array<{ oldPath: string; tempPath: string; newPath: string }> = []
-  try {
-    for (const { oldId, newId } of renames) {
-      const oldPath = join(notesDir, `${oldId}.md`)
-      const tempPath = join(notesDir, `.note-rename-${randomUUID()}.tmp`)
-      const newPath = join(notesDir, `${newId}.md`)
-      renameSync(oldPath, tempPath)
-      staged.push({ oldPath, tempPath, newPath })
-    }
-    for (const item of staged) {
-      renameSync(item.tempPath, item.newPath)
-    }
-  } catch (error) {
-    for (const item of staged) {
-      try {
-        if (existsSync(item.tempPath) && !existsSync(item.oldPath)) {
-          renameSync(item.tempPath, item.oldPath)
-        }
-      } catch {
-        // Preserve primary rename error.
-      }
-    }
-    throw error
-  }
 }
 
 function normalizeIsbn(isbn: string): string {
@@ -588,6 +540,15 @@ export class PaperStore {
     const refs = readRefsJsonl(this.globalRefsPath, { allowMissing: false })
     const state = readLocalState(this.statePath)
     return { refs, state }
+  }
+
+  private toView(ref: Reference, state: LocalState, hasNote?: boolean): ReferenceView {
+    return resolveReferenceView(
+      this.context.libraryDir,
+      ref,
+      state,
+      hasNote ?? hasReadableNote(this.context.libraryDir, ref.id),
+    )
   }
 
   private reconcileProjectRefs(): { refs: Reference[]; globalRefs: Reference[]; state: LocalState } {
@@ -1089,7 +1050,7 @@ export class PaperStore {
 
     const page = refs
       .slice(offset, offset + limit)
-      .map((ref) => resolveReferenceView(this.context.libraryDir, ref, state))
+      .map((ref) => this.toView(ref, state))
     const next = offset + page.length
     return {
       papers: page,
@@ -1098,23 +1059,100 @@ export class PaperStore {
     }
   }
 
-  get(idOrDoi: string): ReferenceView {
-    if (typeof idOrDoi !== 'string' || idOrDoi.trim().length === 0) {
-      throw new Error('Paper ID or DOI must be a nonblank string')
+  get(target: string): ReferenceView {
+    if (typeof target !== 'string' || target.trim().length === 0 || target.includes('\0')) {
+      throw new Error('Paper ID, DOI, or markdown path must be a nonblank string')
     }
+    const trimmed = target.trim()
     const { refs, state } = this.loadGlobalSnapshot()
-    const exactId = refs.find((r) => r.id === idOrDoi)
+
+    const exactId = refs.find((r) => r.id === trimmed)
     if (exactId) {
-      return resolveReferenceView(this.context.libraryDir, exactId, state)
+      return this.toView(exactId, state)
     }
-    const normalizedDoi = cleanDoi(idOrDoi).toLowerCase()
-    if (normalizedDoi) {
-      const byDoi = refs.find((r) => r.doi && r.doi.toLowerCase() === normalizedDoi)
-      if (byDoi) {
-        return resolveReferenceView(this.context.libraryDir, byDoi, state)
+
+    if (!/^file:\/\//i.test(trimmed) && !trimmed.startsWith('/')) {
+      const normalizedDoi = cleanDoi(trimmed).toLowerCase()
+      if (normalizedDoi) {
+        const byDoi = refs.find((r) => r.doi && r.doi.toLowerCase() === normalizedDoi)
+        if (byDoi) {
+          return this.toView(byDoi, state)
+        }
       }
     }
-    throw new Error(`Unknown paper ID or DOI: ${idOrDoi}`)
+
+    const isPathSelector =
+      !/^https?:\/\//i.test(trimmed) &&
+      (/^file:\/\//i.test(trimmed) ||
+        trimmed.startsWith('/') ||
+        trimmed.startsWith('~/') ||
+        trimmed.startsWith('~\\') ||
+        /\.md(?:#.*)?$/i.test(trimmed))
+
+    if (isPathSelector) {
+      const withoutFragment = trimmed.replace(/#.*$/, '')
+      const resolvedPath = /^file:\/\//i.test(withoutFragment)
+        ? fileURLToPath(withoutFragment)
+        : withoutFragment.startsWith('~/') || withoutFragment.startsWith('~\\')
+          ? join(homedir(), withoutFragment.slice(2))
+          : isAbsolute(withoutFragment)
+            ? resolve(withoutFragment)
+            : resolve(this.context.libraryDir, withoutFragment)
+
+      checkSourceRoot(this.context.libraryDir)
+
+      try {
+        if (lstatSync(resolvedPath).isSymbolicLink()) {
+          throw new Error(`Invalid paper markdown path ${resolvedPath}: symbolic links are not allowed`)
+        }
+      } catch (error) {
+        if (!hasCode(error, 'ENOENT')) throw error
+      }
+
+      const canonTarget = canonicalPath(resolvedPath)
+      if (!containsPath(this.context.libraryDir, canonTarget) || canonTarget === this.context.libraryDir) {
+        throw new Error(`Paper markdown path ${canonTarget} is outside paper library ${this.context.libraryDir}`)
+      }
+
+      const relMdPath = relative(this.context.libraryDir, canonTarget).split(sep).join('/')
+      if (relMdPath === 'notes' || relMdPath.startsWith('notes/')) {
+        throw new Error(`Path "${relMdPath}" points to summary notes rather than a source paper markdown file`)
+      }
+
+      const byMdPath = refs.find((r) => r.md_path === relMdPath)
+      if (byMdPath) {
+        return this.toView(byMdPath, state)
+      }
+
+      if (existsSync(canonTarget) && statSync(canonTarget).isFile()) {
+        throw new Error(
+          `Paper markdown "${relMdPath}" exists in ${this.context.libraryDir} but is not synced in refs.jsonl; run sync first`,
+        )
+      }
+      throw new Error(`Paper markdown "${relMdPath}" does not exist in ${this.context.libraryDir}`)
+    }
+
+    throw new Error(`Unknown paper ID or DOI: ${trimmed}`)
+  }
+
+  writeNote(id: string, content: string, options: WriteNoteOptions = {}): WriteNoteResult {
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      throw new Error('Paper ID must be a nonblank string')
+    }
+    if (!isId(id)) {
+      throw new Error(`Invalid paper ID: ${id}`)
+    }
+
+    return withFileLock(this.globalLockPath, () => {
+      const refs = readRefsJsonl(this.globalRefsPath, { allowMissing: false })
+      const ref = refs.find((r) => r.id === id)
+      if (!ref) {
+        throw new Error(`Unknown paper ID: ${id}`)
+      }
+      const result = writeNoteDocument(this.context.libraryDir, ref.id, content, options)
+      syncSearchIndex(this.context.libraryDir, refs)
+      return result
+    })
   }
 
   read(id: string, options: ReadOptions = {}): ReadResult {
@@ -1255,7 +1293,7 @@ export class PaperStore {
       }
       const sorted = [...candidates].sort(compareRefsByDateDesc)
       const hits: PaperHit[] = sorted.slice(0, limit).map((ref) => ({
-        paper: resolveReferenceView(this.context.libraryDir, ref, state),
+        paper: this.toView(ref, state),
         score: 0,
       }))
       return {
@@ -1292,12 +1330,7 @@ export class PaperStore {
     )
 
     const hits: PaperHit[] = matched.slice(0, limit).map((item) => ({
-      paper: resolveReferenceView(
-        this.context.libraryDir,
-        item.ref,
-        state,
-        catalogResult.notePresence.get(item.ref.id),
-      ),
+      paper: this.toView(item.ref, state, catalogResult.notePresence.get(item.ref.id)),
       score: item.score,
       ...(item.snippet !== undefined ? { snippet: item.snippet } : {}),
     }))

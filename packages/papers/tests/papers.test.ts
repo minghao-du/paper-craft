@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'vitest'
 import {
   canonicalPath,
@@ -829,10 +829,11 @@ test('CLI resolves linked Git worktrees to primary checkout, rejects missing sea
       ],
     })
 
-    const runCli = (args: string[]) =>
+    const runCli = (args: string[], input?: string) =>
       spawnSync(process.execPath, ['--import', runtimeImport, cliPath, ...args], {
         encoding: 'utf8',
         timeout: 10_000,
+        ...(input !== undefined ? { input } : {}),
       })
 
     const syncRes = runCli(['sync', '--library', f.libraryDir, '--zotero', f.zoteroDir])
@@ -898,7 +899,15 @@ test('CLI resolves linked Git worktrees to primary checkout, rejects missing sea
     assert.equal(titleSearchJson.result.hits[0].paper.hasNote, false)
     assert.ok(titleSearchJson.result.hits[0].score > 0)
 
-    // CLI read --notes error when missing, then success once summary note exists
+    // CLI get via file:// URI
+    const eslUri = pathToFileURL(join(f.libraryDir, 'esl2024.md')).href
+    const getByUri = runCli(['get', eslUri, '--library', f.libraryDir])
+    assert.equal(getByUri.status, 0, getByUri.stderr)
+    const getByUriJson = JSON.parse(getByUri.stdout) as { ok: boolean; result: { id: string } }
+    assert.equal(getByUriJson.ok, true)
+    assert.equal(getByUriJson.result.id, 'esl2024')
+
+    // CLI read --notes error when missing, then write-note via stdin (overwrite protection + --overwrite) + read --notes
     const missingNoteRead = runCli(['read', 'esl2024', '--notes', '--library', f.libraryDir])
     assert.notEqual(missingNoteRead.status, 0)
     const missingNoteJson = JSON.parse(missingNoteRead.stdout) as {
@@ -909,7 +918,46 @@ test('CLI resolves linked Git worktrees to primary checkout, rejects missing sea
     assert.equal(missingNoteJson.error.code, 'operation_failed')
     assert.match(missingNoteJson.error.message, /does not have a summary note/)
 
-    f.writeMd('notes/esl2024.md', '# ESL-PSC Notes\n\nKey takeaway from CLI note.\n')
+    const writeInitial = runCli(
+      ['write-note', 'esl2024', '--library', f.libraryDir],
+      '# ESL-PSC Notes\n\nKey takeaway from CLI note.\n',
+    )
+    assert.equal(writeInitial.status, 0, writeInitial.stderr)
+    const writeInitialJson = JSON.parse(writeInitial.stdout) as {
+      ok: boolean
+      result: { id: string; note_path: string; overwritten: boolean; lines: number }
+    }
+    assert.equal(writeInitialJson.ok, true)
+    assert.equal(writeInitialJson.result.id, 'esl2024')
+    assert.equal(writeInitialJson.result.note_path, 'notes/esl2024.md')
+    assert.equal(writeInitialJson.result.overwritten, false)
+    assert.equal(writeInitialJson.result.lines, 3)
+
+    const writeConflict = runCli(
+      ['write-note', 'esl2024', '--library', f.libraryDir],
+      '# Conflicting Update\n',
+    )
+    assert.notEqual(writeConflict.status, 0)
+    const writeConflictJson = JSON.parse(writeConflict.stdout) as {
+      ok: boolean
+      error: { code: string; message: string }
+    }
+    assert.equal(writeConflictJson.ok, false)
+    assert.match(writeConflictJson.error.message, /already exists/)
+
+    const writeOverwrite = runCli(
+      ['write-note', 'esl2024', '--overwrite', '--library', f.libraryDir],
+      '# ESL-PSC Notes\n\nKey takeaway from CLI note.\nOverwritten takeaway.\n',
+    )
+    assert.equal(writeOverwrite.status, 0, writeOverwrite.stderr)
+    const writeOverwriteJson = JSON.parse(writeOverwrite.stdout) as {
+      ok: boolean
+      result: { overwritten: boolean; lines: number }
+    }
+    assert.equal(writeOverwriteJson.ok, true)
+    assert.equal(writeOverwriteJson.result.overwritten, true)
+    assert.equal(writeOverwriteJson.result.lines, 4)
+
     const noteReadCli = runCli(['read', 'esl2024', '--notes', '--library', f.libraryDir])
     assert.equal(noteReadCli.status, 0, noteReadCli.stderr)
     const noteReadJson = JSON.parse(noteReadCli.stdout) as {
@@ -920,6 +968,7 @@ test('CLI resolves linked Git worktrees to primary checkout, rejects missing sea
     assert.equal(noteReadJson.result.id, 'esl2024')
     assert.equal(noteReadJson.result.source, 'notes')
     assert.ok(noteReadJson.result.text.includes('Key takeaway from CLI note.'))
+    assert.ok(noteReadJson.result.text.includes('Overwritten takeaway.'))
 
     // Reject missing search scope
     const noScope = runCli(['search', 'Evolution', '--library', f.libraryDir])
@@ -1447,6 +1496,128 @@ test('BM25 ranks weighted fields, stems phrases/hyphens, scopes 0-hit OR fallbac
     } finally {
       chmodSync(internalDir, 0o755)
     }
+  } finally {
+    f.close()
+  }
+})
+
+// 8. get() path/file:// resolution, fail-fast boundaries, writeNote(), & decoupled read --notes limits
+test('get resolves markdown paths and file:// URIs while writeNote enforces guards, indexes immediately, and reads beyond 200 lines', () => {
+  const f = createFixture()
+  try {
+    const nestedMdPath = f.writeMd('nested/my paper.md', '# Nested Study\n\n10.1038/nested-study\n')
+    const unsyncedMdPath = f.writeMd('unsynced.md', '# Unsynced Paper\n')
+    const outsideMdPath = join(f.root, 'outside.md')
+    writeFileSync(outsideMdPath, '# Outside Paper\n', 'utf8')
+
+    const items: ZoteroSourceItem[] = [
+      makeItem({
+        itemKey: 'K_NESTED',
+        citationKey: 'nested2024',
+        title: 'Nested Study',
+        doi: '10.1038/nested-study',
+      }),
+    ]
+    const store = new PaperStore({
+      libraryDir: f.libraryDir,
+      metadataSource: { load: () => ({ items }) },
+    })
+
+    // Initial sync with only nested/my paper.md (remove unsynced.md temporarily so sync succeeds, then recreate it)
+    rmSync(unsyncedMdPath)
+    store.sync()
+    writeFileSync(unsyncedMdPath, '# Unsynced Paper\n', 'utf8')
+
+    // get() resolves via absolute path, library-relative path, file:// URI with #L10 & %20, and https://doi.org/
+    assert.equal(store.get(nestedMdPath).id, 'nested2024')
+    assert.equal(store.get('nested/my paper.md').id, 'nested2024')
+    const nestedUri = `${pathToFileURL(nestedMdPath).href}#L10`
+    assert.ok(nestedUri.includes('my%20paper.md#L10'))
+    assert.equal(store.get(nestedUri).id, 'nested2024')
+    assert.equal(store.get('https://doi.org/10.1038/nested-study').id, 'nested2024')
+
+    // get() fail-fast boundaries
+    assert.throws(() => store.get(unsyncedMdPath), /not synced in refs\.jsonl; run sync first/)
+    assert.throws(() => store.get(outsideMdPath), /outside paper library/)
+    assert.throws(() => store.get('notes/nested2024.md'), /summary notes/)
+
+    // writeNote() fail-fast guards
+    assert.throws(() => store.writeNote('missing2024', '# Note\n'), /Unknown paper ID/)
+    assert.throws(() => store.writeNote('nested2024', '   \n\t '), /must not be empty/)
+
+    mkdirSync(join(f.libraryDir, 'notes'), { recursive: true })
+    const symlinkNotePath = join(f.libraryDir, 'notes', 'nested2024.md')
+    symlinkSync(nestedMdPath, symlinkNotePath)
+    assert.throws(() => store.writeNote('nested2024', '# Note\n'), /Invalid summary note/)
+    rmSync(symlinkNotePath)
+
+    // Write >260-line (~16 KB) multi-section note -> updates hasNote, indexes immediately, reads in 1 call
+    const sectionLines = [
+      '# Nested Study Summary',
+      '',
+      '## Key Claims',
+      'Unique initial token xylophonealpha appears here.',
+      '',
+    ]
+    for (let i = 1; i <= 265; i++) {
+      sectionLines.push(`Line ${i}: detailed structured observation for section ${i % 5} with consistent padding text.`)
+    }
+    const longNote = sectionLines.join('\n') + '\n'
+    assert.ok(longNote.length > 15_000)
+
+    const written = store.writeNote('nested2024', longNote)
+    assert.equal(written.id, 'nested2024')
+    assert.equal(written.note_path, 'notes/nested2024.md')
+    assert.equal(written.overwritten, false)
+    assert.equal(written.lines, sectionLines.length)
+    assert.equal(store.get('nested2024').hasNote, true)
+
+    const initialSearch = store.search({ scope: { kind: 'all' }, query: 'xylophonealpha' })
+    assert.deepEqual(
+      initialSearch.hits.map((h) => h.paper.id),
+      ['nested2024'],
+    )
+
+    const fullRead = store.read('nested2024', { notes: true })
+    assert.equal(fullRead.source, 'notes')
+    assert.equal(fullRead.startLine, 1)
+    assert.equal(fullRead.endLine, sectionLines.length)
+    assert.equal(fullRead.nextLine, null)
+    assert.ok(fullRead.text.includes(`Line 265:`))
+
+    // Rejects overwrite without overwrite: true
+    assert.throws(() => store.writeNote('nested2024', '# Replacement\n'), /already exists/)
+
+    // Overwrite with >64,000 chars total (each line < 64,000) -> paginates cleanly via nextLine and updates FTS index
+    const bigLines: string[] = ['# Overwritten Huge Note', 'Unique replacement token zephyrbeta appears here.']
+    const filler = 'a'.repeat(590)
+    for (let i = 1; i <= 120; i++) {
+      bigLines.push(`Chunk ${String(i).padStart(3, '0')}: ${filler}`)
+    }
+    const bigNote = bigLines.join('\n') + '\n'
+    assert.ok(bigNote.length > 64_000)
+
+    const overwritten = store.writeNote('nested2024', bigNote, { overwrite: true })
+    assert.equal(overwritten.overwritten, true)
+    assert.equal(overwritten.lines, bigLines.length)
+
+    assert.deepEqual(store.search({ scope: { kind: 'all' }, query: 'xylophonealpha' }).hits, [])
+    assert.deepEqual(
+      store.search({ scope: { kind: 'all' }, query: 'zephyrbeta' }).hits.map((h) => h.paper.id),
+      ['nested2024'],
+    )
+
+    const page1 = store.read('nested2024', { notes: true })
+    assert.equal(page1.startLine, 1)
+    assert.ok(page1.nextLine !== null && page1.nextLine > 1 && page1.nextLine <= bigLines.length)
+    assert.equal(page1.endLine, page1.nextLine - 1)
+    assert.ok(page1.text.length <= 64_000)
+
+    const page2 = store.read('nested2024', { notes: true, startLine: page1.nextLine })
+    assert.equal(page2.startLine, page1.nextLine)
+    assert.equal(page2.endLine, bigLines.length)
+    assert.equal(page2.nextLine, null)
+    assert.equal(`${page1.text}\n${page2.text}\n`, bigNote)
   } finally {
     f.close()
   }

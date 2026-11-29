@@ -142,6 +142,19 @@ export interface ReadOptions extends ReadRange {
   notes?: boolean
 }
 
+export interface WriteNoteOptions {
+  overwrite?: boolean
+}
+
+export interface WriteNoteResult {
+  id: string
+  note_path: string
+  notePath: string
+  overwritten: boolean
+  lines: number
+  chars: number
+}
+
 export interface ReadResult {
   id: string
   source: 'paper' | 'notes'

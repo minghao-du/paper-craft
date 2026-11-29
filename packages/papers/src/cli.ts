@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -14,15 +14,16 @@ const HELP = `Usage:
   node --import tsx packages/papers/src/cli.ts <command> [options]
 
 Commands:
-  sync      Synchronize <library>/refs.jsonl with Zotero SQLite metadata and markdown files
-  check     Validate project .paper-craft/refs.jsonl and optionally repair legacy/stale entries
-  list      List papers from global or project refs.jsonl
-  get       Fetch a single paper record by citation key id or DOI
-  read      Read bounded markdown line ranges for a paper
-  search    Search papers by query and/or structured metadata filters
-  add       Add paper IDs from global refs.jsonl to the project refs.jsonl
-  remove    Remove paper IDs from the project refs.jsonl
-  export    Export records or BibTeX entries for global, project, or selected papers
+  sync        Synchronize <library>/refs.jsonl with Zotero SQLite metadata and markdown files
+  check       Validate project .paper-craft/refs.jsonl and optionally repair legacy/stale entries
+  list        List papers from global or project refs.jsonl
+  get         Fetch a single paper record by citation key id, DOI, or markdown path
+  read        Read bounded markdown line ranges for a paper
+  write-note  Write or overwrite a paper summary note in notes/<id>.md
+  search      Search papers by query and/or structured metadata filters
+  add         Add paper IDs from global refs.jsonl to the project refs.jsonl
+  remove      Remove paper IDs from the project refs.jsonl
+  export      Export records or BibTeX entries for global, project, or selected papers
 
 Global options:
   --library <dir>           Paper markdown library directory (default: $PC_PAPERS_DIR or ~/papers)
@@ -32,18 +33,19 @@ Global options:
   -h, --help                Show this help message
 
 Command options:
-  sync      [--dry-run]
-  check     (--project <dir> | --collection-file <path>) [--repair] [--dry-run]
-  list      [--scope all|project] [--offset N] [--limit N]
-  get       <idOrDoi> | --id <idOrDoi>
-  read      <id> | --id <id> [--notes] [--start N] [--end N] [--start-line N] [--end-line N]
-  search    [query] (--all | --project <dir> | --collection-file <path> | --paper <id>... | --scope all|project|papers)
-            [--ids id1,id2] [--query text] [--title text] [--author name]... [--year YYYY|YYYY:YYYY|YYYY:|:YYYY]
-            [--venue text] [--doi doi] [--sort relevance|date] [--limit N]
-  add       <id...> [--ids id1,id2]
-  remove    <id...> [--ids id1,id2]
-  export    [--bibtex] (--all | --project <dir> | --collection-file <path> | <id>... | --scope all|project)
-            [--ids id1,id2] [--output <file>]
+  sync        [--dry-run]
+  check       (--project <dir> | --collection-file <path>) [--repair] [--dry-run]
+  list        [--scope all|project] [--offset N] [--limit N]
+  get         <idOrDoiOrMdPath> | --id <idOrDoiOrMdPath>
+  read        <id> | --id <id> [--notes] [--start N] [--end N] [--start-line N] [--end-line N]
+  write-note  <id> | --id <id> [--file <path>] [--overwrite]
+  search      [query] (--all | --project <dir> | --collection-file <path> | --paper <id>... | --scope all|project|papers)
+              [--ids id1,id2] [--query text] [--title text] [--author name]... [--year YYYY|YYYY:YYYY|YYYY:|:YYYY]
+              [--venue text] [--doi doi] [--sort relevance|date] [--limit N]
+  add         <id...> [--ids id1,id2]
+  remove      <id...> [--ids id1,id2]
+  export      [--bibtex] (--all | --project <dir> | --collection-file <path> | <id>... | --scope all|project)
+              [--ids id1,id2] [--output <file>]
 
 Standard output is {ok:true,result} on success or {ok:false,error:{code,message}} on failure.
 `
@@ -235,6 +237,18 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
             'end-line': { type: 'string' },
           },
         })
+      case 'write-note':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: true,
+          strict: true,
+          options: {
+            ...shared,
+            id: { type: 'string' },
+            file: { type: 'string' },
+            overwrite: { type: 'boolean' },
+          },
+        })
       case 'search':
         return parseArgs({
           args: rawArgs,
@@ -372,10 +386,10 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
 
     case 'get': {
       if (positionals.length > 1 || (positionals.length === 1 && values.id !== undefined)) {
-        invalid('Provide a single paper ID or DOI via positional argument or --id')
+        invalid('Provide a single paper ID, DOI, or markdown path via positional argument or --id')
       }
-      const idOrDoi = nonblank(values.id ?? positionals[0], 'idOrDoi')
-      return { help: false, result: displayView(store.get(idOrDoi)) }
+      const target = nonblank(values.id ?? positionals[0], 'idOrDoiOrMdPath')
+      return { help: false, result: displayView(store.get(target)) }
     }
 
     case 'read': {
@@ -406,6 +420,40 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
       return {
         help: false,
         result: displayTitle(store.read(id, { startLine, endLine, notes: Boolean(values.notes) })),
+      }
+    }
+
+    case 'write-note': {
+      if (positionals.length > 1 || (positionals.length === 1 && values.id !== undefined)) {
+        invalid('Provide a single paper ID via positional argument or --id')
+      }
+      const id = nonblank(values.id ?? positionals[0], 'id')
+      const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+      let content: string
+      if (values.file !== undefined) {
+        const filePath = resolve(expandTilde(nonblank(values.file, '--file')))
+        try {
+          content = decoder.decode(readFileSync(filePath))
+        } catch (error) {
+          invalid(
+            `Cannot read summary note file ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+      } else {
+        if (process.stdin.isTTY) {
+          invalid('Provide summary note content via piped stdin or --file <path>')
+        }
+        try {
+          content = decoder.decode(readFileSync(0))
+        } catch (error) {
+          invalid(
+            `Cannot read summary note from stdin: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+      }
+      return {
+        help: false,
+        result: store.writeNote(id, content, { overwrite: Boolean(values.overwrite) }),
       }
     }
 

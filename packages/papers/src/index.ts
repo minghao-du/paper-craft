@@ -30,6 +30,8 @@ export type {
   SearchSort,
   SyncOptions,
   SyncResult,
+  WriteNoteOptions,
+  WriteNoteResult,
   ZoteroSnapshot,
   ZoteroSourceItem,
 } from './types.js'

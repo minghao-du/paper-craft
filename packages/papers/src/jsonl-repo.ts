@@ -1,19 +1,9 @@
-import { randomUUID } from 'node:crypto'
-import {
-  closeSync,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { hasReadableNote } from './markdown.js'
+import { lstatSync, readFileSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
+import { canonicalPath, containsPath, isId, withFileLock, writeAtomicText } from './fs-utils.js'
 import type { PublicationDate, Reference, ReferenceAuthor, ReferenceView } from './types.js'
+
+export { canonicalPath, containsPath, isId, withFileLock, writeAtomicText }
 
 export interface LocalState {
   schemaVersion: 1
@@ -96,31 +86,6 @@ function errorMessage(error: unknown): string {
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-export function canonicalPath(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch (error) {
-    if (!hasCode(error, 'ENOENT')) throw error
-    const parent = dirname(path)
-    if (parent === path) throw error
-    return join(canonicalPath(parent), relative(parent, path))
-  }
-}
-
-export function containsPath(root: string, target: string): boolean {
-  const fromRoot = relative(root, target)
-  return fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot)
-}
-
-export function isId(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length > 0 &&
-    !value.includes('..') &&
-    /^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(value)
-  )
 }
 
 export function isSafeMdPath(value: unknown): value is string {
@@ -392,56 +357,10 @@ export function readRefsJsonl(filePath: string, options: { allowMissing: boolean
   return parseRefsContent(content, filePath)
 }
 
-function writeAtomicText(filePath: string, content: string, tempPrefix: string): void {
-  const dir = dirname(filePath)
-  mkdirSync(dir, { recursive: true })
-  const tempPath = join(dir, `.${tempPrefix}-${randomUUID()}.tmp`)
-  const fd = openSync(tempPath, 'wx', 0o600)
-  try {
-    try {
-      writeFileSync(fd, content, 'utf8')
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
-    renameSync(tempPath, filePath)
-  } catch (error) {
-    try {
-      unlinkSync(tempPath)
-    } catch {
-      // Preserve primary write error.
-    }
-    throw error
-  }
-}
-
 export function writeRefsJsonlAtomic(filePath: string, refs: Reference[]): void {
   const validated = validateReferences(refs.map(cleanReference), filePath)
   const content = validated.length > 0 ? validated.map((r) => JSON.stringify(r)).join('\n') + '\n' : ''
   writeAtomicText(filePath, content, 'refs')
-}
-
-export function withFileLock<T>(lockPath: string, fn: () => T): T {
-  mkdirSync(dirname(lockPath), { recursive: true })
-  let fd: number
-  try {
-    fd = openSync(lockPath, 'wx', 0o600)
-  } catch (error) {
-    if (hasCode(error, 'EEXIST')) {
-      throw new Error(`File is locked at ${lockPath}`, { cause: error })
-    }
-    throw error
-  }
-  closeSync(fd)
-  try {
-    return fn()
-  } finally {
-    try {
-      unlinkSync(lockPath)
-    } catch {
-      // Ignore cleanup failure after operation has completed.
-    }
-  }
 }
 
 export function readLocalState(statePath: string): LocalState {
@@ -509,7 +428,7 @@ export function resolveReferenceView(
   libraryDir: string,
   ref: Reference,
   state: LocalState,
-  hasNote?: boolean,
+  hasNote: boolean,
 ): ReferenceView {
   const mdPath = join(libraryDir, ...ref.md_path.split('/'))
   let pdfPath: string | undefined
@@ -527,7 +446,7 @@ export function resolveReferenceView(
     ...ref,
     mdPath,
     ...(pdfPath !== undefined ? { pdfPath } : {}),
-    hasNote: hasNote ?? hasReadableNote(libraryDir, ref.id),
+    hasNote,
   }
 }
 

@@ -1,16 +1,28 @@
+import { randomUUID } from 'node:crypto'
 import {
   accessSync,
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
 } from 'node:fs'
 import { basename, join } from 'node:path'
-import type { ReadOptions, ReadResult, Reference } from './types.js'
+import { isId, writeAtomicText } from './fs-utils.js'
+import type {
+  IdChange,
+  ReadOptions,
+  ReadResult,
+  Reference,
+  WriteNoteOptions,
+  WriteNoteResult,
+} from './types.js'
 import { cleanDoi } from './zotero.js'
 
 interface SourceLine {
@@ -41,6 +53,9 @@ export interface DocumentSignals {
 
 export const MAX_READ_LINES = 200
 export const MAX_READ_CHARS = 12_000
+export const MAX_NOTE_READ_CHARS = 64_000
+
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 
 function hasCode(error: unknown, code: string): boolean {
   return (error as NodeJS.ErrnoException)?.code === code
@@ -420,25 +435,143 @@ export function loadCleanNoteText(libraryDir: string, id: string): string {
   return doc.searchableText.replace(/\s+/g, ' ').trim()
 }
 
+export function planNoteRenames(libraryDir: string, idChanges: IdChange[]): Array<{ oldId: string; newId: string }> {
+  inspectNotesDir(libraryDir)
+  const renames: Array<{ oldId: string; newId: string }> = []
+  for (const change of idChanges) {
+    if (inspectNoteFile(libraryDir, change.oldId).exists) {
+      renames.push({ oldId: change.oldId, newId: change.newId })
+    }
+  }
+  const movingOldIds = new Set(renames.map((r) => r.oldId))
+  for (const { oldId, newId } of renames) {
+    const dest = inspectNoteFile(libraryDir, newId)
+    if (dest.exists && !movingOldIds.has(newId)) {
+      throw new Error(
+        `Paper sync failed: cannot rename note ${noteRelativePath(oldId)} to ${noteRelativePath(newId)} because destination note already exists`,
+      )
+    }
+  }
+  return renames
+}
+
+export function applyNoteRenames(libraryDir: string, renames: Array<{ oldId: string; newId: string }>): void {
+  if (renames.length === 0) return
+  const notesDir = join(libraryDir, 'notes')
+  const staged: Array<{ oldPath: string; tempPath: string; newPath: string }> = []
+  try {
+    for (const { oldId, newId } of renames) {
+      const oldPath = join(notesDir, `${oldId}.md`)
+      const tempPath = join(notesDir, `.note-rename-${randomUUID()}.tmp`)
+      const newPath = join(notesDir, `${newId}.md`)
+      renameSync(oldPath, tempPath)
+      staged.push({ oldPath, tempPath, newPath })
+    }
+    for (const item of staged) {
+      renameSync(item.tempPath, item.newPath)
+    }
+  } catch (error) {
+    for (const item of staged) {
+      try {
+        if (existsSync(item.tempPath) && !existsSync(item.oldPath)) {
+          renameSync(item.tempPath, item.oldPath)
+        }
+      } catch {
+        // Preserve primary rename error.
+      }
+    }
+    throw error
+  }
+}
+
+export function writeNoteDocument(
+  libraryDir: string,
+  id: string,
+  rawContent: string,
+  options: WriteNoteOptions = {},
+): WriteNoteResult {
+  checkSourceRoot(libraryDir)
+  if (!isId(id)) {
+    throw new Error(`Invalid paper ID: ${id}`)
+  }
+  if (typeof rawContent !== 'string' || rawContent.includes('\0') || LONE_SURROGATE_RE.test(rawContent)) {
+    throw new Error('Summary note content must be valid UTF-8 text without NUL bytes')
+  }
+
+  const normalized = rawContent.replace(/\r\n|\r/g, '\n')
+  if (normalized.trim().length === 0) {
+    throw new Error('Summary note content must not be empty')
+  }
+  const finalContent = normalized.endsWith('\n') ? normalized : `${normalized}\n`
+  const lineSpans = sourceLines(finalContent)
+  if (lineSpans.some((l) => l.end - l.start > MAX_NOTE_READ_CHARS)) {
+    throw new Error(`Summary note ${id} has a single line exceeding the ${MAX_NOTE_READ_CHARS}-character limit`)
+  }
+
+  const existing = inspectNoteFile(libraryDir, id)
+  if (existing.exists && !options.overwrite) {
+    throw new Error(
+      `Summary note already exists for paper ${id} (${noteRelativePath(id)}); pass overwrite to replace it`,
+    )
+  }
+
+  const notesDir = join(libraryDir, 'notes')
+  if (!inspectNotesDir(libraryDir)) {
+    mkdirSync(notesDir, { recursive: true })
+    inspectNotesDir(libraryDir)
+  }
+
+  const notePath = join(notesDir, `${id}.md`)
+  writeAtomicText(notePath, finalContent, 'note')
+
+  return {
+    id,
+    note_path: noteRelativePath(id),
+    notePath,
+    overwritten: existing.exists,
+    lines: lineSpans.length,
+    chars: finalContent.length,
+  }
+}
+
 export function readMarkdownRange(libraryDir: string, ref: Reference, options: ReadOptions = {}): ReadResult {
-  const startLine = options.startLine ?? 1
-  const endLine = options.endLine ?? Math.min(startLine + MAX_READ_LINES - 1, Number.MAX_SAFE_INTEGER)
-  if (
-    !Number.isSafeInteger(startLine) ||
-    !Number.isSafeInteger(endLine) ||
-    startLine < 1 ||
-    endLine < startLine ||
-    endLine - startLine >= MAX_READ_LINES
-  ) {
-    throw new Error(`Paper read range must contain 1–${MAX_READ_LINES} lines using positive, inclusive line numbers`)
-  }
-
   const useNotes = Boolean(options.notes)
-  if (useNotes && !inspectNoteFile(libraryDir, ref.id).exists) {
-    throw new Error(`Paper ${ref.id} does not have a summary note`)
+  let doc: Document
+  let startLine: number
+  let endLine: number
+  let maxChars: number
+  let longLineLabel: string
+
+  if (useNotes) {
+    if (!inspectNoteFile(libraryDir, ref.id).exists) {
+      throw new Error(`Paper ${ref.id} does not have a summary note`)
+    }
+    doc = loadDocument(libraryDir, noteRelativePath(ref.id))
+    startLine = options.startLine ?? 1
+    endLine = options.endLine ?? Math.max(1, doc.lines.length)
+    if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
+      throw new Error('Summary note read range must use positive, inclusive line numbers')
+    }
+    maxChars = MAX_NOTE_READ_CHARS
+    longLineLabel = 'Summary note'
+  } else {
+    startLine = options.startLine ?? 1
+    endLine = options.endLine ?? Math.min(startLine + MAX_READ_LINES - 1, Number.MAX_SAFE_INTEGER)
+    if (
+      !Number.isSafeInteger(startLine) ||
+      !Number.isSafeInteger(endLine) ||
+      startLine < 1 ||
+      endLine < startLine ||
+      endLine - startLine >= MAX_READ_LINES
+    ) {
+      throw new Error(`Paper read range must contain 1–${MAX_READ_LINES} lines using positive, inclusive line numbers`)
+    }
+    doc = loadDocument(libraryDir, ref.md_path)
+    maxChars = MAX_READ_CHARS
+    longLineLabel = 'Paper'
   }
 
-  const { title, text, lines } = loadDocument(libraryDir, useNotes ? noteRelativePath(ref.id) : ref.md_path)
+  const { title, text, lines } = doc
   if (startLine > Math.max(1, lines.length)) {
     throw new Error(`Line ${startLine} is past the end of paper ${ref.id} (${lines.length} lines)`)
   }
@@ -447,10 +580,10 @@ export function readMarkdownRange(libraryDir: string, ref: Reference, options: R
   const start = lines[startLine - 1]?.start ?? 0
   while (returnedEnd < Math.min(endLine, lines.length)) {
     const line = lines[returnedEnd]
-    if (line.end - line.start > MAX_READ_CHARS) {
-      throw new Error(`Paper ${ref.id} line ${returnedEnd + 1} exceeds the ${MAX_READ_CHARS}-character output limit`)
+    if (line.end - line.start > maxChars) {
+      throw new Error(`${longLineLabel} ${ref.id} line ${returnedEnd + 1} exceeds the ${maxChars}-character output limit`)
     }
-    if (line.end - start > MAX_READ_CHARS) break
+    if (line.end - start > maxChars) break
     returnedEnd++
   }
 
