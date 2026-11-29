@@ -6,22 +6,26 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  ALLOWED_PAPER_CRAFT_FILES,
+  ALLOWED_WORKSPACE_CONFIG_KEYS,
   DEFAULT_DELIVERY_ATTEMPTS_MAX,
   DEFAULT_REPLANS_MAX,
   DEFAULT_WORKFLOW,
   DEFAULT_WORKTREE_CONTAINER,
   SCHEMA_VERSION,
-  atomicWriteJson,
+  auditWorkspaceProject,
   findPrimaryCheckout,
-  getConfigFilePath,
+  findUnknownWorkspaceConfigKeys,
   loadWorkspaceConfig,
   parseRepoFromUrl,
   prepareSnakemakeCleanup,
   prepareWorkspaceConfigInitialization,
   resolveWorkspaceConfig,
   saveWorkspaceConfigInitialization,
+  validateSharedPathGitHygiene,
   validateWorkspaceConfig,
 } from '../src/index.js';
+import { atomicWriteJson, getConfigFilePath } from '../src/config.js';
 
 const require = createRequire(import.meta.url);
 const tsxLoader = require.resolve('tsx');
@@ -826,6 +830,157 @@ describe('workspace-config unit and CLI tests', () => {
       expect(badErrors.join('\n')).toContain('shared_paths');
       expect(badErrors.join('\n')).toContain('cleanable_ignored');
       expect(badErrors.join('\n')).toContain('protected_ignored');
+    });
+
+    it('validateSharedPathGitHygiene rejects trailing-slash-only ignores, tracked files under dirs, and repo escapes', () => {
+      const { repoDir } = setupStandardRepo('shared-hygiene');
+      fs.writeFileSync(path.join(repoDir, '.gitignore'), '.paper-craft/\n.venv/\n.good-env\n', 'utf-8');
+      fs.mkdirSync(path.join(repoDir, '.venv', 'bin'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, '.good-env', 'bin'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'tracked-dir', 'sub'), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, 'tracked-dir', 'sub', 'keep.txt'), 'tracked\n', 'utf-8');
+      git(repoDir, 'add', '.gitignore', 'tracked-dir/sub/keep.txt');
+      git(repoDir, 'commit', '-m', 'Add gitignore and tracked dir');
+
+      const trailingRes = validateSharedPathGitHygiene(repoDir, repoDir, '.venv');
+      expect(trailingRes.ok).toBe(false);
+      if (!trailingRes.ok) {
+        expect(trailingRes.code).toBe('TRAILING_SLASH_ONLY');
+        expect(trailingRes.message).toContain('trailing slash');
+      }
+
+      const goodRes = validateSharedPathGitHygiene(repoDir, repoDir, '.good-env');
+      expect(goodRes).toEqual({
+        ok: true,
+        relPath: '.good-env',
+        targetExists: true,
+        targetIsDirectory: true,
+      });
+
+      const trackedDirRes = validateSharedPathGitHygiene(repoDir, repoDir, 'tracked-dir');
+      expect(trackedDirRes.ok).toBe(false);
+      if (!trackedDirRes.ok) {
+        expect(trackedDirRes.code).toBe('TRACKED');
+      }
+
+      const escapeRes = validateSharedPathGitHygiene(repoDir, repoDir, '../outside');
+      expect(escapeRes.ok).toBe(false);
+      if (!escapeRes.ok) {
+        expect(escapeRes.code).toBe('OUTSIDE_REPO');
+      }
+    });
+  });
+
+  describe('Unknown Key Pruning, --config-json, and Project Audit', () => {
+    it('init --config-json with --prune-unknown strips unknown keys and validates input', () => {
+      const { repoDir } = setupStandardRepo('cli-config-json');
+      const prep = prepareWorkspaceConfigInitialization(repoDir);
+
+      const badJsonRes = runCli(['init', '--repo-dir', repoDir, '--config-json', '{invalid']);
+      expect(badJsonRes.status).toBe(1);
+      expect(badJsonRes.stderr).toContain('Invalid JSON');
+
+      const nonObjRes = runCli(['init', '--repo-dir', repoDir, '--config-json', '["not-object"]']);
+      expect(nonObjRes.status).toBe(1);
+      expect(nonObjRes.stderr).toContain('must be a JSON object');
+
+      const payload = {
+        ...prep.draft,
+        default_workflow: 'legacy-flow',
+        extra_note: 'should-be-pruned',
+      };
+      expect(findUnknownWorkspaceConfigKeys(payload)).toEqual(['default_workflow', 'extra_note']);
+
+      const initRes = runCli([
+        'init',
+        '--repo-dir', repoDir,
+        '--config-json', JSON.stringify(payload),
+        '--prune-unknown',
+      ]);
+      expect(initRes.status).toBe(0);
+
+      const saved = loadWorkspaceConfig({ repoDir })?.data;
+      expect(saved).toBeDefined();
+      expect(saved).not.toHaveProperty('default_workflow');
+      expect(saved).not.toHaveProperty('extra_note');
+      for (const key of Object.keys(saved!)) {
+        expect((ALLOWED_WORKSPACE_CONFIG_KEYS as readonly string[]).includes(key)).toBe(true);
+      }
+    });
+
+    it('auditWorkspaceProject and cli audit report .paper-craft entries, git hygiene, and rootEntries accurately', () => {
+      const { repoDir } = setupStandardRepo('cli-audit');
+      const prep = prepareWorkspaceConfigInitialization(repoDir);
+      saveWorkspaceConfigInitialization({
+        primaryCheckout: repoDir,
+        config: {
+          ...prep.draft,
+          shared_paths: ['.venv'],
+          legacy_field: 'remove-me',
+        },
+      });
+
+      // Ignore workspace-config.json and compute.md ONLY via .git/info/exclude
+      fs.writeFileSync(
+        path.join(repoDir, '.git', 'info', 'exclude'),
+        '.paper-craft/\n',
+        'utf-8',
+      );
+      fs.writeFileSync(path.join(repoDir, '.gitignore'), '.venv/\n', 'utf-8');
+      fs.mkdirSync(path.join(repoDir, '.venv'), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, '.paper-craft', 'compute.md'), '# Compute\n', 'utf-8');
+      fs.writeFileSync(path.join(repoDir, '.paper-craft', 'unexpected.txt'), 'stray\n', 'utf-8');
+
+      fs.mkdirSync(path.join(repoDir, 'research-state'), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, 'research-state', 'RESEARCH-STATE.local.md'), '# State\n', 'utf-8');
+      git(repoDir, 'add', '.gitignore', 'research-state/RESEARCH-STATE.local.md');
+      git(repoDir, 'commit', '-m', 'Add gitignore and tracked research-state entry');
+
+      const audit = auditWorkspaceProject(repoDir);
+      expect(audit.primaryCheckout).toBe(repoDir);
+      expect(audit.sourceCheckout).toBe(repoDir);
+      expect(audit.isLinkedWorktree).toBe(false);
+      expect(audit.workspaceConfig.exists).toBe(true);
+      expect(audit.workspaceConfig.parseError).toBeNull();
+      expect(audit.workspaceConfig.unknownKeys).toEqual(['legacy_field']);
+
+      expect(audit.paperCraftDir.exists).toBe(true);
+      expect(audit.paperCraftDir.canonicalFiles).toEqual(ALLOWED_PAPER_CRAFT_FILES);
+      const strayEntry = audit.paperCraftDir.entries.find((e) => e.name === 'unexpected.txt');
+      expect(strayEntry).toBeDefined();
+      expect(strayEntry!.allowed).toBe(false);
+      expect(strayEntry!.gitIgnored).toBe(true);
+      expect(strayEntry!.ignoreSource).toContain('.git/info/exclude:');
+
+      expect(audit.gitHygiene.workspaceConfigFile.ignoredViaExcludeOnly).toBe(true);
+      expect(audit.gitHygiene.computePolicyFile.exists).toBe(true);
+      expect(audit.gitHygiene.computePolicyFile.gitIgnored).toBe(true);
+      expect(audit.gitHygiene.computePolicyFile.inSharedPaths).toBe(false);
+      expect(audit.gitHygiene.computePolicyFile.worktreeBrokenIfIgnored).toBe(true);
+      expect(audit.gitHygiene.researchStateDir.exists).toBe(true);
+      expect(audit.gitHygiene.researchStateDir.entryExists).toBe(true);
+      expect(audit.gitHygiene.researchStateDir.trackedFiles).toEqual(['research-state/RESEARCH-STATE.local.md']);
+      expect(audit.gitHygiene.sharedPaths).toHaveLength(1);
+      expect(audit.gitHygiene.sharedPaths[0].ok).toBe(false);
+      if (!audit.gitHygiene.sharedPaths[0].ok) {
+        expect(audit.gitHygiene.sharedPaths[0].code).toBe('TRAILING_SLASH_ONLY');
+      }
+
+      const rootNames = audit.rootEntries.map((e) => e.name);
+      expect(rootNames).not.toContain('.git');
+      expect(rootNames).toContain('README.md');
+      expect(rootNames).toContain('.venv');
+      const venvRoot = audit.rootEntries.find((e) => e.name === '.venv');
+      expect(venvRoot).toEqual({
+        name: '.venv',
+        kind: 'directory',
+        gitTracked: false,
+        gitIgnored: true,
+      });
+
+      const cliRes = runCli(['audit', '--repo-dir', repoDir]);
+      expect(cliRes.status).toBe(0);
+      expect(JSON.parse(cliRes.stdout)).toEqual(audit);
     });
   });
 });

@@ -42,7 +42,7 @@ disposable code worktrees. Assigned external result files authorize writes at th
 
 Resolve prior outputs from supplied delivery receipts' `artifact_locations`. Use explicit paths to read
 inputs at their source when supported. For fixed worktree input paths, use configured `shared_paths`
-via `pc-workspace` and route missing mappings through `pc-workspace-config` for review and approval.
+via `pc-workspace` and route missing mappings through `/pc-config` for review and approval.
 
 ### Worker delivery
 

@@ -18,6 +18,7 @@ Skills are the sole execution interface. The orchestrator selects specialist ski
 - `packages/papers/src/`: Zotero-backed `refs.jsonl` store, Markdown retrieval, BibTeX export, and CLI (`cli.ts`). Tests in `packages/papers/tests/`.
 - `packages/workspace/src/`: workspace creation, reuse, isolation, and task IO helpers (`cli.ts`). Tests in `packages/workspace/tests/`.
 - `packages/workspace-config/src/`: configuration resolution, initialization, and validation for orchestrator helpers (`cli.ts`). Tests in `packages/workspace-config/tests/`.
+- `skills/pc-config/`: unified project configuration, Git hygiene, compute policy, and `AGENTS.md` audit skill.
 - `skills/pc-orchestrator/`: LLM dispatch guidance, `workflows/default.json`, and receipt templates.
 - `skills/pc-papers/`: literature management and paper-evidence skill.
 - `skills/pc-workspace/`: workspace agent instructions and cognitive wrapper over `packages/workspace`.

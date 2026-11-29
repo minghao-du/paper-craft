@@ -7,8 +7,12 @@ import {
   containsPath,
   formatBibtex,
   isId,
+  isRecord,
+  parseReferenceLine,
+  parseRefsContent,
   readLocalState,
   readRefsJsonl,
+  readRefsText,
   resolveReferenceView,
   withFileLock,
   writeLocalStateAtomic,
@@ -39,6 +43,9 @@ import type {
   PaperContext,
   PaperExcerpt,
   PaperHit,
+  ProjectCheckOptions,
+  ProjectCheckResult,
+  ProjectCheckStatus,
   ProjectSyncWarning,
   ReadRange,
   ReadResult,
@@ -194,6 +201,243 @@ function reconcileAgainstGlobal(
     changed = true
   }
   return { refs: sorted, changed, warnings }
+}
+
+function compareValidProjectWithGlobal(
+  projectRefs: Reference[],
+  globalRefs: Reference[],
+): {
+  refreshed: Reference[]
+  staleCount: number
+  missingInGlobal: Array<{ id: string; zoteroKey: string; title: string }>
+} {
+  const globalByKey = new Map(globalRefs.map((r) => [r.zotero_key, r]))
+  const globalById = new Map(globalRefs.map((r) => [r.id, r]))
+  const missingInGlobal: Array<{ id: string; zoteroKey: string; title: string }> = []
+  const refreshed: Reference[] = []
+  let staleCount = 0
+
+  for (const ref of projectRefs) {
+    const globalMatch = globalByKey.get(ref.zotero_key) ?? globalById.get(ref.id)
+    if (!globalMatch) {
+      missingInGlobal.push({ id: ref.id, zoteroKey: ref.zotero_key, title: ref.title })
+      refreshed.push(ref)
+      continue
+    }
+    if (JSON.stringify(ref) !== JSON.stringify(globalMatch)) {
+      staleCount++
+    }
+    refreshed.push(globalMatch)
+  }
+
+  return { refreshed, staleCount, missingInGlobal }
+}
+
+function buildGlobalDoiLookup(globalRefs: Reference[]): Map<string, Reference[]> {
+  const byDoi = new Map<string, Reference[]>()
+  for (const ref of globalRefs) {
+    const normDoi = cleanDoi(ref.doi).toLowerCase()
+    if (!normDoi) continue
+    const list = byDoi.get(normDoi)
+    if (list) {
+      list.push(ref)
+    } else {
+      byDoi.set(normDoi, [ref])
+    }
+  }
+  return byDoi
+}
+
+function matchObjectAgainstGlobal(
+  obj: Record<string, unknown>,
+  globalByKey: Map<string, Reference>,
+  globalById: Map<string, Reference>,
+  globalByDoi: Map<string, Reference[]>,
+): { match?: Reference; ambiguousReason?: string } {
+  if (typeof obj.zotero_key === 'string' && obj.zotero_key) {
+    const byKey = globalByKey.get(obj.zotero_key)
+    if (byKey) return { match: byKey }
+  }
+  if (
+    isRecord(obj.source) &&
+    obj.source.type === 'zotero' &&
+    typeof obj.source.id === 'string' &&
+    obj.source.id
+  ) {
+    const bySourceId = globalByKey.get(obj.source.id)
+    if (bySourceId) return { match: bySourceId }
+  }
+  if (typeof obj.id === 'string' && obj.id) {
+    const byId = globalById.get(obj.id)
+    if (byId) return { match: byId }
+  }
+  if (typeof obj.doi === 'string') {
+    const normDoi = cleanDoi(obj.doi).toLowerCase()
+    if (normDoi) {
+      const doiMatches = globalByDoi.get(normDoi) ?? []
+      if (doiMatches.length > 1) {
+        return { ambiguousReason: `Ambiguous DOI "${normDoi}" matches multiple entries in global refs.jsonl` }
+      }
+      if (doiMatches.length === 1) {
+        return { match: doiMatches[0] }
+      }
+    }
+  }
+  return {}
+}
+
+function inspectInvalidProjectContent(
+  content: string,
+  projectRefsFile: string,
+  globalRefsPath: string,
+  repair: boolean,
+  dryRun: boolean,
+): ProjectCheckResult {
+  const globalIndexPresent = existsSync(globalRefsPath)
+  const globalRefs = globalIndexPresent ? readRefsJsonl(globalRefsPath, { allowMissing: false }) : []
+  const globalByKey = new Map(globalRefs.map((r) => [r.zotero_key, r]))
+  const globalById = new Map(globalRefs.map((r) => [r.id, r]))
+  const globalByDoi = buildGlobalDoiLookup(globalRefs)
+
+  const seenIds = new Set<string>()
+  const seenKeys = new Set<string>()
+  const seenPaths = new Set<string>()
+
+  const parseErrors: Array<{ line: number; message: string }> = []
+  const repairable: Array<{ line: number; matchedId: string; zoteroKey: string }> = []
+  const unresolvable: Array<{ line: number; reason: string }> = []
+  const resolvedRefs: Reference[] = []
+  let nonEmptyLines = 0
+
+  const lines = content.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim()
+    if (!trimmed) continue
+    nonEmptyLines++
+    const lineNumber = i + 1
+
+    let lineError: string | undefined
+    try {
+      const parsedRef = parseReferenceLine(trimmed, lineNumber, projectRefsFile)
+      if (seenIds.has(parsedRef.id)) {
+        lineError = `Duplicate reference id "${parsedRef.id}" in ${projectRefsFile}`
+      } else if (seenKeys.has(parsedRef.zotero_key)) {
+        lineError = `Duplicate zotero_key "${parsedRef.zotero_key}" in ${projectRefsFile}`
+      } else if (seenPaths.has(parsedRef.md_path)) {
+        lineError = `Duplicate md_path "${parsedRef.md_path}" in ${projectRefsFile}`
+      } else {
+        seenIds.add(parsedRef.id)
+        seenKeys.add(parsedRef.zotero_key)
+        seenPaths.add(parsedRef.md_path)
+      }
+    } catch (error) {
+      lineError = errorMessage(error)
+    }
+
+    if (lineError !== undefined) {
+      parseErrors.push({ line: lineNumber, message: lineError })
+    }
+
+    let rawParsed: unknown
+    try {
+      rawParsed = JSON.parse(trimmed)
+    } catch {
+      unresolvable.push({ line: lineNumber, reason: lineError ?? `Malformed JSON in ${projectRefsFile}:${lineNumber}` })
+      continue
+    }
+    if (!isRecord(rawParsed)) {
+      unresolvable.push({
+        line: lineNumber,
+        reason: lineError ?? `Expected JSON object in ${projectRefsFile}:${lineNumber}`,
+      })
+      continue
+    }
+
+    if (!globalIndexPresent) {
+      if (lineError !== undefined) {
+        unresolvable.push({ line: lineNumber, reason: `${lineError}; global refs.jsonl is missing` })
+      }
+      continue
+    }
+
+    const { match, ambiguousReason } = matchObjectAgainstGlobal(rawParsed, globalByKey, globalById, globalByDoi)
+    if (ambiguousReason) {
+      unresolvable.push({ line: lineNumber, reason: ambiguousReason })
+      continue
+    }
+    if (match) {
+      if (lineError !== undefined) {
+        repairable.push({ line: lineNumber, matchedId: match.id, zoteroKey: match.zotero_key })
+      }
+      resolvedRefs.push(match)
+    } else {
+      unresolvable.push({
+        line: lineNumber,
+        reason: lineError ? `${lineError}; no matching entry in global refs.jsonl` : 'No matching entry in global refs.jsonl',
+      })
+    }
+  }
+
+  if (repair) {
+    if (!globalIndexPresent) {
+      throw new Error(
+        `Cannot repair project refs at ${projectRefsFile}: global refs.jsonl is missing at ${globalRefsPath}; run pc-papers sync first`,
+      )
+    }
+    if (unresolvable.length > 0) {
+      const details = unresolvable.map((u) => `line ${u.line}: ${u.reason}`).join('; ')
+      throw new Error(
+        `Cannot repair project refs at ${projectRefsFile}: ${unresolvable.length} unresolvable line(s) (${details})`,
+      )
+    }
+
+    const deduped: Reference[] = []
+    const dedupKeys = new Set<string>()
+    const dedupIds = new Set<string>()
+    for (const ref of resolvedRefs) {
+      if (dedupKeys.has(ref.zotero_key) || dedupIds.has(ref.id)) continue
+      dedupKeys.add(ref.zotero_key)
+      dedupIds.add(ref.id)
+      deduped.push(ref)
+    }
+    deduped.sort(compareRefsById)
+
+    if (!dryRun) {
+      withFileLock(`${projectRefsFile}.lock`, () => {
+        writeRefsJsonlAtomic(projectRefsFile, deduped)
+      })
+    }
+
+    return {
+      exists: true,
+      projectRefsFile,
+      valid: true,
+      status: dryRun ? 'invalid' : 'repaired',
+      total: deduped.length,
+      globalIndexPresent: true,
+      staleCount: 0,
+      missingInGlobal: [],
+      parseErrors,
+      repairable,
+      unresolvable: [],
+      repaired: !dryRun,
+    }
+  }
+
+  return {
+    exists: true,
+    projectRefsFile,
+    valid: false,
+    status: 'invalid',
+    total: nonEmptyLines,
+    globalIndexPresent,
+    staleCount: 0,
+    missingInGlobal: [],
+    parseErrors,
+    repairable,
+    unresolvable,
+    repaired: false,
+  }
 }
 
 function matchesAuthorFilter(authors: ReferenceAuthor[], filterToken: string): boolean {
@@ -632,6 +876,138 @@ export class PaperStore {
       projectWarnings,
       changes,
       truncated: changes.length < added + updated + removed,
+    }
+  }
+
+  checkProject(options: ProjectCheckOptions = {}): ProjectCheckResult {
+    const projectRefsFile = this.requireProjectRefsFile()
+    const repair = options.repair ?? false
+    const dryRun = options.dryRun ?? false
+
+    const content = readRefsText(projectRefsFile)
+    if (content === null) {
+      return {
+        exists: false,
+        projectRefsFile,
+        valid: true,
+        status: 'absent',
+        total: 0,
+        globalIndexPresent: existsSync(this.globalRefsPath),
+        staleCount: 0,
+        missingInGlobal: [],
+        parseErrors: [],
+        repairable: [],
+        unresolvable: [],
+        repaired: false,
+      }
+    }
+
+    let projectRefs: Reference[]
+    try {
+      projectRefs = parseRefsContent(content, projectRefsFile)
+    } catch {
+      return inspectInvalidProjectContent(content, projectRefsFile, this.globalRefsPath, repair, dryRun)
+    }
+
+    if (!existsSync(this.globalRefsPath)) {
+      return {
+        exists: true,
+        projectRefsFile,
+        valid: true,
+        status: 'valid',
+        total: projectRefs.length,
+        globalIndexPresent: false,
+        staleCount: 0,
+        missingInGlobal: [],
+        parseErrors: [],
+        repairable: [],
+        unresolvable: [],
+        repaired: false,
+      }
+    }
+
+    const globalRefs = readRefsJsonl(this.globalRefsPath, { allowMissing: false })
+    const comparison = compareValidProjectWithGlobal(projectRefs, globalRefs)
+
+    if (comparison.staleCount > 0 && comparison.missingInGlobal.length === 0 && repair && !dryRun) {
+      return withFileLock(`${projectRefsFile}.lock`, () => {
+        const latestGlobal = readRefsJsonl(this.globalRefsPath, { allowMissing: false })
+        const latestProject = readRefsJsonl(projectRefsFile, { allowMissing: false })
+        const latest = compareValidProjectWithGlobal(latestProject, latestGlobal)
+
+        if (latest.missingInGlobal.length > 0) {
+          return {
+            exists: true,
+            projectRefsFile,
+            valid: true,
+            status: 'missing_in_global',
+            total: latestProject.length,
+            globalIndexPresent: true,
+            staleCount: latest.staleCount,
+            missingInGlobal: latest.missingInGlobal,
+            parseErrors: [],
+            repairable: [],
+            unresolvable: [],
+            repaired: false,
+          }
+        }
+
+        if (latest.staleCount > 0) {
+          const sorted = [...latest.refreshed].sort(compareRefsById)
+          writeRefsJsonlAtomic(projectRefsFile, sorted)
+          return {
+            exists: true,
+            projectRefsFile,
+            valid: true,
+            status: 'repaired',
+            total: sorted.length,
+            globalIndexPresent: true,
+            staleCount: latest.staleCount,
+            missingInGlobal: [],
+            parseErrors: [],
+            repairable: [],
+            unresolvable: [],
+            repaired: true,
+          }
+        }
+
+        return {
+          exists: true,
+          projectRefsFile,
+          valid: true,
+          status: 'valid',
+          total: latestProject.length,
+          globalIndexPresent: true,
+          staleCount: 0,
+          missingInGlobal: [],
+          parseErrors: [],
+          repairable: [],
+          unresolvable: [],
+          repaired: false,
+        }
+      })
+    }
+
+    const status: ProjectCheckStatus =
+      comparison.missingInGlobal.length > 0
+        ? 'missing_in_global'
+        : comparison.staleCount > 0
+          ? 'needs_refresh'
+          : 'valid'
+
+    return {
+      exists: true,
+      projectRefsFile,
+      valid: true,
+      status,
+      total: projectRefs.length,
+      globalIndexPresent: true,
+      staleCount: comparison.staleCount,
+      missingInGlobal: comparison.missingInGlobal,
+      parseErrors: [],
+      repairable: [],
+      unresolvable: [],
+      repaired: false,
     }
   }
 

@@ -169,9 +169,9 @@ The Orchestrator coordinates execution by reading a workflow definition and adva
 its stages as a state machine. It contains no hardcoded stage logic; domain delivery sequences
 are fully decoupled into modular workflow files.
 
-Resolve `<skill-dir>` to the real absolute directory containing this `SKILL.md` (follow installation symlinks),
-`<paper-craft-root>` to its checkout root two levels above, and `<config-skill-dir>` to the installed
-`pc-workspace-config` directory. Run `pnpm install` in that checkout once to provide the TypeScript helpers.
+Resolve `<skill-dir>` to the real absolute directory containing this `SKILL.md` (follow installation symlinks)
+and `<paper-craft-root>` to its checkout root two levels above (workspace-config helpers live at
+`<paper-craft-root>/packages/workspace-config/src/cli.ts`). Run `pnpm install` in that checkout once to provide the TypeScript helpers.
 The helper commands below use that checkout explicitly and work from any task working directory.
 
 ### 1. Workflow Loading & Completion Policy
@@ -184,7 +184,7 @@ The helper commands below use that checkout explicitly and work from any task wo
 ### 2. Workflow Entry & Configuration Gate
 Before creating task worktrees or initializing workflow runtime state:
 1. **Workspace Configuration Check**: Verify that `.paper-craft/workspace-config.json` exists and is valid (run `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/workspace-config/src/cli.ts" validate --repo-dir <repo_dir>`).
-2. **Missing / Invalid Configuration Handling**: If the configuration is missing or invalid, halt immediately to the Decision Board. Clearly explain the missing configuration and guide the user to run `pc-workspace-config`. Do NOT dispatch task worktrees on the error path.
+2. **Missing / Invalid Configuration Handling**: If the configuration is missing or invalid, halt immediately to the Decision Board. Clearly explain the missing configuration and guide the user to run `/pc-config`. Do NOT dispatch task worktrees on the error path.
 
 ### 3. Execution Loop
 For each stage defined in the loaded workflow:

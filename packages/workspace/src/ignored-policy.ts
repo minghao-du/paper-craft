@@ -4,8 +4,9 @@ import path from 'node:path';
 import {
   loadWorkspaceConfig,
   normalizeRelativePathList,
+  validateSharedPathGitHygiene,
 } from '../../workspace-config/src/index.js';
-import { isParentDir, resolvePath, runGit } from './git.js';
+import { isParentDir, resolvePath } from './git.js';
 import { type SharedPathStatus, WorkspaceError } from './types.js';
 
 /**
@@ -318,44 +319,21 @@ export function syncSharedPathsInWorktree(
   const statuses: SharedPathStatus[] = [];
 
   for (const relPath of sharedPaths) {
-    const segments = relPath.split('/');
+    const hygiene = validateSharedPathGitHygiene(targetPath, primaryCheckout, relPath);
+    if (!hygiene.ok) {
+      if (hygiene.code === 'TRACKED') {
+        throw new WorkspaceError('WORKTREE_CONFLICT', hygiene.message);
+      }
+      throw new WorkspaceError('CONFIG_INVALID', hygiene.message);
+    }
+
+    const segments = hygiene.relPath.split('/');
     const primaryTarget = path.join(primaryCheckout, ...segments);
     const worktreeLink = path.join(targetPath, ...segments);
 
-    if (!isParentDir(primaryCheckout, primaryTarget) || !isParentDir(targetPath, worktreeLink)) {
-      throw new WorkspaceError(
-        'CONFIG_INVALID',
-        `Shared path '${relPath}' resolves outside the repository boundary.`,
-      );
-    }
-
-    const trackedCheck = runGit(targetPath, 'ls-files', '--error-unmatch', '--', relPath);
-    if (trackedCheck.code === 0) {
-      throw new WorkspaceError(
-        'WORKTREE_CONFLICT',
-        `Shared path '${relPath}' is tracked by Git and cannot be symlinked.`,
-      );
-    }
-
-    const exactIgnored = runGit(targetPath, 'check-ignore', '-q', '--', relPath).code === 0;
-    const dirIgnored = runGit(targetPath, 'check-ignore', '-q', '--', `${relPath}/`).code === 0;
-    if (!exactIgnored && !dirIgnored) {
-      throw new WorkspaceError(
-        'CONFIG_INVALID',
-        `Shared path '${relPath}' is not ignored by Git. Add '${relPath}' (without trailing slash) to .gitignore.`,
-      );
-    }
-
-    if (!fs.existsSync(primaryTarget)) {
-      statuses.push({ path: relPath, status: 'skipped_absent' });
+    if (!hygiene.targetExists) {
+      statuses.push({ path: hygiene.relPath, status: 'skipped_absent' });
       continue;
-    }
-
-    if (fs.statSync(primaryTarget).isDirectory() && !exactIgnored) {
-      throw new WorkspaceError(
-        'CONFIG_INVALID',
-        `Shared path '${relPath}' is ignored only with a trailing slash ('${relPath}/'), which Git does not apply to symlinks. Add '${relPath}' without a trailing slash to .gitignore.`,
-      );
     }
 
     let existingStat: fs.Stats | null;
@@ -380,13 +358,13 @@ export function syncSharedPathsInWorktree(
           `Existing symlink at '${relPath}' points to '${actualTarget ?? 'invalid'}', expected '${expectedTarget}'.`,
         );
       }
-      statuses.push({ path: relPath, status: 'reused' });
+      statuses.push({ path: hygiene.relPath, status: 'reused' });
       continue;
     }
 
     fs.mkdirSync(path.dirname(worktreeLink), { recursive: true });
     fs.symlinkSync(primaryTarget, worktreeLink);
-    statuses.push({ path: relPath, status: 'linked' });
+    statuses.push({ path: hygiene.relPath, status: 'linked' });
   }
 
   return statuses;

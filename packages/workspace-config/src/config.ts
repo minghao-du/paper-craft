@@ -1,13 +1,49 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export const SCHEMA_VERSION = '1.0';
 export const CONFIG_REL_PATH = '.paper-craft/workspace-config.json';
+export const ALLOWED_PAPER_CRAFT_FILES = ['workspace-config.json', 'compute.md', 'refs.jsonl'] as const;
+export const ALLOWED_WORKSPACE_CONFIG_KEYS = [
+  'schema_version',
+  'delivery_target',
+  'base_remote',
+  'push_remote',
+  'base_branch',
+  'worktree_container',
+  'workflow',
+  'delivery_attempts_max',
+  'replans_max',
+  'shared_paths',
+  'cleanable_ignored',
+  'protected_ignored',
+] as const;
 export const DEFAULT_WORKTREE_CONTAINER = '../project-worktrees';
 export const DEFAULT_WORKFLOW = 'default';
 export const DEFAULT_DELIVERY_ATTEMPTS_MAX = 3;
 export const DEFAULT_REPLANS_MAX = 2;
+
+export type SharedPathHygieneErrorCode =
+  | 'OUTSIDE_REPO'
+  | 'TRACKED'
+  | 'NOT_IGNORED'
+  | 'TRAILING_SLASH_ONLY';
+
+export type SharedPathHygieneResult =
+  | {
+      ok: true;
+      relPath: string;
+      targetExists: boolean;
+      targetIsDirectory: boolean;
+    }
+  | {
+      ok: false;
+      relPath: string;
+      code: SharedPathHygieneErrorCode;
+      message: string;
+    };
 
 export interface ResolvedWorkspaceConfig {
   schema_version: string;
@@ -126,6 +162,227 @@ function resolvePath(value: string): string {
   if (fs.existsSync(absolute)) return fs.realpathSync(absolute);
   const parent = path.dirname(absolute);
   return parent === absolute ? absolute : path.join(resolvePath(parent), path.basename(absolute));
+}
+
+function isParentDir(parent: string, child: string): boolean {
+  const p = resolvePath(parent);
+  const c = resolvePath(child);
+  if (p === c) return true;
+  const rel = path.relative(p, c);
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function isStrictParentDir(parent: string, child: string): boolean {
+  const p = resolvePath(parent);
+  const c = resolvePath(child);
+  if (p === c) return false;
+  const rel = path.relative(p, c);
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function resolveSymlinkTargetIfLink(targetPath: string): string | null {
+  try {
+    const lstat = fs.lstatSync(targetPath);
+    if (!lstat.isSymbolicLink()) return null;
+    const rawTarget = fs.readlinkSync(targetPath);
+    const absTarget = path.isAbsolute(rawTarget)
+      ? rawTarget
+      : path.resolve(path.dirname(targetPath), rawTarget);
+    return resolvePath(absTarget);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Check whether `relPath` is matched by Git ignore rules when treated as a non-directory
+ * (e.g., a symlink), even if `relPath` currently exists as a real directory in `checkoutDir`.
+ */
+function checkExactNonDirIgnored(resolvedCheckout: string, checkoutTarget: string, normalized: string): boolean {
+  let isRealDir: boolean;
+  try {
+    isRealDir = fs.lstatSync(checkoutTarget).isDirectory();
+  } catch {
+    isRealDir = false;
+  }
+
+  if (!isRealDir) {
+    const [exactCode] = runGit(resolvedCheckout, 'check-ignore', '-q', '--', normalized);
+    return exactCode === 0;
+  }
+
+  const [gitDirCode, rawGitDir] = runGit(resolvedCheckout, 'rev-parse', '--absolute-git-dir');
+  if (gitDirCode !== 0 || !rawGitDir) {
+    const [exactCode] = runGit(resolvedCheckout, 'check-ignore', '-q', '--', normalized);
+    return exactCode === 0;
+  }
+
+  const tmpWorkTree = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-ignore-check-'));
+  try {
+    const segments = normalized.split('/');
+    const copyGitignoreIfPresent = (relParts: string[]): void => {
+      const src = path.join(resolvedCheckout, ...relParts, '.gitignore');
+      const dstDir = path.join(tmpWorkTree, ...relParts);
+      if (relParts.length > 0) {
+        fs.mkdirSync(dstDir, { recursive: true });
+      }
+      try {
+        if (fs.statSync(src).isFile()) {
+          fs.copyFileSync(src, path.join(dstDir, '.gitignore'));
+        }
+      } catch {
+        // ignore missing .gitignore
+      }
+    };
+
+    copyGitignoreIfPresent([]);
+    for (let i = 1; i < segments.length; i += 1) {
+      copyGitignoreIfPresent(segments.slice(0, i));
+    }
+
+    const [exactCode] = runGit(
+      tmpWorkTree,
+      '--git-dir',
+      rawGitDir,
+      '--work-tree',
+      tmpWorkTree,
+      'check-ignore',
+      '-q',
+      '--',
+      normalized,
+    );
+    return exactCode === 0;
+  } finally {
+    fs.rmSync(tmpWorkTree, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Validate repository containment and Git ignore/tracking hygiene for a configured shared_paths entry.
+ */
+export function validateSharedPathGitHygiene(
+  checkoutDir: string,
+  primaryCheckout: string,
+  relPath: string,
+): SharedPathHygieneResult {
+  const trimmed = relPath.trim().replace(/\\/g, '/');
+  let normalized = trimmed;
+  while (normalized.startsWith('./')) {
+    normalized = normalized.slice(2);
+  }
+  normalized = normalized.replace(/\/+$/, '');
+  const segments = normalized ? normalized.split('/') : [];
+
+  if (
+    !normalized ||
+    normalized === '.' ||
+    trimmed.startsWith('/') ||
+    /^[a-zA-Z]:\//.test(trimmed) ||
+    segments.some((s) => s === '' || s === '.' || s === '..') ||
+    normalized === '.git' ||
+    normalized.startsWith('.git/')
+  ) {
+    return {
+      ok: false,
+      relPath: normalized || relPath,
+      code: 'OUTSIDE_REPO',
+      message: `Shared path '${relPath}' resolves outside the repository boundary.`,
+    };
+  }
+
+  const resolvedPrimary = resolvePath(primaryCheckout);
+  const resolvedCheckout = resolvePath(checkoutDir);
+  const primaryTarget = path.join(resolvedPrimary, ...segments);
+  const checkoutTarget = path.join(resolvedCheckout, ...segments);
+
+  const primaryLinkTarget = resolveSymlinkTargetIfLink(primaryTarget);
+  const primaryTargetOk =
+    isParentDir(resolvedPrimary, path.dirname(primaryTarget)) &&
+    isStrictParentDir(resolvedPrimary, primaryLinkTarget ?? primaryTarget);
+  if (!primaryTargetOk) {
+    return {
+      ok: false,
+      relPath: normalized,
+      code: 'OUTSIDE_REPO',
+      message: `Shared path '${normalized}' resolves outside the repository boundary.`,
+    };
+  }
+
+  const checkoutParentOk = isParentDir(resolvedCheckout, path.dirname(checkoutTarget));
+  const checkoutLinkTarget = resolveSymlinkTargetIfLink(checkoutTarget);
+  const effectiveCheckoutTarget = checkoutLinkTarget ?? checkoutTarget;
+  const checkoutTargetOk =
+    isStrictParentDir(resolvedCheckout, effectiveCheckoutTarget) ||
+    (checkoutLinkTarget !== null && checkoutLinkTarget === (primaryLinkTarget ?? resolvePath(primaryTarget)));
+
+  if (!checkoutParentOk || !checkoutTargetOk) {
+    return {
+      ok: false,
+      relPath: normalized,
+      code: 'OUTSIDE_REPO',
+      message: `Shared path '${normalized}' resolves outside the repository boundary.`,
+    };
+  }
+
+  const [unmatchCode] = runGit(resolvedCheckout, 'ls-files', '--error-unmatch', '--', normalized);
+  const [lsCode, lsStdout] = runGit(resolvedCheckout, 'ls-files', '--', normalized);
+  if (unmatchCode === 0 || (lsCode === 0 && lsStdout.length > 0)) {
+    return {
+      ok: false,
+      relPath: normalized,
+      code: 'TRACKED',
+      message: `Shared path '${normalized}' is tracked by Git and cannot be symlinked.`,
+    };
+  }
+
+  const exactIgnored = checkExactNonDirIgnored(resolvedCheckout, checkoutTarget, normalized);
+  const [dirCode] = runGit(resolvedCheckout, 'check-ignore', '-q', '--', `${normalized}/`);
+  const dirIgnored = dirCode === 0;
+
+  if (!exactIgnored && !dirIgnored) {
+    return {
+      ok: false,
+      relPath: normalized,
+      code: 'NOT_IGNORED',
+      message: `Shared path '${normalized}' is not ignored by Git. Add '${normalized}' (without trailing slash) to .gitignore.`,
+    };
+  }
+
+  let targetExists: boolean;
+  let targetIsDirectory: boolean;
+  try {
+    const stat = fs.statSync(primaryTarget);
+    targetExists = true;
+    targetIsDirectory = stat.isDirectory();
+  } catch {
+    targetExists = false;
+    targetIsDirectory = false;
+  }
+
+  if ((targetIsDirectory && !exactIgnored) || (!targetExists && !exactIgnored && dirIgnored)) {
+    return {
+      ok: false,
+      relPath: normalized,
+      code: 'TRAILING_SLASH_ONLY',
+      message: `Shared path '${normalized}' is ignored only with a trailing slash ('${normalized}/'), which Git does not apply to symlinks. Add '${normalized}' without a trailing slash to .gitignore.`,
+    };
+  }
+
+  if (targetExists && !targetIsDirectory && !exactIgnored) {
+    return {
+      ok: false,
+      relPath: normalized,
+      code: 'NOT_IGNORED',
+      message: `Shared path '${normalized}' is not ignored by Git. Add '${normalized}' (without trailing slash) to .gitignore.`,
+    };
+  }
+
+  return {
+    ok: true,
+    relPath: normalized,
+    targetExists,
+    targetIsDirectory,
+  };
 }
 
 /** Write dictionary or object to file atomically with flush, fsync, and rename. */
@@ -296,7 +553,7 @@ function loadWorkspaceConfigHelper(
     rawContent = fs.readFileSync(resolvedConfigPath, 'utf8');
   } catch (error) {
     throw new Error(
-      `Cannot read workspace configuration at ${resolvedConfigPath}: ${String(error)}. Please run 'pc-workspace-config' to reconfigure.`,
+      `Cannot read workspace configuration at ${resolvedConfigPath}: ${String(error)}. Please run '/pc-config' to reconfigure.`,
       { cause: error },
     );
   }
@@ -306,14 +563,14 @@ function loadWorkspaceConfigHelper(
     data = JSON.parse(rawContent);
   } catch (error) {
     throw new Error(
-      `Malformed JSON in workspace configuration at ${resolvedConfigPath}: ${String(error)}. Please run 'pc-workspace-config' to reconfigure.`,
+      `Malformed JSON in workspace configuration at ${resolvedConfigPath}: ${String(error)}. Please run '/pc-config' to reconfigure.`,
       { cause: error },
     );
   }
 
   if (!isRecord(data)) {
     throw new Error(
-      `Workspace configuration at ${resolvedConfigPath} must be a JSON object. Please run 'pc-workspace-config' to reconfigure.`,
+      `Workspace configuration at ${resolvedConfigPath} must be a JSON object. Please run '/pc-config' to reconfigure.`,
     );
   }
 
@@ -405,12 +662,12 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
     const errors = validateWorkspaceConfig(configData, primaryCheckout);
     if (errors.length) {
       throw new Error(
-        `Workspace configuration at ${loaded.configPath} is invalid:\n  - ${errors.join('\n  - ')}\nPlease run 'pc-workspace-config' to reconfigure.`,
+        `Workspace configuration at ${loaded.configPath} is invalid:\n  - ${errors.join('\n  - ')}\nPlease run '/pc-config' to reconfigure.`,
       );
     }
   } else if (options.requireFile) {
     throw new Error(
-      `Workspace configuration missing at ${loaded.configPath}. Please run 'pc-workspace-config' to initialize.`,
+      `Workspace configuration missing at ${loaded.configPath}. Please run '/pc-config' to initialize.`,
     );
   }
 
@@ -440,7 +697,7 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
   );
   if (!baseRemote) {
     throw new Error(
-      "Cannot determine base_remote: configuration missing or undetectable from repository remotes. Do not guess fallback defaults. Please run 'pc-workspace-config' or specify --base-remote explicitly.",
+      "Cannot determine base_remote: configuration missing or undetectable from repository remotes. Do not guess fallback defaults. Please run '/pc-config' or specify --base-remote explicitly.",
     );
   }
 
@@ -461,14 +718,14 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
   }
   if (!deliveryTarget) {
     throw new Error(
-      `Cannot determine delivery_target: configuration missing or undetectable from remote '${baseRemote}'. Do not guess fallback defaults like 'local/repo'. Please run 'pc-workspace-config' or specify --delivery-target explicitly.`,
+      `Cannot determine delivery_target: configuration missing or undetectable from remote '${baseRemote}'. Do not guess fallback defaults like 'local/repo'. Please run '/pc-config' or specify --delivery-target explicitly.`,
     );
   }
 
   const baseBranch = explicitOrFile('base_branch') ?? probeDefaultBranch(primaryCheckout, baseRemote);
   if (!baseBranch) {
     throw new Error(
-      `Cannot determine base_branch from remote '${baseRemote}'. Do not guess fallback defaults like 'main'. Please run 'pc-workspace-config' or specify --base-branch explicitly.`,
+      `Cannot determine base_branch from remote '${baseRemote}'. Do not guess fallback defaults like 'main'. Please run '/pc-config' or specify --base-branch explicitly.`,
     );
   }
 

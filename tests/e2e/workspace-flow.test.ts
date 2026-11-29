@@ -199,7 +199,7 @@ describe('Issue #38: Workspace Config E2E', () => {
     // 1. Missing config check via config.py validate
     const checkMissing = runWorkspaceConfigCli(['validate', '--repo-dir', repoDir]);
     expect(checkMissing.status).not.toBe(0);
-    expect(checkMissing.stderr).toContain('pc-workspace-config');
+    expect(checkMissing.stderr).toContain('/pc-config');
     expect(checkMissing.stderr.toLowerCase()).toContain('missing');
 
     // Lifecycle kernel initialization with --require-config must fail when config is missing
@@ -211,7 +211,7 @@ describe('Issue #38: Workspace Config E2E', () => {
       '--repo-dir', repoDir,
     ]);
     expect(initFail.status).not.toBe(0);
-    expect(initFail.stderr).toContain('pc-workspace-config');
+    expect(initFail.stderr).toContain('/pc-config');
 
     // Ensure no task worktree was created anywhere in testEnv
     const potentialWorktree = path.join(testEnv.dir, 'project-worktrees');

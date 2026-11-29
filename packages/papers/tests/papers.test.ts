@@ -18,6 +18,7 @@ import {
   canonicalPath,
   PaperStore,
   type MetadataSource,
+  type ProjectCheckResult,
   type Reference,
   type ZoteroSourceItem,
 } from '../src/index.js'
@@ -851,6 +852,294 @@ test('CLI resolves linked Git worktrees to primary checkout, rejects missing sea
     assert.ok(bibJson.result.bibtex.includes('{ESL-PSC}'))
     assert.ok(bibJson.result.bibtex.includes('{mRNA}'))
     assert.ok(bibJson.result.bibtex.includes('{$\\alpha$}'))
+  } finally {
+    f.close()
+  }
+})
+
+// 6. checkProject & check CLI: absent, stale/missing_in_global, legacy repair, & fail-fast guards
+test('checkProject reports absent project refs.jsonl without requiring Zotero or creating files', () => {
+  const f = createFixture()
+  try {
+    const projectDir = join(f.root, 'absent-project')
+    mkdirSync(projectDir, { recursive: true })
+    const projectRefsFile = join(projectDir, '.paper-craft', 'refs.jsonl')
+
+    const store = new PaperStore({ libraryDir: f.libraryDir, projectRefsFile })
+    const result = store.checkProject()
+    assert.deepEqual(result, {
+      exists: false,
+      projectRefsFile,
+      valid: true,
+      status: 'absent',
+      total: 0,
+      globalIndexPresent: false,
+      staleCount: 0,
+      missingInGlobal: [],
+      parseErrors: [],
+      repairable: [],
+      unresolvable: [],
+      repaired: false,
+    })
+    assert.equal(existsSync(projectRefsFile), false)
+
+    // CLI check requires --project or --collection-file
+    const missingFlag = spawnSync(
+      process.execPath,
+      ['--import', runtimeImport, cliPath, 'check', '--library', f.libraryDir],
+      { encoding: 'utf8', timeout: 10_000 },
+    )
+    assert.notEqual(missingFlag.status, 0)
+    const missingJson = JSON.parse(missingFlag.stdout) as { ok: boolean; error: { code: string } }
+    assert.equal(missingJson.ok, false)
+    assert.equal(missingJson.error.code, 'invalid_input')
+  } finally {
+    f.close()
+  }
+})
+
+test('checkProject detects missing_in_global and refreshes stale entries via CLI --repair without touching global state', () => {
+  const f = createFixture()
+  try {
+    const globalRef: Reference = {
+      id: 'alpha2024new',
+      zotero_key: 'K_ALPHA',
+      item_type: 'journalArticle',
+      doi: '10.1000/alpha',
+      title: 'Alpha Fresh Title',
+      authors: [{ first: 'Ada', last: 'Lovelace', role: 'author' }],
+      published: { year: 2024 },
+      venue: 'Nature',
+      abstract: 'Updated abstract.',
+      md_path: 'alpha2024new.md',
+    }
+    const staleProjectRef: Reference = {
+      ...globalRef,
+      id: 'alpha2024old',
+      title: 'Alpha Stale Title',
+      md_path: 'alpha2024old.md',
+    }
+    const missingGlobalRef: Reference = {
+      id: 'ghost2020',
+      zotero_key: 'K_GHOST',
+      item_type: 'journalArticle',
+      doi: '10.1000/ghost',
+      title: 'Missing Globally',
+      authors: [{ first: 'Alan', last: 'Turing', role: 'author' }],
+      published: { year: 2020 },
+      venue: 'Mind',
+      abstract: 'Ghost paper.',
+      md_path: 'ghost2020.md',
+    }
+
+    const globalRefsPath = join(f.libraryDir, 'refs.jsonl')
+    const globalContent = JSON.stringify(globalRef) + '\n'
+    writeFileSync(globalRefsPath, globalContent, 'utf8')
+    const statePath = join(f.libraryDir, '.paper-craft', 'state.json')
+
+    const projectRefsFile = join(f.root, 'proj', '.paper-craft', 'refs.jsonl')
+    mkdirSync(join(projectRefsFile, '..'), { recursive: true })
+    writeFileSync(
+      projectRefsFile,
+      [JSON.stringify(staleProjectRef), JSON.stringify(missingGlobalRef)].join('\n') + '\n',
+      'utf8',
+    )
+
+    // Intentionally omit zoteroDir/metadataSource to prove check never touches Zotero SQLite
+    const store = new PaperStore({ libraryDir: f.libraryDir, projectRefsFile })
+    const missingCheck = store.checkProject()
+    assert.equal(missingCheck.valid, true)
+    assert.equal(missingCheck.status, 'missing_in_global')
+    assert.equal(missingCheck.staleCount, 1)
+    assert.deepEqual(missingCheck.missingInGlobal, [
+      { id: 'ghost2020', zoteroKey: 'K_GHOST', title: 'Missing Globally' },
+    ])
+
+    // Remove the missing entry so only the stale entry remains; test CLI dry-run and --repair
+    writeFileSync(projectRefsFile, JSON.stringify(staleProjectRef) + '\n', 'utf8')
+
+    const runCheckCli = (extraArgs: string[]) =>
+      spawnSync(
+        process.execPath,
+        [
+          '--import',
+          runtimeImport,
+          cliPath,
+          'check',
+          '--library',
+          f.libraryDir,
+          '--collection-file',
+          projectRefsFile,
+          ...extraArgs,
+        ],
+        { encoding: 'utf8', timeout: 10_000 },
+      )
+
+    const dryRunRes = runCheckCli(['--repair', '--dry-run'])
+    assert.equal(dryRunRes.status, 0, dryRunRes.stderr)
+    const dryRunJson = JSON.parse(dryRunRes.stdout) as { ok: boolean; result: ProjectCheckResult }
+    assert.equal(dryRunJson.ok, true)
+    assert.equal(dryRunJson.result.status, 'needs_refresh')
+    assert.equal(dryRunJson.result.repaired, false)
+    assert.equal(dryRunJson.result.staleCount, 1)
+    assert.equal(readJsonlRaw(projectRefsFile)[0].id, 'alpha2024old')
+
+    const repairRes = runCheckCli(['--repair'])
+    assert.equal(repairRes.status, 0, repairRes.stderr)
+    const repairJson = JSON.parse(repairRes.stdout) as { ok: boolean; result: ProjectCheckResult }
+    assert.equal(repairJson.ok, true)
+    assert.equal(repairJson.result.status, 'repaired')
+    assert.equal(repairJson.result.repaired, true)
+    assert.equal(repairJson.result.valid, true)
+    assert.equal(readJsonlRaw(projectRefsFile)[0].id, 'alpha2024new')
+    assert.equal(readJsonlRaw(projectRefsFile)[0].title, 'Alpha Fresh Title')
+
+    // Global refs.jsonl and state.json must remain untouched
+    assert.equal(readFileSync(globalRefsPath, 'utf8'), globalContent)
+    assert.equal(existsSync(statePath), false)
+  } finally {
+    f.close()
+  }
+})
+
+test('checkProject diagnoses legacy refs.jsonl, repairs deterministically via --repair, and fails fast on unresolvable or missing global index', () => {
+  const f = createFixture()
+  try {
+    const globalRef1: Reference = {
+      id: 'smith2023',
+      zotero_key: '5W8B2HGR',
+      item_type: 'journalArticle',
+      doi: '10.1000/smith',
+      title: 'Smith Legacy Paper',
+      authors: [{ first: 'Jane', last: 'Smith', role: 'author' }],
+      published: { year: 2023 },
+      venue: 'Science',
+      abstract: 'Smith abstract.',
+      md_path: 'smith2023.md',
+    }
+    const globalRef2: Reference = {
+      id: 'jones2022new',
+      zotero_key: 'K_JONES',
+      item_type: 'journalArticle',
+      doi: '10.1000/jones-unique',
+      title: 'Jones Renamed Paper',
+      authors: [{ first: 'Bob', last: 'Jones', role: 'author' }],
+      published: { year: 2022 },
+      venue: 'Cell',
+      abstract: 'Jones abstract.',
+      md_path: 'jones2022new.md',
+    }
+    const globalRefAmbig1: Reference = {
+      id: 'ambigA',
+      zotero_key: 'K_AMBIG_A',
+      item_type: 'journalArticle',
+      doi: '10.1000/shared-doi',
+      title: 'Ambig A',
+      authors: [{ first: 'A', last: 'Author', role: 'author' }],
+      published: { year: 2021 },
+      venue: 'V1',
+      abstract: '',
+      md_path: 'ambigA.md',
+    }
+    const globalRefAmbig2: Reference = {
+      id: 'ambigB',
+      zotero_key: 'K_AMBIG_B',
+      item_type: 'journalArticle',
+      doi: '10.1000/shared-doi',
+      title: 'Ambig B',
+      authors: [{ first: 'B', last: 'Author', role: 'author' }],
+      published: { year: 2021 },
+      venue: 'V2',
+      abstract: '',
+      md_path: 'ambigB.md',
+    }
+
+    const projectRefsFile = join(f.root, 'legacy-proj', '.paper-craft', 'refs.jsonl')
+    mkdirSync(join(projectRefsFile, '..'), { recursive: true })
+    const legacyLines = [
+      JSON.stringify({
+        id: 'smithOld',
+        doi: '10.1000/smith',
+        title: 'Smith Legacy Paper',
+        source: { type: 'zotero', id: '5W8B2HGR' },
+      }),
+      // Duplicate source.id + DOI fallback line
+      JSON.stringify({
+        id: 'jonesLegacyOldId',
+        doi: 'https://doi.org/10.1000/JONES-UNIQUE',
+        title: 'Jones Legacy Paper',
+      }),
+      JSON.stringify({
+        id: 'smithOld',
+        doi: '10.1000/smith',
+        title: 'Duplicate Smith',
+        source: { type: 'zotero', id: '5W8B2HGR' },
+      }),
+    ]
+    const legacyContent = legacyLines.join('\n') + '\n'
+    writeFileSync(projectRefsFile, legacyContent, 'utf8')
+
+    const store = new PaperStore({ libraryDir: f.libraryDir, projectRefsFile })
+
+    // Missing global refs.jsonl -> invalid with unresolvable lines, and --repair fails fast
+    const noGlobalCheck = store.checkProject()
+    assert.equal(noGlobalCheck.valid, false)
+    assert.equal(noGlobalCheck.status, 'invalid')
+    assert.equal(noGlobalCheck.globalIndexPresent, false)
+    assert.equal(noGlobalCheck.parseErrors.length, 3)
+    assert.equal(noGlobalCheck.unresolvable.length, 3)
+    assert.throws(() => store.checkProject({ repair: true }), /global refs\.jsonl is missing/i)
+    assert.equal(readFileSync(projectRefsFile, 'utf8'), legacyContent)
+
+    // Write global refs.jsonl (read-only input for checkProject)
+    const globalRefsPath = join(f.libraryDir, 'refs.jsonl')
+    const globalContent =
+      [globalRef1, globalRef2, globalRefAmbig1, globalRefAmbig2].map((r) => JSON.stringify(r)).join('\n') + '\n'
+    writeFileSync(globalRefsPath, globalContent, 'utf8')
+
+    // Now legacy lines are repairable
+    const checkWithGlobal = store.checkProject()
+    assert.equal(checkWithGlobal.valid, false)
+    assert.equal(checkWithGlobal.status, 'invalid')
+    assert.equal(checkWithGlobal.globalIndexPresent, true)
+    assert.equal(checkWithGlobal.parseErrors.length, 3)
+    assert.deepEqual(checkWithGlobal.repairable, [
+      { line: 1, matchedId: 'smith2023', zoteroKey: '5W8B2HGR' },
+      { line: 2, matchedId: 'jones2022new', zoteroKey: 'K_JONES' },
+      { line: 3, matchedId: 'smith2023', zoteroKey: '5W8B2HGR' },
+    ])
+    assert.deepEqual(checkWithGlobal.unresolvable, [])
+
+    // Dry-run repair preserves file on disk
+    const dryRepair = store.checkProject({ repair: true, dryRun: true })
+    assert.equal(dryRepair.valid, true)
+    assert.equal(dryRepair.status, 'invalid')
+    assert.equal(dryRepair.repaired, false)
+    assert.equal(dryRepair.total, 2)
+    assert.equal(readFileSync(projectRefsFile, 'utf8'), legacyContent)
+
+    // Actual repair deduplicates and sorts deterministically without modifying global refs.jsonl
+    const repaired = store.checkProject({ repair: true })
+    assert.equal(repaired.valid, true)
+    assert.equal(repaired.status, 'repaired')
+    assert.equal(repaired.repaired, true)
+    assert.equal(repaired.total, 2)
+    assert.deepEqual(
+      readJsonlRaw(projectRefsFile).map((r) => r.id),
+      ['jones2022new', 'smith2023'],
+    )
+    assert.equal(readFileSync(globalRefsPath, 'utf8'), globalContent)
+
+    // Unresolvable line (ambiguous DOI or unknown legacy record) refuses --repair without dropping lines
+    const withUnresolvable =
+      legacyContent + JSON.stringify({ id: 'unknownAmbig', doi: '10.1000/shared-doi', title: 'Ambig' }) + '\n'
+    writeFileSync(projectRefsFile, withUnresolvable, 'utf8')
+    const unresCheck = store.checkProject()
+    assert.equal(unresCheck.valid, false)
+    assert.equal(unresCheck.unresolvable.length, 1)
+    assert.equal(unresCheck.unresolvable[0].line, 4)
+    assert.throws(() => store.checkProject({ repair: true }), /unresolvable/)
+    assert.equal(readFileSync(projectRefsFile, 'utf8'), withUnresolvable)
   } finally {
     f.close()
   }

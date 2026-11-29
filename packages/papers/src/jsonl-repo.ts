@@ -93,7 +93,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -357,21 +357,21 @@ export function validateReferences(refs: Reference[], filePath: string): Referen
   return refs
 }
 
-export function readRefsJsonl(filePath: string, options: { allowMissing: boolean }): Reference[] {
-  let content: string
+export function readRefsText(filePath: string): string | null {
   try {
     if (!lstatSync(filePath).isFile()) {
       throw new Error(`Expected a regular refs.jsonl file at ${filePath}`)
     }
-    content = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(filePath))
+    return new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(filePath))
   } catch (error) {
     if (hasCode(error, 'ENOENT')) {
-      if (options.allowMissing) return []
-      throw new Error(`References index is missing at ${filePath}; synchronize the library first`, { cause: error })
+      return null
     }
     throw new Error(`Cannot read references at ${filePath}: ${errorMessage(error)}`, { cause: error })
   }
+}
 
+export function parseRefsContent(content: string, filePath: string): Reference[] {
   const refs: Reference[] = []
   const lines = content.split(/\r?\n/)
   for (let i = 0; i < lines.length; i++) {
@@ -380,6 +380,15 @@ export function readRefsJsonl(filePath: string, options: { allowMissing: boolean
     refs.push(parseReferenceLine(trimmed, i + 1, filePath))
   }
   return validateReferences(refs, filePath)
+}
+
+export function readRefsJsonl(filePath: string, options: { allowMissing: boolean }): Reference[] {
+  const content = readRefsText(filePath)
+  if (content === null) {
+    if (options.allowMissing) return []
+    throw new Error(`References index is missing at ${filePath}; synchronize the library first`)
+  }
+  return parseRefsContent(content, filePath)
 }
 
 function writeAtomicText(filePath: string, content: string, tempPrefix: string): void {

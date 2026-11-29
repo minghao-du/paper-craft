@@ -15,6 +15,7 @@ const HELP = `Usage:
 
 Commands:
   sync      Synchronize <library>/refs.jsonl with Zotero SQLite metadata and markdown files
+  check     Validate project .paper-craft/refs.jsonl and optionally repair legacy/stale entries
   list      List papers from global or project refs.jsonl
   get       Fetch a single paper record by citation key id or DOI
   read      Read bounded markdown line ranges for a paper
@@ -32,6 +33,7 @@ Global options:
 
 Command options:
   sync      [--dry-run]
+  check     (--project <dir> | --collection-file <path>) [--repair] [--dry-run]
   list      [--scope all|project] [--offset N] [--limit N]
   get       <idOrDoi> | --id <idOrDoi>
   read      <id> | --id <id> [--start N] [--end N] [--start-line N] [--end-line N]
@@ -192,6 +194,13 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
           strict: true,
           options: { ...shared, 'dry-run': { type: 'boolean' } },
         })
+      case 'check':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: false,
+          strict: true,
+          options: { ...shared, repair: { type: 'boolean' }, 'dry-run': { type: 'boolean' } },
+        })
       case 'list':
         return parseArgs({
           args: rawArgs,
@@ -321,6 +330,19 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
       return {
         help: false,
         result: responseSize(display) <= RESPONSE_LIMIT ? display : { ...result, changes: [], truncated: true },
+      }
+    }
+
+    case 'check': {
+      if (projectRefsFile === undefined) {
+        invalid('Check requires --project <dir> or --collection-file <path>')
+      }
+      return {
+        help: false,
+        result: store.checkProject({
+          repair: Boolean(values.repair),
+          dryRun: Boolean(values['dry-run']),
+        }),
       }
     }
 

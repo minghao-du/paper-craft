@@ -5,7 +5,7 @@ _ignore/
 .snakemake/
 
 # Python virtual environment & bytecode cache
-.venv/
+.venv
 __pycache__/
 
 # Generated execution data tiers
@@ -15,3 +15,6 @@ logs/
 
 # Local research workspace when this repository is the designated research home
 /research-state/
+
+# Local paper-craft workspace configuration
+/.paper-craft/workspace-config.json

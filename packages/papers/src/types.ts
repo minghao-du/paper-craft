@@ -211,3 +211,31 @@ export interface ExportOptions {
   scope?: 'all' | 'project'
   ids?: string[]
 }
+
+export type ProjectCheckStatus =
+  | 'absent'
+  | 'valid'
+  | 'needs_refresh'
+  | 'missing_in_global'
+  | 'invalid'
+  | 'repaired'
+
+export interface ProjectCheckOptions {
+  repair?: boolean
+  dryRun?: boolean
+}
+
+export interface ProjectCheckResult {
+  exists: boolean
+  projectRefsFile: string
+  valid: boolean
+  status: ProjectCheckStatus
+  total: number
+  globalIndexPresent: boolean
+  staleCount: number
+  missingInGlobal: Array<{ id: string; zoteroKey: string; title: string }>
+  parseErrors: Array<{ line: number; message: string }>
+  repairable: Array<{ line: number; matchedId: string; zoteroKey: string }>
+  unresolvable: Array<{ line: number; reason: string }>
+  repaired: boolean
+}

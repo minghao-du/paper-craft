@@ -23,6 +23,7 @@ node --import "<installation-root>/node_modules/tsx/dist/loader.mjs" \
 | Command | Arguments & flags | Purpose |
 |---|---|---|
 | `sync` | `[--library <dir>] [--zotero <dir>] [--dry-run]` | Sync `~/papers/**/*.md` + Zotero SQLite into `~/papers/refs.jsonl` and cascade-refresh registered projects |
+| `check` | `(--project <dir> \| --collection-file <path>) [--library <dir>] [--repair] [--dry-run]` | Validate project `.paper-craft/refs.jsonl` and repair legacy/stale entries against global `refs.jsonl` |
 | `list` | `[--library <dir>] [--project <dir> \| --collection-file <path>] [--offset <n>] [--limit <n>]` | Browse global or project records with pagination |
 | `get` | `<id-or-doi> [--library <dir>]` | Inspect bibliographic metadata and resolved local `mdPath` / `pdfPath` |
 | `read` | `<id> [--library <dir>] [--start <line>] [--end <line>]` | Read bounded 1-based line ranges from a paper's Markdown source |

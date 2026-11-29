@@ -90,7 +90,7 @@ records needed by the research; Snakemake rules produce the evidence they refere
 
 ### Workspace cleanup
 
-For projects using the standard layout, [the workspace cleanup rules](references/workspace-cleanup.json) cover ignored contents of the three generated output roots in eligible task worktrees. The configuration draft detects `workflow/Snakefile` and the matching output directory settings in `config/config.yaml`. Run [workspace configuration review](../pc-workspace-config/SKILL.md#review-on-invocation) to approve the proposed rules. Custom roots require explicit user designation. Existing `protected_ignored` rules take precedence.
+For projects using the standard layout, [the workspace cleanup rules](references/workspace-cleanup.json) cover ignored contents of the three generated output roots in eligible task worktrees. The configuration draft detects `workflow/Snakefile` and the matching output directory settings in `config/config.yaml`. Run [project configuration](../pc-config/SKILL.md) to approve the proposed rules. Custom roots require explicit user designation. Existing `protected_ignored` rules take precedence.
 
 Before deleting worktree outputs, verify durable copies of required deliverables and valuable reusable intermediates outside the task worktree. Record their locations and verification through [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff).
 
@@ -157,7 +157,7 @@ When generating a new Snakemake workflow or expanding an existing one:
    - Read [rule.smk](templates/rule.smk) as a syntax reference for both `conda:` binary rules and `uv run` Python rules.
    - Read [script.py](templates/script.py) as a syntax reference for isolated Python scripts with PEP 723 inline dependency metadata.
    - Read [workflow-agents.md](templates/workflow-agents.md) to establish `workflow/AGENTS.md` restricting SLURM execution to the native scheduler.
-   - Read [tests-agents.md](templates/tests-agents.md) to establish `tests/AGENTS.md` enforcing test budget and authoring standards.
+   - Read [tests-agents.md](../pc-test-budget/templates/tests-agents.md) to establish `tests/AGENTS.md` enforcing test budget and authoring standards.
    - Construct `workflow/Snakefile` with `snakemake.utils.validate` and `rule all`.
    - Author domain logic in `workflow/rules/*.smk` using the **Stage Output Organization** and **Research State** conventions above.
    - For cluster execution, apply **Independent Cluster Jobs**: declare per-rule `threads:` and `resources:`, configure native Slurm execution via `config/profiles/slurm/config.yaml`, and never author step-level `.sbatch` scripts or monolithic wrappers.
