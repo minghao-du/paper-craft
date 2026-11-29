@@ -42,6 +42,7 @@ export interface Reference {
 export type ReferenceView = Reference & {
   mdPath: string
   pdfPath?: string
+  hasNote: boolean
 }
 
 export interface ZoteroSourceItem {
@@ -137,8 +138,13 @@ export interface ReadRange {
   endLine?: number
 }
 
+export interface ReadOptions extends ReadRange {
+  notes?: boolean
+}
+
 export interface ReadResult {
   id: string
+  source: 'paper' | 'notes'
   md_path: string
   mdPath: string
   title: string
@@ -153,43 +159,32 @@ export type SearchScope =
   | { kind: 'project' }
   | { kind: 'papers'; ids: string[] }
 
+export type SearchSort = 'relevance' | 'date'
+export type SearchMatchMode = 'filter_only' | 'all_terms' | 'partial_fallback'
+
 export interface SearchRequest {
   scope: SearchScope
   query?: string
+  title?: string
   authors?: string[]
   yearFrom?: number
   yearTo?: number
   venue?: string
   doi?: string
+  sort?: SearchSort
   limit?: number
-}
-
-export interface PaperExcerpt {
-  text: string
-  startLine: number
-  endLine: number
-  truncated: boolean
 }
 
 export interface PaperHit {
   paper: ReferenceView
-  excerpts: PaperExcerpt[]
-}
-
-export interface SearchDiagnostic {
-  id: string
-  md_path: string
-  message: string
+  score: number
+  snippet?: string
 }
 
 export interface SearchResult {
   hits: PaperHit[]
-  coverage: 'complete' | 'partial' | 'none'
-  requested: number
-  read: number
-  skipped: number
-  diagnosticCount: number
-  diagnostics: SearchDiagnostic[]
+  totalMatched: number
+  matchMode: SearchMatchMode
   truncated: boolean
 }
 

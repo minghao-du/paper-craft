@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -498,7 +500,11 @@ test('sync cascades renames, warns on global deletions, prunes missing projects,
 
     const alphaMd = f.writeMd('alpha2023.md', '# Alpha Original Title\n\n10.1000/alpha\n')
     const betaMd = f.writeMd('beta2024.md', '# Beta Study\n\n10.1000/beta\n')
-    storeA.sync()
+    const alphaNotePath = f.writeMd('notes/alpha2023.md', '# Alpha Summary Note\n\nInitial note.\n')
+    const firstSync = storeA.sync()
+    assert.equal(firstSync.total, 2)
+    assert.equal(storeA.get('alpha2023').hasNote, true)
+    assert.equal(storeA.get('beta2024').hasNote, false)
     storeA.add(['alpha2023', 'beta2024'])
 
     // Move .md file -> updates md_path in place without changing id or zotero_key
@@ -508,18 +514,30 @@ test('sync cascades renames, warns on global deletions, prunes missing projects,
     assert.equal(moveSync.updated, 1)
     assert.deepEqual(moveSync.idChanges, [])
     assert.equal(storeA.get('alpha2023').md_path, 'moved/alpha-relocated.md')
+    assert.equal(existsSync(alphaNotePath), true)
 
-    // Rename citationKey in Zotero -> updates global & registered project refs.jsonl and reports idChanges
+    // Rename citationKey in Zotero -> dry-run leaves notes/<oldId>.md untouched; real sync cascades note rename
     items = items.map((item) =>
       item.itemKey === 'K_ALPHA'
         ? { ...item, citationKey: 'alpha2023renamed', title: 'Alpha Updated Title' }
         : item,
     )
+    const dryRenameResult = storeA.sync({ dryRun: true })
+    assert.equal(dryRenameResult.dryRun, true)
+    assert.deepEqual(dryRenameResult.idChanges, [
+      { zoteroKey: 'K_ALPHA', oldId: 'alpha2023', newId: 'alpha2023renamed' },
+    ])
+    assert.equal(existsSync(alphaNotePath), true)
+    assert.equal(existsSync(join(f.libraryDir, 'notes', 'alpha2023renamed.md')), false)
+
     const renameSyncResult = storeA.sync()
     assert.deepEqual(renameSyncResult.idChanges, [
       { zoteroKey: 'K_ALPHA', oldId: 'alpha2023', newId: 'alpha2023renamed' },
     ])
     assert.equal(renameSyncResult.refreshedProjects, 1)
+    assert.equal(existsSync(alphaNotePath), false)
+    assert.equal(existsSync(join(f.libraryDir, 'notes', 'alpha2023renamed.md')), true)
+    assert.equal(storeA.get('alpha2023renamed').hasNote, true)
     assert.deepEqual(
       storeA.list({ scope: 'project' }).papers.map((p) => p.id),
       ['alpha2023renamed', 'beta2024'],
@@ -592,7 +610,7 @@ test('sync cascades renames, warns on global deletions, prunes missing projects,
   }
 })
 
-// 4. Structured + full-text search, live line reads, comment/URL masking, & path-traversal / corrupt-JSONL safety
+// 4. Structured + note-indexed search, live line reads, comment/URL masking, & path-traversal / corrupt-JSONL safety
 test('search masking, metadata filters, live reads, and corrupt/traversal guards protect integrity', () => {
   const f = createFixture()
   try {
@@ -616,7 +634,8 @@ test('search masking, metadata filters, live reads, and corrupt/traversal guards
       'Long paragraph ' + 'fossil '.repeat(220),
     ].join('\r\n')
 
-    const paper1Path = f.writeMd('masked2023.md', maskedText)
+    const note1Path = f.writeMd('notes/masked2023.md', maskedText)
+    f.writeMd('masked2023.md', '# Real Masked Title\n\nBody with fulltextonlysecret.\n')
     const paper2Path = f.writeMd(
       'filtered2021.md',
       [
@@ -664,25 +683,37 @@ test('search masking, metadata filters, live reads, and corrupt/traversal guards
     store.sync()
     store.add(['masked2023'])
 
-    // Comment & link metadata masking
+    // Comment & link metadata masking in notes + non-indexing of raw paper .md body
     for (const secret of [
       'commentonlykeyword',
       'urlonlykeyword',
       'linkonlykeyword',
       'titleonlykeyword',
       'referenceonlykeyword',
+      'fulltextonlysecret',
     ]) {
       assert.deepEqual(store.search({ scope: { kind: 'all' }, query: secret }).hits, [], secret)
     }
 
-    const fossilHit = store.search({ scope: { kind: 'all' }, query: 'fossil' }).hits[0]
+    const fossilRes = store.search({ scope: { kind: 'all' }, query: 'fossil' })
+    assert.equal(fossilRes.matchMode, 'all_terms')
+    assert.equal(fossilRes.totalMatched, 1)
+    assert.equal(fossilRes.truncated, false)
+    assert.equal(fossilRes.hits.length, 1)
+    const fossilHit = fossilRes.hits[0]
     assert.equal(fossilHit.paper.id, 'masked2023')
-    assert.ok(fossilHit.excerpts.some((e) => e.truncated))
-    for (const excerpt of fossilHit.excerpts) {
-      assert.ok(excerpt.text.length <= 1000)
-      const slice = maskedText.split('\r\n').slice(excerpt.startLine - 1, excerpt.endLine).join('\r\n')
-      assert.ok(slice.includes(excerpt.text))
-    }
+    assert.ok(fossilHit.score > 0)
+    assert.equal(fossilHit.paper.hasNote, true)
+    assert.ok(fossilHit.snippet && fossilHit.snippet.length > 0)
+    assert.equal(fossilHit.snippet.includes('\u0001'), false)
+    assert.equal(fossilHit.snippet.includes('\u0002'), false)
+    assert.match(fossilHit.snippet, /fossil/i)
+
+    const codeRes = store.search({ scope: { kind: 'all' }, query: 'codekeyword' })
+    assert.deepEqual(
+      codeRes.hits.map((h) => h.paper.id),
+      ['masked2023'],
+    )
 
     // Metadata filters + query-less search
     const byMeta = store.search({
@@ -693,31 +724,42 @@ test('search masking, metadata filters, live reads, and corrupt/traversal guards
       venue: 'nature',
       doi: 'https://doi.org/10.1000/reef',
     })
+    assert.equal(byMeta.matchMode, 'filter_only')
+    assert.equal(byMeta.totalMatched, 1)
+    assert.equal(byMeta.truncated, false)
     assert.deepEqual(
       byMeta.hits.map((h) => h.paper.id),
       ['filtered2021'],
     )
-    assert.deepEqual(byMeta.hits[0].excerpts, [])
+    assert.equal(byMeta.hits[0].score, 0)
+    assert.equal(byMeta.hits[0].snippet, undefined)
+    assert.equal(byMeta.hits[0].paper.hasNote, false)
 
-    // Live read() line range, past-EOF, and overly long line
+    // Live read() line range, past-EOF, overly long line, and notes reads
     const ranged = store.read('filtered2021', { startLine: 5, endLine: 7 })
+    assert.equal(ranged.source, 'paper')
     assert.equal(ranged.startLine, 5)
     assert.equal(ranged.endLine, 7)
     assert.equal(ranged.nextLine, null)
     assert.match(ranged.text, /^## Methods\nBleaching recovery/)
     assert.throws(() => store.read('filtered2021', { startLine: 99 }), /past the end/)
 
+    const noteRead = store.read('masked2023', { notes: true })
+    assert.equal(noteRead.id, 'masked2023')
+    assert.equal(noteRead.source, 'notes')
+    assert.ok(noteRead.text.includes('codekeyword inside fence'))
+    assert.ok(noteRead.text.includes('fossil'))
+    assert.throws(() => store.read('filtered2021', { notes: true }), /does not have a summary note/)
+
     writeFileSync(paper2Path, '# Coral Reef Resilience\n' + 'x'.repeat(12_050) + '\n', 'utf8')
     assert.throws(() => store.read('filtered2021', { startLine: 1, endLine: 5 }), /output limit/)
 
-    // Diagnostics when a file disappears before search
-    rmSync(paper1Path)
-    const partial = store.search({ scope: { kind: 'all' }, query: 'Coral' })
-    assert.equal(partial.coverage, 'partial')
-    assert.equal(partial.read, 1)
-    assert.equal(partial.skipped, 1)
-    assert.equal(partial.diagnosticCount, 1)
-    assert.equal(partial.diagnostics[0].id, 'masked2023')
+    // Fail-fast integrity check when notes/<id>.md is replaced with a symbolic link
+    rmSync(note1Path)
+    symlinkSync(paper2Path, note1Path)
+    assert.throws(() => store.search({ scope: { kind: 'all' }, query: 'Coral' }), /Invalid summary note/)
+    assert.throws(() => store.read('masked2023', { notes: true }), /Invalid summary note/)
+    rmSync(note1Path)
 
     // Path-traversal & corrupt JSONL safety (global and project)
     const globalRefsPath = join(f.libraryDir, 'refs.jsonl')
@@ -825,6 +867,59 @@ test('CLI resolves linked Git worktrees to primary checkout, rejects missing sea
       projSearchJson.result.hits.map((h) => h.paper.id),
       ['esl2024'],
     )
+
+    // CLI search --title + --sort date JSON contract
+    const titleSearch = runCli([
+      'search',
+      '--title',
+      'Evolution',
+      '--sort',
+      'date',
+      '--library',
+      f.libraryDir,
+      '--project',
+      linkedWorktree,
+    ])
+    assert.equal(titleSearch.status, 0, titleSearch.stderr)
+    const titleSearchJson = JSON.parse(titleSearch.stdout) as {
+      ok: boolean
+      result: {
+        totalMatched: number
+        matchMode: string
+        truncated: boolean
+        hits: Array<{ paper: { id: string; hasNote: boolean }; score: number }>
+      }
+    }
+    assert.equal(titleSearchJson.ok, true)
+    assert.equal(titleSearchJson.result.totalMatched, 1)
+    assert.equal(titleSearchJson.result.matchMode, 'all_terms')
+    assert.equal(titleSearchJson.result.truncated, false)
+    assert.equal(titleSearchJson.result.hits[0].paper.id, 'esl2024')
+    assert.equal(titleSearchJson.result.hits[0].paper.hasNote, false)
+    assert.ok(titleSearchJson.result.hits[0].score > 0)
+
+    // CLI read --notes error when missing, then success once summary note exists
+    const missingNoteRead = runCli(['read', 'esl2024', '--notes', '--library', f.libraryDir])
+    assert.notEqual(missingNoteRead.status, 0)
+    const missingNoteJson = JSON.parse(missingNoteRead.stdout) as {
+      ok: boolean
+      error: { code: string; message: string }
+    }
+    assert.equal(missingNoteJson.ok, false)
+    assert.equal(missingNoteJson.error.code, 'operation_failed')
+    assert.match(missingNoteJson.error.message, /does not have a summary note/)
+
+    f.writeMd('notes/esl2024.md', '# ESL-PSC Notes\n\nKey takeaway from CLI note.\n')
+    const noteReadCli = runCli(['read', 'esl2024', '--notes', '--library', f.libraryDir])
+    assert.equal(noteReadCli.status, 0, noteReadCli.stderr)
+    const noteReadJson = JSON.parse(noteReadCli.stdout) as {
+      ok: boolean
+      result: { id: string; source: string; text: string }
+    }
+    assert.equal(noteReadJson.ok, true)
+    assert.equal(noteReadJson.result.id, 'esl2024')
+    assert.equal(noteReadJson.result.source, 'notes')
+    assert.ok(noteReadJson.result.text.includes('Key takeaway from CLI note.'))
 
     // Reject missing search scope
     const noScope = runCli(['search', 'Evolution', '--library', f.libraryDir])
@@ -1140,6 +1235,218 @@ test('checkProject diagnoses legacy refs.jsonl, repairs deterministically via --
     assert.equal(unresCheck.unresolvable[0].line, 4)
     assert.throws(() => store.checkProject({ repair: true }), /unresolvable/)
     assert.equal(readFileSync(projectRefsFile, 'utf8'), withUnresolvable)
+  } finally {
+    f.close()
+  }
+})
+
+// 7. BM25 field weights, Porter stemming, exact phrases/hyphens, scoped fallback, live note healing, & read-only fallback
+test('BM25 ranks weighted fields, stems phrases/hyphens, scopes 0-hit OR fallback, self-heals notes, and falls back to memory when read-only', () => {
+  const f = createFixture()
+  const internalDir = join(f.libraryDir, '.paper-craft')
+  try {
+    const items: ZoteroSourceItem[] = [
+      makeItem({
+        itemKey: 'K_WTITLE',
+        citationKey: 'w_title',
+        title: 'Germinal centers',
+        published: { year: 2020, month: 1, day: 1 },
+        venue: 'Neutral Venue',
+        abstract: 'Neutral summary.',
+      }),
+      makeItem({
+        itemKey: 'K_WAUTHOR',
+        citationKey: 'w_author',
+        title: 'Neutral Paper',
+        authors: [{ first: 'Germinal', last: 'Centers', role: 'author' }],
+        published: { year: 2024, month: 12, day: 1 },
+        venue: 'Neutral Venue',
+        abstract: 'Neutral summary.',
+      }),
+      makeItem({
+        itemKey: 'K_WNOTE',
+        citationKey: 'w_note',
+        title: 'Neutral Paper',
+        published: { year: 2025, month: 3, day: 20 },
+        venue: 'Neutral Venue',
+        abstract: 'Neutral summary.',
+      }),
+      makeItem({
+        itemKey: 'K_WABSTRACT',
+        citationKey: 'w_abstract',
+        title: 'Neutral Paper',
+        published: { year: 2025, month: 6, day: 2 },
+        venue: 'Neutral Venue',
+        abstract: 'Mechanism of germinal centers formation.',
+      }),
+      makeItem({
+        itemKey: 'K_WVENUE',
+        citationKey: 'w_venue',
+        title: 'Neutral Paper',
+        published: { year: 2025, month: 6, day: 15 },
+        venue: 'Germinal Centers Journal',
+        abstract: 'Neutral summary.',
+      }),
+      makeItem({
+        itemKey: 'K_PHRASE_ADJ',
+        citationKey: 'phrase_adj',
+        title: 'Affinity study',
+        abstract: 'B cell affinity maturation dynamics.',
+      }),
+      makeItem({
+        itemKey: 'K_PHRASE_SEP',
+        citationKey: 'phrase_sep',
+        title: 'Separated study',
+        abstract: 'B cell maturation of affinity dynamics.',
+      }),
+      makeItem({
+        itemKey: 'K_HYPHEN',
+        citationKey: 'hyphen_cov',
+        title: 'SARS-CoV-2 antibody response',
+        abstract: 'Neutral summary.',
+      }),
+      makeItem({
+        itemKey: 'K_SCOPE_G',
+        citationKey: 'scope_g',
+        title: 'Alpha beta gamma global',
+        abstract: 'Neutral summary.',
+      }),
+      makeItem({
+        itemKey: 'K_SCOPE_P1',
+        citationKey: 'scope_p1',
+        title: 'Alpha beta project',
+        abstract: 'Neutral summary.',
+      }),
+      makeItem({
+        itemKey: 'K_SCOPE_P2',
+        citationKey: 'scope_p2',
+        title: 'Gamma project',
+        abstract: 'Neutral summary.',
+      }),
+    ]
+
+    for (const item of items) {
+      f.writeMd(`${item.citationKey}.md`, `# ${item.title}\n`)
+    }
+    f.writeMd('notes/w_note.md', 'Germinal centers note.\n')
+
+    const projectRefsFile = join(f.root, 'scoped-proj', '.paper-craft', 'refs.jsonl')
+    const store = new PaperStore({
+      libraryDir: f.libraryDir,
+      projectRefsFile,
+      metadataSource: { load: () => ({ items }) },
+    })
+    store.sync()
+    store.add(['scope_p1', 'scope_p2'])
+
+    // 1. Field weight order: title (10x) > authors (4x) > notes (3x) > abstract (2x) > venue (1x)
+    const weighted = store.search({ scope: { kind: 'all' }, query: 'germinal centers' })
+    assert.equal(weighted.matchMode, 'all_terms')
+    assert.equal(weighted.totalMatched, 5)
+    assert.deepEqual(
+      weighted.hits.map((h) => h.paper.id),
+      ['w_title', 'w_author', 'w_note', 'w_abstract', 'w_venue'],
+    )
+    for (let i = 1; i < weighted.hits.length; i++) {
+      assert.ok(weighted.hits[i - 1].score > weighted.hits[i].score)
+      assert.ok(weighted.hits[i].score > 0)
+    }
+    const noteHit = weighted.hits.find((h) => h.paper.id === 'w_note')!
+    const absHit = weighted.hits.find((h) => h.paper.id === 'w_abstract')!
+    assert.equal(noteHit.paper.hasNote, true)
+    assert.match(noteHit.snippet ?? '', /Germinal centers note/)
+    assert.equal(absHit.paper.hasNote, false)
+    assert.match(absHit.snippet ?? '', /Mechanism of germinal centers formation/)
+
+    // 2. Porter stemming, exact phrase adjacency, hyphenated tokens, & operator sanitization
+    const stemmed = store.search({ scope: { kind: 'all' }, query: 'germinal center' })
+    assert.deepEqual(
+      stemmed.hits.map((h) => h.paper.id),
+      ['w_title', 'w_author', 'w_note', 'w_abstract', 'w_venue'],
+    )
+
+    const phrase = store.search({ scope: { kind: 'all' }, query: '"affinity maturation"' })
+    assert.deepEqual(
+      phrase.hits.map((h) => h.paper.id),
+      ['phrase_adj'],
+    )
+
+    const hyphen = store.search({ scope: { kind: 'all' }, query: 'SARS-CoV-2 antibody' })
+    assert.deepEqual(
+      hyphen.hits.map((h) => h.paper.id),
+      ['hyphen_cov'],
+    )
+
+    const hostile = store.search({ scope: { kind: 'all' }, query: 'germinal OR NOT (center):* ^' })
+    assert.equal(hostile.matchMode, 'partial_fallback')
+    assert.equal(hostile.totalMatched, 5)
+
+    // 3. Scoped 0-hit partial_fallback regression check
+    const allAlphaBetaGamma = store.search({ scope: { kind: 'all' }, query: 'alpha beta gamma' })
+    assert.equal(allAlphaBetaGamma.matchMode, 'all_terms')
+    assert.deepEqual(
+      allAlphaBetaGamma.hits.map((h) => h.paper.id),
+      ['scope_g'],
+    )
+
+    const projAlphaBetaGamma = store.search({ scope: { kind: 'project' }, query: 'alpha beta gamma' })
+    assert.equal(projAlphaBetaGamma.matchMode, 'partial_fallback')
+    assert.deepEqual(
+      projAlphaBetaGamma.hits.map((h) => h.paper.id),
+      ['scope_p1', 'scope_p2'],
+    )
+    assert.ok(projAlphaBetaGamma.hits[0].score > projAlphaBetaGamma.hits[1].score)
+
+    // 4. --sort date sorts all matches by (year, month, day) descending before applying limit
+    const sortedByDate = store.search({
+      scope: { kind: 'all' },
+      query: 'germinal centers',
+      sort: 'date',
+      limit: 2,
+    })
+    assert.equal(sortedByDate.totalMatched, 5)
+    assert.equal(sortedByDate.truncated, true)
+    assert.deepEqual(
+      sortedByDate.hits.map((h) => h.paper.id),
+      ['w_venue', 'w_abstract'],
+    )
+
+    // 5. Live note self-healing without sync()
+    assert.equal(store.get('phrase_adj').hasNote, false)
+    f.writeMd('notes/phrase_adj.md', 'Healed note keyword alphaone.\n')
+    const healedCreate = store.search({ scope: { kind: 'all' }, query: 'alphaone' })
+    assert.deepEqual(
+      healedCreate.hits.map((h) => h.paper.id),
+      ['phrase_adj'],
+    )
+    assert.equal(healedCreate.hits[0].paper.hasNote, true)
+    assert.match(healedCreate.hits[0].snippet ?? '', /alphaone/)
+
+    f.writeMd('notes/phrase_adj.md', 'Updated note keyword betatwo with longer text.\n')
+    assert.deepEqual(store.search({ scope: { kind: 'all' }, query: 'alphaone' }).hits, [])
+    const healedEdit = store.search({ scope: { kind: 'all' }, query: 'betatwo' })
+    assert.deepEqual(
+      healedEdit.hits.map((h) => h.paper.id),
+      ['phrase_adj'],
+    )
+    assert.match(healedEdit.hits[0].snippet ?? '', /betatwo/)
+
+    // 6. Read-only .paper-craft directory falls back transparently to :memory: SQLite
+    for (const file of ['search.sqlite', 'search.sqlite-wal', 'search.sqlite-shm']) {
+      rmSync(join(internalDir, file), { force: true })
+    }
+    chmodSync(internalDir, 0o555)
+    try {
+      const memResult = store.search({ scope: { kind: 'all' }, query: 'germinal centers' })
+      assert.equal(memResult.matchMode, 'all_terms')
+      assert.deepEqual(
+        memResult.hits.map((h) => h.paper.id),
+        ['w_title', 'w_author', 'w_note', 'w_abstract', 'w_venue'],
+      )
+      assert.equal(existsSync(join(internalDir, 'search.sqlite')), false)
+    } finally {
+      chmodSync(internalDir, 0o755)
+    }
   } finally {
     f.close()
   }

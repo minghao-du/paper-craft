@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { PaperStore } from './store.js'
-import type { ReferenceView, SearchScope } from './types.js'
+import type { ReferenceView, SearchResult, SearchScope, SearchSort } from './types.js'
 
 const RESPONSE_LIMIT = 128 * 1024
 
@@ -36,10 +36,10 @@ Command options:
   check     (--project <dir> | --collection-file <path>) [--repair] [--dry-run]
   list      [--scope all|project] [--offset N] [--limit N]
   get       <idOrDoi> | --id <idOrDoi>
-  read      <id> | --id <id> [--start N] [--end N] [--start-line N] [--end-line N]
+  read      <id> | --id <id> [--notes] [--start N] [--end N] [--start-line N] [--end-line N]
   search    [query] (--all | --project <dir> | --collection-file <path> | --paper <id>... | --scope all|project|papers)
-            [--ids id1,id2] [--query text] [--author name]... [--year YYYY|YYYY:YYYY|YYYY:|:YYYY]
-            [--venue text] [--doi doi] [--limit N]
+            [--ids id1,id2] [--query text] [--title text] [--author name]... [--year YYYY|YYYY:YYYY|YYYY:|:YYYY]
+            [--venue text] [--doi doi] [--sort relevance|date] [--limit N]
   add       <id...> [--ids id1,id2]
   remove    <id...> [--ids id1,id2]
   export    [--bibtex] (--all | --project <dir> | --collection-file <path> | <id>... | --scope all|project)
@@ -228,6 +228,7 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
           options: {
             ...shared,
             id: { type: 'string' },
+            notes: { type: 'boolean' },
             start: { type: 'string' },
             end: { type: 'string' },
             'start-line': { type: 'string' },
@@ -246,10 +247,12 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
             scope: { type: 'string' },
             ids: { type: 'string', multiple: true },
             query: { type: 'string' },
+            title: { type: 'string' },
             author: { type: 'string', multiple: true },
             year: { type: 'string' },
             venue: { type: 'string' },
             doi: { type: 'string' },
+            sort: { type: 'string' },
             limit: { type: 'string' },
           },
         })
@@ -402,7 +405,7 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
       const endLine = parseInteger(endRaw, values.end !== undefined ? '--end' : '--end-line', 1)
       return {
         help: false,
-        result: displayTitle(store.read(id, { startLine, endLine })),
+        result: displayTitle(store.read(id, { startLine, endLine, notes: Boolean(values.notes) })),
       }
     }
 
@@ -457,31 +460,48 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
 
       const queryArg = typeof values.query === 'string' ? values.query : positionals[0]
       const query = queryArg !== undefined ? nonblank(queryArg, '--query') : undefined
+      const title = typeof values.title === 'string' ? nonblank(values.title, '--title') : undefined
       const authors = Array.isArray(values.author)
         ? (values.author as string[]).map((a) => nonblank(a, '--author'))
         : undefined
       const { yearFrom, yearTo } = parseYearSpec(typeof values.year === 'string' ? values.year : undefined)
       const venue = typeof values.venue === 'string' ? nonblank(values.venue, '--venue') : undefined
       const doi = typeof values.doi === 'string' ? nonblank(values.doi, '--doi') : undefined
+      let sort: SearchSort | undefined
+      if (values.sort !== undefined) {
+        if (values.sort !== 'relevance' && values.sort !== 'date') {
+          invalid('--sort must be relevance or date')
+        }
+        sort = values.sort
+      }
       const limit = parseInteger(typeof values.limit === 'string' ? values.limit : undefined, '--limit', 1, 50)
 
       const result = store.search({
         scope,
         ...(query !== undefined ? { query } : {}),
+        ...(title !== undefined ? { title } : {}),
         ...(authors !== undefined ? { authors } : {}),
         ...(yearFrom !== undefined ? { yearFrom } : {}),
         ...(yearTo !== undefined ? { yearTo } : {}),
         ...(venue !== undefined ? { venue } : {}),
         ...(doi !== undefined ? { doi } : {}),
+        ...(sort !== undefined ? { sort } : {}),
         ...(limit !== undefined ? { limit } : {}),
       })
+      let displayResult: SearchResult = {
+        ...result,
+        hits: result.hits.map((hit) => ({ ...hit, paper: displayView(hit.paper) })),
+      }
+      while (displayResult.hits.length > 0 && responseSize(displayResult) > RESPONSE_LIMIT) {
+        displayResult = {
+          ...displayResult,
+          hits: displayResult.hits.slice(0, -1),
+          truncated: true,
+        }
+      }
       return {
         help: false,
-        result: {
-          ...result,
-          hits: result.hits.map((hit) => ({ ...hit, paper: displayView(hit.paper) })),
-          diagnostics: result.diagnostics.map((d) => ({ ...d, message: clipped(d.message, 500) })),
-        },
+        result: displayResult,
       }
     }
 

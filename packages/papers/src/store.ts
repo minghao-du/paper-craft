@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, statSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import {
@@ -24,15 +25,15 @@ import {
   checkSourceRoot,
   discoverMarkdownFiles,
   extractDocumentSignals,
-  loadDocument,
-  MAX_DIAGNOSTICS,
-  MAX_SEARCH_CHARS,
+  inspectNoteFile,
+  inspectNotesDir,
   normalizeTitle,
+  noteRelativePath,
   readMarkdownRange,
-  scoreDocumentBlocks,
   slugifyStem,
 } from './markdown.js'
 import type { DocumentSignals } from './markdown.js'
+import { executeCatalogSearch, syncSearchIndex } from './search-index.js'
 import type {
   AddResult,
   ExportOptions,
@@ -41,19 +42,17 @@ import type {
   ListResult,
   MetadataSource,
   PaperContext,
-  PaperExcerpt,
   PaperHit,
   ProjectCheckOptions,
   ProjectCheckResult,
   ProjectCheckStatus,
   ProjectSyncWarning,
-  ReadRange,
+  ReadOptions,
   ReadResult,
   Reference,
   ReferenceAuthor,
   ReferenceView,
   RemoveResult,
-  SearchDiagnostic,
   SearchRequest,
   SearchResult,
   SyncOptions,
@@ -106,6 +105,64 @@ function validateIdList(ids: string[], fieldName = 'ids'): string[] {
 
 function compareRefsById(left: Reference, right: Reference): number {
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+}
+
+function compareRefsByDateDesc(left: Reference, right: Reference): number {
+  return (
+    right.published.year - left.published.year ||
+    (right.published.month ?? 0) - (left.published.month ?? 0) ||
+    (right.published.day ?? 0) - (left.published.day ?? 0) ||
+    compareRefsById(left, right)
+  )
+}
+
+function planNoteRenames(libraryDir: string, idChanges: IdChange[]): Array<{ oldId: string; newId: string }> {
+  inspectNotesDir(libraryDir)
+  const renames: Array<{ oldId: string; newId: string }> = []
+  for (const change of idChanges) {
+    if (inspectNoteFile(libraryDir, change.oldId).exists) {
+      renames.push({ oldId: change.oldId, newId: change.newId })
+    }
+  }
+  const movingOldIds = new Set(renames.map((r) => r.oldId))
+  for (const { oldId, newId } of renames) {
+    const dest = inspectNoteFile(libraryDir, newId)
+    if (dest.exists && !movingOldIds.has(newId)) {
+      throw new Error(
+        `Paper sync failed: cannot rename note ${noteRelativePath(oldId)} to ${noteRelativePath(newId)} because destination note already exists`,
+      )
+    }
+  }
+  return renames
+}
+
+function applyNoteRenames(libraryDir: string, renames: Array<{ oldId: string; newId: string }>): void {
+  if (renames.length === 0) return
+  const notesDir = join(libraryDir, 'notes')
+  const staged: Array<{ oldPath: string; tempPath: string; newPath: string }> = []
+  try {
+    for (const { oldId, newId } of renames) {
+      const oldPath = join(notesDir, `${oldId}.md`)
+      const tempPath = join(notesDir, `.note-rename-${randomUUID()}.tmp`)
+      const newPath = join(notesDir, `${newId}.md`)
+      renameSync(oldPath, tempPath)
+      staged.push({ oldPath, tempPath, newPath })
+    }
+    for (const item of staged) {
+      renameSync(item.tempPath, item.newPath)
+    }
+  } catch (error) {
+    for (const item of staged) {
+      try {
+        if (existsSync(item.tempPath) && !existsSync(item.oldPath)) {
+          renameSync(item.tempPath, item.oldPath)
+        }
+      } catch {
+        // Preserve primary rename error.
+      }
+    }
+    throw error
+  }
 }
 
 function normalizeIsbn(isbn: string): string {
@@ -794,6 +851,8 @@ export class PaperStore {
       registeredProjects: survivingProjects,
     }
 
+    const noteRenames = planNoteRenames(this.context.libraryDir, idChanges)
+
     const projectWarnings: ProjectSyncWarning[] = []
     let refreshedProjects = 0
 
@@ -837,10 +896,12 @@ export class PaperStore {
     }
 
     withFileLock(this.globalLockPath, () => {
+      applyNoteRenames(this.context.libraryDir, noteRenames)
       if (!existsSync(this.globalRefsPath) || added + updated + removed > 0) {
         writeRefsJsonlAtomic(this.globalRefsPath, nextRefs)
       }
       writeLocalStateAtomic(this.statePath, nextState)
+      syncSearchIndex(this.context.libraryDir, nextRefs)
     })
 
     for (const projectFile of survivingProjects) {
@@ -1056,7 +1117,7 @@ export class PaperStore {
     throw new Error(`Unknown paper ID or DOI: ${idOrDoi}`)
   }
 
-  read(id: string, range: ReadRange = {}): ReadResult {
+  read(id: string, options: ReadOptions = {}): ReadResult {
     if (typeof id !== 'string' || id.trim().length === 0) {
       throw new Error('Paper ID must be a nonblank string')
     }
@@ -1067,9 +1128,10 @@ export class PaperStore {
     }
     checkSourceRoot(this.context.libraryDir)
     try {
-      return readMarkdownRange(this.context.libraryDir, ref, range)
+      return readMarkdownRange(this.context.libraryDir, ref, options)
     } catch (error) {
-      throw new Error(`Cannot read paper ${id} (${ref.md_path}): ${errorMessage(error)}`, { cause: error })
+      const sourcePath = options.notes ? noteRelativePath(ref.id) : ref.md_path
+      throw new Error(`Cannot read paper ${id} (${sourcePath}): ${errorMessage(error)}`, { cause: error })
     }
   }
 
@@ -1088,10 +1150,20 @@ export class PaperStore {
     const limit = request.limit ?? 10
     positiveLimit(limit, 50, 'Paper search')
 
+    const sort = request.sort ?? 'relevance'
+    if (sort !== 'relevance' && sort !== 'date') {
+      throw new Error('Paper search sort must be relevance or date')
+    }
+
     if (request.query !== undefined && (typeof request.query !== 'string' || request.query.trim().length === 0)) {
       throw new Error('Paper search query must be nonblank when supplied')
     }
     const query = request.query?.trim()
+
+    if (request.title !== undefined && (typeof request.title !== 'string' || request.title.trim().length === 0)) {
+      throw new Error('Paper search title filter must be nonblank when supplied')
+    }
+    const title = request.title?.trim()
 
     let authors: string[] | undefined
     if (request.authors !== undefined) {
@@ -1129,23 +1201,27 @@ export class PaperStore {
       venueFilter !== undefined ||
       doiFilter !== undefined
 
-    if (!query && !hasFilter) {
-      throw new Error('Paper search requires a nonblank query or at least one metadata filter')
+    if (!query && !title && !hasFilter) {
+      throw new Error('Paper search requires a nonblank query, title, or metadata filter')
     }
 
     let scopedRefs: Reference[]
+    let globalRefs: Reference[]
     let state: LocalState
     if (scope.kind === 'project') {
       const reconciled = this.reconcileProjectRefs()
       scopedRefs = reconciled.refs
+      globalRefs = reconciled.globalRefs
       state = reconciled.state
     } else if (scope.kind === 'all') {
       const snapshot = this.loadGlobalSnapshot()
       scopedRefs = snapshot.refs
+      globalRefs = snapshot.refs
       state = snapshot.state
     } else {
       const ids = validateIdList(scope.ids, 'scope.ids')
       const snapshot = this.loadGlobalSnapshot()
+      globalRefs = snapshot.refs
       state = snapshot.state
       const byId = new Map(snapshot.refs.map((r) => [r.id, r]))
       scopedRefs = ids.map((id) => {
@@ -1173,122 +1249,64 @@ export class PaperStore {
       return true
     })
 
-    if (candidates.length > 0) {
+    if (!query && !title) {
+      if (candidates.length > 0) {
+        checkSourceRoot(this.context.libraryDir)
+      }
+      const sorted = [...candidates].sort(compareRefsByDateDesc)
+      const hits: PaperHit[] = sorted.slice(0, limit).map((ref) => ({
+        paper: resolveReferenceView(this.context.libraryDir, ref, state),
+        score: 0,
+      }))
+      return {
+        hits,
+        totalMatched: candidates.length,
+        matchMode: 'filter_only',
+        truncated: candidates.length > hits.length,
+      }
+    }
+
+    if (globalRefs.length > 0) {
       checkSourceRoot(this.context.libraryDir)
     }
 
-    interface RankedCandidate {
-      view: ReferenceView
-      excerpts: PaperExcerpt[]
-      score: number
-      titleScore: number
-      abstractScore: number
-      omittedMatches: boolean
-    }
+    const candidatesById = new Map(candidates.map((r) => [r.id, r]))
+    const catalogResult = executeCatalogSearch({
+      libraryDir: this.context.libraryDir,
+      globalRefs,
+      candidateIds: new Set(candidatesById.keys()),
+      ...(query !== undefined ? { query } : {}),
+      ...(title !== undefined ? { title } : {}),
+    })
 
-    const terms = query ? [...new Set(query.toLowerCase().split(/\s+/))] : []
-    const ranked: RankedCandidate[] = []
-    const diagnostics: SearchDiagnostic[] = []
-    let read = 0
+    const matched = catalogResult.hits.map((hit) => ({
+      ref: candidatesById.get(hit.id)!,
+      score: hit.score,
+      ...(hit.snippet !== undefined ? { snippet: hit.snippet } : {}),
+    }))
 
-    for (const ref of candidates) {
-      const view = resolveReferenceView(this.context.libraryDir, ref, state)
-      try {
-        if (!query) {
-          checkReadableSource(this.context.libraryDir, ref.md_path)
-          read++
-          ranked.push({
-            view,
-            excerpts: [],
-            score: 0,
-            titleScore: 0,
-            abstractScore: 0,
-            omittedMatches: false,
-          })
-          continue
-        }
+    matched.sort((left, right) =>
+      sort === 'date'
+        ? compareRefsByDateDesc(left.ref, right.ref)
+        : right.score - left.score || compareRefsByDateDesc(left.ref, right.ref),
+    )
 
-        const doc = loadDocument(this.context.libraryDir, ref.md_path)
-        read++
-        const titleLower = ref.title.toLowerCase()
-        const abstractLower = ref.abstract.toLowerCase()
-        const titleScore = terms.filter((t) => titleLower.includes(t)).length
-        const abstractScore = terms.filter((t) => abstractLower.includes(t)).length
-        const bodyResult = scoreDocumentBlocks(doc, terms)
+    const hits: PaperHit[] = matched.slice(0, limit).map((item) => ({
+      paper: resolveReferenceView(
+        this.context.libraryDir,
+        item.ref,
+        state,
+        catalogResult.notePresence.get(item.ref.id),
+      ),
+      score: item.score,
+      ...(item.snippet !== undefined ? { snippet: item.snippet } : {}),
+    }))
 
-        if (titleScore > 0 || abstractScore > 0 || bodyResult !== undefined) {
-          const score = Math.max(bodyResult?.score ?? 0, titleScore, abstractScore)
-          ranked.push({
-            view,
-            excerpts: bodyResult?.excerpts ?? [],
-            score,
-            titleScore,
-            abstractScore,
-            omittedMatches: bodyResult?.omittedMatches ?? false,
-          })
-        }
-      } catch (error) {
-        if (diagnostics.length < MAX_DIAGNOSTICS) {
-          diagnostics.push({
-            id: ref.id,
-            md_path: ref.md_path,
-            message: errorMessage(error),
-          })
-        }
-      }
-    }
-
-    if (query) {
-      ranked.sort(
-        (left, right) =>
-          right.score - left.score ||
-          right.titleScore - left.titleScore ||
-          right.abstractScore - left.abstractScore ||
-          compareRefsById(left.view, right.view),
-      )
-    } else {
-      ranked.sort(
-        (left, right) =>
-          right.view.published.year - left.view.published.year ||
-          compareRefsById(left.view, right.view),
-      )
-    }
-
-    const hits: PaperHit[] = []
-    let remaining = MAX_SEARCH_CHARS
-    let truncated = ranked.length > limit
-
-    for (const candidate of ranked.slice(0, limit)) {
-      if (candidate.excerpts.length === 0) {
-        hits.push({ paper: candidate.view, excerpts: [] })
-        continue
-      }
-      const excerpts: PaperExcerpt[] = []
-      for (const excerpt of candidate.excerpts) {
-        if (excerpt.text.length > remaining) {
-          truncated = true
-          break
-        }
-        excerpts.push(excerpt)
-        remaining -= excerpt.text.length
-        if (excerpt.truncated) truncated = true
-      }
-      if (excerpts.length === 0) break
-      if (candidate.omittedMatches) truncated = true
-      hits.push({ paper: candidate.view, excerpts })
-    }
-
-    const requested = candidates.length
-    const skipped = requested - read
     return {
       hits,
-      coverage: skipped === 0 ? 'complete' : read > 0 ? 'partial' : 'none',
-      requested,
-      read,
-      skipped,
-      diagnosticCount: skipped,
-      diagnostics,
-      truncated,
+      totalMatched: matched.length,
+      matchMode: catalogResult.matchMode,
+      truncated: matched.length > hits.length,
     }
   }
 

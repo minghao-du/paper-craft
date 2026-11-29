@@ -10,7 +10,7 @@ import {
   realpathSync,
 } from 'node:fs'
 import { basename, join } from 'node:path'
-import type { PaperExcerpt, ReadRange, ReadResult, Reference } from './types.js'
+import type { ReadOptions, ReadResult, Reference } from './types.js'
 import { cleanDoi } from './zotero.js'
 
 interface SourceLine {
@@ -39,19 +39,12 @@ export interface DocumentSignals {
   yearHint?: number
 }
 
-export interface ScoredBlocks {
-  excerpts: PaperExcerpt[]
-  score: number
-  titleScore: number
-  omittedMatches: boolean
-}
-
 export const MAX_READ_LINES = 200
 export const MAX_READ_CHARS = 12_000
-export const MAX_EXCERPTS = 3
-export const MAX_EXCERPT_CHARS = 1000
-export const MAX_SEARCH_CHARS = 12_000
-export const MAX_DIAGNOSTICS = 10
+
+function hasCode(error: unknown, code: string): boolean {
+  return (error as NodeJS.ErrnoException)?.code === code
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -120,6 +113,9 @@ export function discoverMarkdownFiles(libraryDir: string): string[] {
         const relPath = directory ? `${directory}/${entry.name}` : entry.name
         if (entry.isSymbolicLink()) {
           throw new Error(`Symbolic link is not allowed in paper library: ${relPath}`)
+        }
+        if (directory === '' && entry.name.toLowerCase() === 'notes' && entry.isDirectory()) {
+          continue
         }
         if (entry.isDirectory()) {
           directories.push(relPath)
@@ -369,9 +365,64 @@ export function extractDocumentSignals(libraryDir: string, mdPath: string): Docu
   }
 }
 
-export function readMarkdownRange(libraryDir: string, ref: Reference, range: ReadRange): ReadResult {
-  const startLine = range.startLine ?? 1
-  const endLine = range.endLine ?? Math.min(startLine + MAX_READ_LINES - 1, Number.MAX_SAFE_INTEGER)
+export function noteRelativePath(id: string): string {
+  return `notes/${id}.md`
+}
+
+export function inspectNotesDir(libraryDir: string): boolean {
+  const notesDir = join(libraryDir, 'notes')
+  let stat
+  try {
+    stat = lstatSync(notesDir)
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return false
+    throw new Error(`Cannot inspect notes directory ${notesDir}: ${message(error)}`, { cause: error })
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory() || realpathSync(notesDir) !== notesDir) {
+    throw new Error(`Invalid notes directory ${notesDir}: expected a regular directory without symbolic links`)
+  }
+  return true
+}
+
+export function inspectNoteFile(
+  libraryDir: string,
+  id: string,
+): { exists: false } | { exists: true; mtimeMs: number; size: number } {
+  if (!inspectNotesDir(libraryDir)) {
+    return { exists: false }
+  }
+  const notePath = join(libraryDir, 'notes', `${id}.md`)
+  let stat
+  try {
+    stat = lstatSync(notePath)
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return { exists: false }
+    throw new Error(`Cannot inspect summary note ${notePath}: ${message(error)}`, { cause: error })
+  }
+  if (stat.isSymbolicLink() || !stat.isFile() || realpathSync(notePath) !== notePath) {
+    throw new Error(`Invalid summary note ${notePath}: expected a regular file without symbolic links`)
+  }
+  return { exists: true, mtimeMs: stat.mtimeMs, size: stat.size }
+}
+
+export function hasReadableNote(libraryDir: string, id: string): boolean {
+  try {
+    lstatSync(libraryDir)
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return false
+    throw error
+  }
+  return inspectNoteFile(libraryDir, id).exists
+}
+
+export function loadCleanNoteText(libraryDir: string, id: string): string {
+  const doc = loadDocument(libraryDir, noteRelativePath(id))
+  return doc.searchableText.replace(/\s+/g, ' ').trim()
+}
+
+export function readMarkdownRange(libraryDir: string, ref: Reference, options: ReadOptions = {}): ReadResult {
+  const startLine = options.startLine ?? 1
+  const endLine = options.endLine ?? Math.min(startLine + MAX_READ_LINES - 1, Number.MAX_SAFE_INTEGER)
   if (
     !Number.isSafeInteger(startLine) ||
     !Number.isSafeInteger(endLine) ||
@@ -382,7 +433,12 @@ export function readMarkdownRange(libraryDir: string, ref: Reference, range: Rea
     throw new Error(`Paper read range must contain 1–${MAX_READ_LINES} lines using positive, inclusive line numbers`)
   }
 
-  const { title, text, lines } = loadDocument(libraryDir, ref.md_path)
+  const useNotes = Boolean(options.notes)
+  if (useNotes && !inspectNoteFile(libraryDir, ref.id).exists) {
+    throw new Error(`Paper ${ref.id} does not have a summary note`)
+  }
+
+  const { title, text, lines } = loadDocument(libraryDir, useNotes ? noteRelativePath(ref.id) : ref.md_path)
   if (startLine > Math.max(1, lines.length)) {
     throw new Error(`Line ${startLine} is past the end of paper ${ref.id} (${lines.length} lines)`)
   }
@@ -400,97 +456,13 @@ export function readMarkdownRange(libraryDir: string, ref: Reference, range: Rea
 
   return {
     id: ref.id,
+    source: useNotes ? 'notes' : 'paper',
     md_path: ref.md_path,
-    mdPath: join(libraryDir, ref.md_path),
+    mdPath: join(libraryDir, ...ref.md_path.split('/')),
     title: ref.title || title,
     text: returnedEnd >= startLine ? text.slice(start, lines[returnedEnd - 1].end) : '',
     startLine,
     endLine: returnedEnd,
     nextLine: returnedEnd < lines.length ? returnedEnd + 1 : null,
-  }
-}
-
-interface BlockMatch {
-  block: SourceBlock
-  score: number
-  matchOffset: number
-}
-
-function sourceOffset(text: string, foldedOffset: number): number {
-  if (text.length === text.toLowerCase().length) return foldedOffset
-  // Case conversion can expand characters such as İ. Map the folded offset back to the source.
-  let consumed = 0
-  let offset = 0
-  for (const character of text) {
-    consumed += character.toLowerCase().length
-    if (consumed > foldedOffset) return offset
-    offset += character.length
-  }
-  return offset
-}
-
-function lineAt(document: Document, offset: number, block: SourceBlock): number {
-  let first = block.startLine
-  let last = block.endLine
-  while (first < last) {
-    const middle = Math.ceil((first + last) / 2)
-    if (document.lines[middle - 1].start <= offset) first = middle
-    else last = middle - 1
-  }
-  return first
-}
-
-function buildExcerpt(document: Document, match: BlockMatch): PaperExcerpt {
-  const { block, matchOffset } = match
-  const blockStart = document.lines[block.startLine - 1].start
-  const blockEnd = document.lines[block.endLine - 1].end
-  const truncated = blockEnd - blockStart > MAX_EXCERPT_CHARS
-  let start = blockStart
-  let end = blockEnd
-  if (truncated) {
-    start = Math.min(
-      blockEnd - MAX_EXCERPT_CHARS,
-      Math.max(blockStart, blockStart + matchOffset - Math.floor(MAX_EXCERPT_CHARS / 3)),
-    )
-    end = start + MAX_EXCERPT_CHARS
-    // Keep complete Unicode characters at both excerpt boundaries.
-    if (/[\uDC00-\uDFFF]/.test(document.text[start])) start++
-    if (/[\uD800-\uDBFF]/.test(document.text[end - 1])) end--
-  }
-  return {
-    text: document.text.slice(start, end),
-    startLine: lineAt(document, start, block),
-    endLine: lineAt(document, end - 1, block),
-    truncated,
-  }
-}
-
-export function scoreDocumentBlocks(document: Document, terms: string[]): ScoredBlocks | undefined {
-  const matches: BlockMatch[] = []
-  for (const block of document.blocks) {
-    const start = document.lines[block.startLine - 1].start
-    const end = document.lines[block.endLine - 1].end
-    const text = document.searchableText.slice(start, end)
-    const folded = text.toLowerCase()
-    let score = 0
-    let firstMatch = Infinity
-    for (const term of terms) {
-      const position = folded.indexOf(term)
-      if (position !== -1) {
-        score++
-        firstMatch = Math.min(firstMatch, position)
-      }
-    }
-    if (score) matches.push({ block, score, matchOffset: sourceOffset(text, firstMatch) })
-  }
-  if (!matches.length) return undefined
-
-  matches.sort((left, right) => right.score - left.score || left.block.startLine - right.block.startLine)
-  const title = document.title.toLowerCase()
-  return {
-    excerpts: matches.slice(0, MAX_EXCERPTS).map((match) => buildExcerpt(document, match)),
-    score: matches[0].score,
-    titleScore: terms.filter((term) => title.includes(term)).length,
-    omittedMatches: matches.length > MAX_EXCERPTS,
   }
 }

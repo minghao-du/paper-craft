@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { hasReadableNote } from './markdown.js'
 import type { PublicationDate, Reference, ReferenceAuthor, ReferenceView } from './types.js'
 
 export interface LocalState {
@@ -504,7 +505,12 @@ export function writeLocalStateAtomic(statePath: string, state: LocalState): voi
   writeAtomicText(statePath, JSON.stringify(payload, null, 2) + '\n', 'state')
 }
 
-export function resolveReferenceView(libraryDir: string, ref: Reference, state: LocalState): ReferenceView {
+export function resolveReferenceView(
+  libraryDir: string,
+  ref: Reference,
+  state: LocalState,
+  hasNote?: boolean,
+): ReferenceView {
   const mdPath = join(libraryDir, ...ref.md_path.split('/'))
   let pdfPath: string | undefined
   if (ref.pdf_path) {
@@ -521,6 +527,7 @@ export function resolveReferenceView(libraryDir: string, ref: Reference, state: 
     ...ref,
     mdPath,
     ...(pdfPath !== undefined ? { pdfPath } : {}),
+    hasNote: hasNote ?? hasReadableNote(libraryDir, ref.id),
   }
 }
 
