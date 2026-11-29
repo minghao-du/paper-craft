@@ -36,7 +36,7 @@ The Orchestrator chooses the adapter from the current Codex or Antigravity sessi
 
 ## Configuration and structured data
 
-Project-defined configuration, workflow definitions, state snapshots, task inputs, and compact execution reports use JSON. Use JSONL only for append-only event or log records, with one complete JSON value per line. JSONL is not a configuration format. Existing project-defined YAML is migrated to JSON; do not introduce YAML for these files. Formats required by external tools, including package-manager files, platform skill metadata, and downstream Snakemake or Conda files, follow those tools' contracts. Markdown instructions and durable receipts remain Markdown.
+Project-defined configuration, workflow definitions, state snapshots, task inputs, and compact execution reports use JSON. Use JSONL only for append-only event or log records and keyed reference catalogs (`refs.jsonl`) that benefit from line-oriented diffs and Git merges, with one complete JSON value per line. JSONL is not a configuration format. Existing project-defined YAML is migrated to JSON; do not introduce YAML for these files. Formats required by external tools, including package-manager files, platform skill metadata, and downstream Snakemake or Conda files, follow those tools' contracts. Markdown instructions and durable receipts remain Markdown.
 
 ## Task input envelope
 

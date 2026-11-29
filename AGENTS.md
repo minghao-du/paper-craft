@@ -9,15 +9,17 @@ Applies to all tests across `packages/*/tests/`, `scripts/**/tests/`, and `tests
 
 ## Architecture
 
-Skills are the sole execution interface. The orchestrator selects specialist skills and routes results; fixed TypeScript helpers maintain lifecycle state and enforce input and receipt contracts. Project-defined configuration and structured snapshots use JSON; append-only logs may use JSONL. External tool formats follow their own contracts.
+Skills are the sole execution interface. The orchestrator selects specialist skills and routes results; fixed TypeScript helpers maintain lifecycle state and enforce input and receipt contracts. Project-defined configuration and structured snapshots use JSON; append-only logs and keyed reference catalogs (`refs.jsonl`) may use JSONL. External tool formats follow their own contracts.
 
 ## Code layout
 
 - `docs/design/DESIGN.md` and `DESIGN.zh.md`: paired architecture decisions; `DESIGN.i18n.json` records reviewed section hashes.
 - `packages/orchestrator/src/` contains thin CLI entry points (`cli.ts`, `envelope-cli.ts`), lifecycle operations and task input envelopes in `run-operations/`, and delivery rules in `workflow-policy/`. Tests live in `packages/orchestrator/tests/`.
+- `packages/papers/src/`: Zotero-backed `refs.jsonl` store, Markdown retrieval, BibTeX export, and CLI (`cli.ts`). Tests in `packages/papers/tests/`.
 - `packages/workspace/src/`: workspace creation, reuse, isolation, and task IO helpers (`cli.ts`). Tests in `packages/workspace/tests/`.
 - `packages/workspace-config/src/`: configuration resolution, initialization, and validation for orchestrator helpers (`cli.ts`). Tests in `packages/workspace-config/tests/`.
 - `skills/pc-orchestrator/`: LLM dispatch guidance, `workflows/default.json`, and receipt templates.
+- `skills/pc-papers/`: literature management and paper-evidence skill.
 - `skills/pc-workspace/`: workspace agent instructions and cognitive wrapper over `packages/workspace`.
 - `scripts/docs/`: bilingual documentation tools using `docs-i18n.json` and sibling `*.i18n.json` records. Tests in `scripts/docs/tests/`.
 - `tests/`: cross-package end-to-end flows (`tests/e2e/workspace-flow.test.ts`) and shared test utilities (`tests/support/`). Single-module unit and CLI tests reside in their respective package directories.

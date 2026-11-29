@@ -1,253 +1,857 @@
-import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { test } from 'vitest';
-import { PaperLibrary } from '../src/library.js';
-import { ProjectCollection } from '../src/collection.js';
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
+import { test } from 'vitest'
+import {
+  canonicalPath,
+  PaperStore,
+  type MetadataSource,
+  type Reference,
+  type ZoteroSourceItem,
+} from '../src/index.js'
 
-// Independent small fixtures protect identity, evidence, project isolation and persistence.
-// No existing package covers these contracts; type checks alone cannot detect the failures.
-function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'pc-papers-test-'));
-  const sourceRoot = join(root, 'sources');
-  const libraryDir = join(root, 'data');
-  const collectionFile = join(root, 'project', 'papers.json');
-  mkdirSync(sourceRoot);
-  const library = new PaperLibrary({ sourceRoot, libraryDir });
-  const collection = new ProjectCollection({ collectionFile, library });
-  return {
-    root, sourceRoot, libraryDir, collectionFile, library, collection,
-    paper(name: string, text: string) {
-      const path = join(sourceRoot, name);
-      writeFileSync(path, text);
-      return path;
-    },
-    close: () => rmSync(root, { recursive: true, force: true }),
-  };
+const cliPath = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
+const runtimeImport =
+  process.env.PAPERS_TEST_IMPORT ??
+  fileURLToPath(new URL('../../../node_modules/tsx/dist/loader.mjs', import.meta.url))
+
+interface ZoteroSeedItem {
+  itemKey: string
+  itemType: string
+  fields: Record<string, string>
+  creators?: Array<{ firstName: string; lastName: string; creatorType: string }>
+  attachments?: Array<{ attKey: string; contentType: string; path: string; deleted?: boolean }>
+  deleted?: boolean
 }
 
-test('sync preserves identity through edits and disappearance and does not reset a missing root', () => {
-  const f = fixture();
-  try {
-    const path = f.paper('study.md', '# Study\n\nFossil sampling.\n');
-    f.library.sync();
-    const id = f.library.list().papers[0].paperId;
-    writeFileSync(path, '# Revised study\n\nUpdated evidence.\n');
-    assert.match(f.library.read(id).text, /Updated evidence/);
-    f.library.sync();
-    assert.equal(f.library.list().papers[0].paperId, id);
-    rmSync(path);
-    f.library.sync();
-    assert.equal(f.library.list().papers[0].availability, 'unavailable');
-    f.paper('study.md', '# Returned\n\nA paper returned.\n');
-    f.library.sync();
-    assert.equal(f.library.list().papers[0].paperId, id);
-    renameSync(path, join(f.sourceRoot, 'moved.md'));
-    f.library.sync();
-    const papers = f.library.list().papers;
-    assert.equal(papers.length, 2);
-    assert.equal(papers.find((p) => p.paperId === id)?.availability, 'unavailable');
-    assert.notEqual(papers.find((p) => p.relativePath === 'moved.md')?.paperId, id);
-    const catalog = join(f.libraryDir, 'catalog.json');
-    const before = readFileSync(catalog, 'utf8');
-    renameSync(f.sourceRoot, join(f.root, 'missing'));
-    assert.throws(() => f.library.sync());
-    assert.equal(readFileSync(catalog, 'utf8'), before);
-  } finally { f.close(); }
-});
+function createZotero7Sqlite(
+  zoteroDir: string,
+  opts: { baseAttachmentPath?: string; items: ZoteroSeedItem[]; keepWalOpen?: boolean },
+): DatabaseSync | undefined {
+  mkdirSync(zoteroDir, { recursive: true })
+  if (opts.baseAttachmentPath !== undefined) {
+    writeFileSync(
+      join(zoteroDir, 'prefs.js'),
+      `user_pref("extensions.zotero.baseAttachmentPath", ${JSON.stringify(opts.baseAttachmentPath)});\n`,
+      'utf8',
+    )
+  }
 
-test('search filters scope before ranking and reports incomplete reads distinctly', () => {
-  const f = fixture();
-  try {
-    const inside = f.paper('inside.md', '# Inside\n\nFossil data.\n');
-    const outside = f.paper('outside.md', '# Fossil sampling extinction\n\nFossil sampling extinction data.\n');
-    f.library.sync();
-    const id = f.library.list().papers.find((p) => p.relativePath === 'inside.md')!.paperId;
-    const result = f.library.search('fossil sampling extinction', { kind: 'papers', paperIds: [id] }, 1);
-    assert.deepEqual(result.hits.map((h) => h.paperId), [id]);
-    assert.equal(result.requested, 1);
-    assert.equal(f.library.search('fossil', { kind: 'papers', paperIds: [] }).hits.length, 0);
-    assert.throws(() => f.library.search('fossil', { kind: 'papers', paperIds: ['unknown'] }));
-    rmSync(outside);
-    const partial = f.library.search('fossil', { kind: 'all' });
-    assert.equal(partial.coverage, 'partial');
-    assert.equal(partial.read, 1);
-    assert.equal(partial.skipped, 1);
-    assert.equal(partial.hits[0].paperId, id);
-    rmSync(inside);
-    assert.equal(f.library.search('fossil', { kind: 'all' }).coverage, 'none');
-  } finally { f.close(); }
-});
+  const db = new DatabaseSync(join(zoteroDir, 'zotero.sqlite'))
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA wal_autocheckpoint = 0;
+    CREATE TABLE itemTypes (itemTypeID INTEGER PRIMARY KEY, typeName TEXT NOT NULL);
+    CREATE TABLE items (itemID INTEGER PRIMARY KEY, itemTypeID INTEGER NOT NULL, key TEXT NOT NULL UNIQUE);
+    CREATE TABLE fields (fieldID INTEGER PRIMARY KEY, fieldName TEXT NOT NULL UNIQUE);
+    CREATE TABLE itemDataValues (valueID INTEGER PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE itemData (itemID INTEGER NOT NULL, fieldID INTEGER NOT NULL, valueID INTEGER NOT NULL, PRIMARY KEY (itemID, fieldID));
+    CREATE TABLE creators (creatorID INTEGER PRIMARY KEY, firstName TEXT, lastName TEXT);
+    CREATE TABLE creatorTypes (creatorTypeID INTEGER PRIMARY KEY, creatorType TEXT NOT NULL);
+    CREATE TABLE itemCreators (itemID INTEGER NOT NULL, creatorID INTEGER NOT NULL, creatorTypeID INTEGER NOT NULL, orderIndex INTEGER NOT NULL);
+    CREATE TABLE itemAttachments (itemID INTEGER PRIMARY KEY, parentItemID INTEGER, contentType TEXT, path TEXT);
+    CREATE TABLE deletedItems (itemID INTEGER PRIMARY KEY);
+  `)
 
-test('live evidence keeps exact source positions and respects output limits', () => {
-  const f = fixture();
-  try {
-    const text = '# Study\n\nOpening.\n\n## Results\n\nFossil sampling affects survival estimates.\n';
-    const path = f.paper('study.md', text.replace('survival', 'extinction'));
-    f.library.sync();
-    const id = f.library.list().papers[0].paperId;
-    writeFileSync(path, text);
-    const hit = f.library.search('survival', { kind: 'all' }).hits[0];
-    assert.equal(hit.paperId, id);
-    for (const excerpt of hit.excerpts) {
-      const source = text.split('\n').slice(excerpt.startLine - 1, excerpt.endLine).join('\n');
-      assert.ok(source.includes(excerpt.text));
-      assert.ok(excerpt.text.length <= 1000);
+  const typeIds = new Map<string, number>()
+  const fieldIds = new Map<string, number>()
+  const creatorTypeIds = new Map<string, number>()
+  let nextTypeId = 1
+  let nextItemId = 1
+  let nextFieldId = 1
+  let nextValueId = 1
+  let nextCreatorId = 1
+  let nextCreatorTypeId = 1
+
+  const ensureType = (name: string): number => {
+    let id = typeIds.get(name)
+    if (id === undefined) {
+      id = nextTypeId++
+      typeIds.set(name, id)
+      db.prepare('INSERT INTO itemTypes (itemTypeID, typeName) VALUES (?, ?)').run(id, name)
     }
-    assert.equal(f.library.read(id, { startLine: 5, endLine: 7 }).text, text.split('\n').slice(4, 7).join('\n'));
-    assert.equal(readFileSync(path, 'utf8'), text);
-    writeFileSync(path, '# Study\n\n' + 'fossil '.repeat(2000));
-    const longHit = f.library.search('fossil', { kind: 'all' }).hits[0];
-    assert.ok(longHit.excerpts.some((e) => e.truncated));
-    assert.ok(longHit.excerpts.every((e) => e.text.length <= 1000));
-    assert.throws(() => f.library.read(id, { startLine: 3, endLine: 3 }));
-  } finally { f.close(); }
-});
+    return id
+  }
+  const attachmentTypeId = ensureType('attachment')
 
-test('invalid catalog paths and corrupt state cannot read outside the library or regenerate IDs', () => {
-  const f = fixture();
-  try {
-    f.paper('study.md', '# Study\n\nEvidence.\n');
-    f.library.sync();
-    const path = join(f.libraryDir, 'catalog.json');
-    const valid = readFileSync(path, 'utf8');
-    const catalog = JSON.parse(valid);
-    writeFileSync(join(f.root, 'outside.md'), '# Outside\nUnrelated source.\n');
-    catalog.papers[0].relativePath = '../outside.md';
-    writeFileSync(path, JSON.stringify(catalog));
-    assert.throws(() => f.library.read(catalog.papers[0].paperId));
-    assert.throws(() => f.library.sync());
-    writeFileSync(path, '{broken');
-    assert.throws(() => f.library.sync());
-    assert.equal(readFileSync(path, 'utf8'), '{broken');
-    writeFileSync(path, valid);
-    const alternate = join(f.root, 'alternate');
-    mkdirSync(alternate);
-    assert.throws(() => new PaperLibrary({ sourceRoot: alternate, libraryDir: f.libraryDir }).sync());
-    assert.equal(readFileSync(path, 'utf8'), valid);
-  } finally { f.close(); }
-});
-
-test('Markdown comments and link metadata do not impersonate paper titles or evidence', () => {
-  const f = fixture();
-  try {
-    const text = [
-      '<!--', '# Hidden title', 'commentonlykeyword', '-->', '# Real title', '',
-      '![Visible fossil caption](assets/urlonlykeyword(plot).png)', '',
-      '[Visible link](https://example.test/linkonlykeyword "titleonlykeyword")', '',
-      '[source]: https://example.test/referenceonlykeyword', '',
-      '[^1]: Supporting footnotekeyword evidence.', '',
-      '```md', '# Code example', '![Literal](codekeyword)', '```', '',
-    ].join('\r\n');
-    const path = f.paper('study.md', text);
-    f.library.sync();
-    assert.equal(f.library.list().papers[0].title, 'Real title');
-    for (const query of ['commentonlykeyword', 'urlonlykeyword', 'linkonlykeyword', 'titleonlykeyword', 'referenceonlykeyword']) {
-      assert.deepEqual(f.library.search(query, { kind: 'all' }).hits, [], query);
+  const ensureField = (name: string): number => {
+    let id = fieldIds.get(name)
+    if (id === undefined) {
+      id = nextFieldId++
+      fieldIds.set(name, id)
+      db.prepare('INSERT INTO fields (fieldID, fieldName) VALUES (?, ?)').run(id, name)
     }
-    for (const query of ['fossil', 'codekeyword', 'footnotekeyword']) {
-      const hits = f.library.search(query, { kind: 'all' }).hits;
-      assert.equal(hits.length, 1);
-      for (const excerpt of hits[0].excerpts) {
-        assert.ok(text.split('\r\n').slice(excerpt.startLine - 1, excerpt.endLine).join('\r\n').includes(excerpt.text));
+    return id
+  }
+
+  const ensureCreatorType = (name: string): number => {
+    let id = creatorTypeIds.get(name)
+    if (id === undefined) {
+      id = nextCreatorTypeId++
+      creatorTypeIds.set(name, id)
+      db.prepare('INSERT INTO creatorTypes (creatorTypeID, creatorType) VALUES (?, ?)').run(id, name)
+    }
+    return id
+  }
+
+  for (const seed of opts.items) {
+    const itemId = nextItemId++
+    const itemTypeId = ensureType(seed.itemType)
+    db.prepare('INSERT INTO items (itemID, itemTypeID, key) VALUES (?, ?, ?)').run(
+      itemId,
+      itemTypeId,
+      seed.itemKey,
+    )
+    if (seed.deleted) {
+      db.prepare('INSERT INTO deletedItems (itemID) VALUES (?)').run(itemId)
+    }
+
+    for (const [fieldName, value] of Object.entries(seed.fields)) {
+      const fieldId = ensureField(fieldName)
+      const valueId = nextValueId++
+      db.prepare('INSERT INTO itemDataValues (valueID, value) VALUES (?, ?)').run(valueId, value)
+      db.prepare('INSERT INTO itemData (itemID, fieldID, valueID) VALUES (?, ?, ?)').run(
+        itemId,
+        fieldId,
+        valueId,
+      )
+    }
+
+    for (const [index, creator] of (seed.creators ?? []).entries()) {
+      const creatorId = nextCreatorId++
+      const creatorTypeId = ensureCreatorType(creator.creatorType)
+      db.prepare('INSERT INTO creators (creatorID, firstName, lastName) VALUES (?, ?, ?)').run(
+        creatorId,
+        creator.firstName,
+        creator.lastName,
+      )
+      db.prepare(
+        'INSERT INTO itemCreators (itemID, creatorID, creatorTypeID, orderIndex) VALUES (?, ?, ?, ?)',
+      ).run(itemId, creatorId, creatorTypeId, index)
+    }
+
+    for (const att of seed.attachments ?? []) {
+      const attId = nextItemId++
+      db.prepare('INSERT INTO items (itemID, itemTypeID, key) VALUES (?, ?, ?)').run(
+        attId,
+        attachmentTypeId,
+        att.attKey,
+      )
+      db.prepare(
+        'INSERT INTO itemAttachments (itemID, parentItemID, contentType, path) VALUES (?, ?, ?, ?)',
+      ).run(attId, itemId, att.contentType, att.path)
+      if (att.deleted) {
+        db.prepare('INSERT INTO deletedItems (itemID) VALUES (?)').run(attId)
       }
     }
-    assert.equal(readFileSync(path, 'utf8'), text);
-  } finally { f.close(); }
-});
+  }
 
-test('selection is atomic and idempotent and removing stale members leaves source papers alone', () => {
-  const f = fixture();
+  if (opts.keepWalOpen) {
+    return db
+  }
+  db.close()
+  return undefined
+}
+
+function makeItem(overrides: Partial<ZoteroSourceItem> & { itemKey: string }): ZoteroSourceItem {
+  return {
+    itemType: 'journalArticle',
+    title: 'Untitled Study',
+    authors: [{ first: 'Ada', last: 'Lovelace', role: 'author' }],
+    published: { year: 2023 },
+    venue: 'Journal of Testing',
+    abstract: 'Abstract text.',
+    doi: '',
+    pdfAttachments: [],
+    ...overrides,
+  }
+}
+
+function createFixture() {
+  const root = canonicalPath(mkdtempSync(join(tmpdir(), 'pc-papers-test-')))
+  const libraryDir = join(root, 'library')
+  const zoteroDir = join(root, 'zotero')
+  const pdfBaseDir = join(root, 'pdfs')
+  mkdirSync(libraryDir, { recursive: true })
+  mkdirSync(zoteroDir, { recursive: true })
+  mkdirSync(pdfBaseDir, { recursive: true })
+  return {
+    root,
+    libraryDir,
+    zoteroDir,
+    pdfBaseDir,
+    writeMd(relPath: string, content: string): string {
+      const full = join(libraryDir, relPath)
+      mkdirSync(join(full, '..'), { recursive: true })
+      writeFileSync(full, content, 'utf8')
+      return full
+    },
+    close(): void {
+      rmSync(root, { recursive: true, force: true })
+    },
+  }
+}
+
+function readJsonlRaw(filePath: string): Array<Record<string, unknown>> {
+  return readFileSync(filePath, 'utf8')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+}
+
+// 1. Real node:sqlite Zotero 7 + WAL adapter & field extraction
+test('ZoteroSqliteSource snapshots uncheckpointed Zotero 7 WAL DB and resolves machine-local paths', () => {
+  const f = createFixture()
+  let openDb: DatabaseSync | undefined
   try {
-    const path = f.paper('first.md', '# First\n\nFossil evidence.\n');
-    f.paper('second.md', '# Second\n\nOther evidence.\n');
-    f.library.sync();
-    const papers = f.library.list().papers;
-    const first = papers.find((p) => p.relativePath === 'first.md')!.paperId;
-    const second = papers.find((p) => p.relativePath === 'second.md')!.paperId;
-    assert.deepEqual(f.collection.list().paperIds, []);
-    f.collection.add([first, first]);
-    const before = readFileSync(f.collectionFile, 'utf8');
-    assert.throws(() => f.collection.add([second, 'unknown']));
-    assert.equal(readFileSync(f.collectionFile, 'utf8'), before);
-    f.collection.add([first]);
-    assert.equal(readFileSync(f.collectionFile, 'utf8'), before);
-    rmSync(path);
-    f.library.sync();
-    f.collection.add([first]);
-    assert.equal(readFileSync(f.collectionFile, 'utf8'), before);
-    f.collection.remove([first]);
-    f.collection.remove([first, 'unknown']);
-    assert.deepEqual(f.collection.list().paperIds, []);
-    assert.equal(readFileSync(join(f.sourceRoot, 'second.md'), 'utf8'), '# Second\n\nOther evidence.\n');
-  } finally { f.close(); }
-});
+    f.writeMd('smith2023.md', '# Ecological Niche Dynamics\n\nEvidence body.\n')
+    f.writeMd('doe2018book.md', '# Foundations of Sampling\n\nBook body.\n')
 
-test('corrupt or mismatched collection state fails without overwriting selections', () => {
-  const f = fixture();
-  const other = fixture();
+    openDb = createZotero7Sqlite(f.zoteroDir, {
+      baseAttachmentPath: f.pdfBaseDir,
+      keepWalOpen: true,
+      items: [
+        {
+          itemKey: 'ZKEY_ART1',
+          itemType: 'journalArticle',
+          fields: {
+            title: 'Ecological Niche Dynamics',
+            date: '2023-01-00 2023-01',
+            publicationTitle: 'Nature Ecology',
+            journalAbbreviation: 'Nat. Ecol.',
+            volume: '12',
+            issue: '3',
+            pages: '101-115',
+            language: 'en',
+            abstractNote: 'Detailed study of niche dynamics.',
+            DOI: 'https://doi.org/10.1038/s41559-023-0001',
+            ISSN: '2397-334X',
+            url: 'https://example.org/niche',
+            extra: 'Citation Key: smith2023\nPMID: 36543210\nPMCID: PMC9876543\narXiv: 2301.01234',
+          },
+          creators: [
+            { firstName: 'Jane', lastName: 'Smith', creatorType: 'author' },
+            { firstName: 'John', lastName: 'Roe', creatorType: 'editor' },
+          ],
+          attachments: [
+            {
+              attKey: 'ATT_DEL1',
+              contentType: 'application/pdf',
+              path: join(f.pdfBaseDir, 'deleted', 'old.pdf'),
+              deleted: true,
+            },
+            {
+              attKey: 'ATT_PDF1',
+              contentType: 'application/pdf',
+              path: join(f.pdfBaseDir, 'biology', 'smith2023.pdf'),
+            },
+          ],
+        },
+        {
+          itemKey: 'ZKEY_BOOK1',
+          itemType: 'book',
+          fields: {
+            title: 'Foundations of Sampling',
+            date: '2018-00-00 2018',
+            publisher: 'Academic Press',
+            place: 'Cambridge',
+            edition: '2nd',
+            series: 'Quantitative Methods',
+            ISBN: '978-0-306-40615-7',
+            abstractNote: 'Sampling theory monograph.',
+            extra: 'Citation Key: doe2018book',
+          },
+          creators: [{ firstName: 'Alice', lastName: 'Doe', creatorType: 'author' }],
+          attachments: [
+            {
+              attKey: 'ATT_STOR1',
+              contentType: 'application/pdf',
+              path: 'storage:doe2018book.pdf',
+            },
+          ],
+        },
+        {
+          itemKey: 'ZKEY_WEB1',
+          itemType: 'webpage',
+          fields: {
+            title: 'Unrelated Blog Post',
+            date: '2024-05-09',
+            url: 'https://example.org/blog',
+          },
+        },
+      ],
+    })
+
+    // Confirm uncheckpointed data sits in -wal while source DB remains open
+    assert.ok(existsSync(join(f.zoteroDir, 'zotero.sqlite-wal')))
+    assert.ok(readFileSync(join(f.zoteroDir, 'zotero.sqlite-wal')).length > 0)
+
+    const store = new PaperStore({ libraryDir: f.libraryDir, zoteroDir: f.zoteroDir })
+    const syncResult = store.sync()
+    assert.equal(syncResult.total, 2)
+    assert.equal(syncResult.added, 2)
+
+    // Verify source DB was not locked and can still be queried/written
+    assert.ok(openDb)
+    const countRow = openDb.prepare('SELECT COUNT(*) AS cnt FROM items').get() as { cnt: number }
+    assert.equal(countRow.cnt, 6)
+
+    const rawRecords = readJsonlRaw(join(f.libraryDir, 'refs.jsonl'))
+    assert.equal(rawRecords.length, 2)
+    for (const rec of rawRecords) {
+      assert.equal('tags' in rec, false)
+      assert.equal('collections' in rec, false)
+      assert.equal('notes' in rec, false)
+      const pub = rec.published as Record<string, unknown>
+      assert.notEqual(pub.month, 0)
+      assert.notEqual(pub.day, 0)
+      assert.equal(String(rec.md_path).startsWith('/'), false)
+      assert.equal(String(rec.pdf_path).startsWith('/'), false)
+    }
+
+    const article = store.get('smith2023')
+    assert.equal(article.zotero_key, 'ZKEY_ART1')
+    assert.equal(article.doi, '10.1038/s41559-023-0001')
+    assert.equal(article.pmid, '36543210')
+    assert.equal(article.pmcid, 'PMC9876543')
+    assert.equal(article.arxiv_id, '2301.01234')
+    assert.deepEqual(article.published, { year: 2023, month: 1 })
+    assert.equal(article.md_path, 'smith2023.md')
+    assert.equal(article.mdPath, join(f.libraryDir, 'smith2023.md'))
+    assert.equal(article.pdf_path, 'biology/smith2023.pdf')
+    assert.equal(article.pdfPath, join(f.pdfBaseDir, 'biology', 'smith2023.pdf'))
+    assert.equal(store.get('https://doi.org/10.1038/s41559-023-0001').id, 'smith2023')
+
+    const book = store.get('doe2018book')
+    assert.equal(book.item_type, 'book')
+    assert.equal(book.isbn, '978-0-306-40615-7')
+    assert.deepEqual(book.published, { year: 2018 })
+    assert.equal(book.pdf_path, 'storage:ATT_STOR1/doe2018book.pdf')
+    assert.equal(book.pdfPath, join(f.zoteroDir, 'storage', 'ATT_STOR1', 'doe2018book.pdf'))
+  } finally {
+    openDb?.close()
+    f.close()
+  }
+})
+
+// 2. 5-tier matching cascade & atomic fail-fast invariants
+test('5-tier matching cascade resolves every tier and sync aborts atomically on errors', () => {
+  const f = createFixture()
   try {
-    f.paper('study.md', '# Study\n\nEvidence.\n');
-    f.library.sync();
-    const id = f.library.list().papers[0].paperId;
-    f.collection.add([id]);
-    const valid = readFileSync(f.collectionFile, 'utf8');
-    other.library.sync();
-    const wrong = new ProjectCollection({ library: other.library, collectionFile: f.collectionFile });
-    assert.throws(() => wrong.list());
-    assert.throws(() => wrong.remove([id]));
-    assert.equal(readFileSync(f.collectionFile, 'utf8'), valid);
-    writeFileSync(f.collectionFile, '{broken');
-    assert.throws(() => f.collection.add([id]));
-    assert.throws(() => f.collection.remove([id]));
-    assert.equal(readFileSync(f.collectionFile, 'utf8'), '{broken');
-  } finally { f.close(); other.close(); }
-});
+    let items: ZoteroSourceItem[] = [
+      makeItem({ itemKey: 'K_TIER1', citationKey: 'tier1Initial', title: 'Initial Tier1' }),
+    ]
+    const source: MetadataSource = {
+      load: () => ({ items }),
+    }
+    const store = new PaperStore({ libraryDir: f.libraryDir, metadataSource: source })
 
-const cliPath = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
-const runtimeImport = process.env.PAPERS_TEST_IMPORT ?? fileURLToPath(new URL('../../../node_modules/tsx/dist/loader.mjs', import.meta.url));
+    // Seed Tier 1 record first
+    f.writeMd('tier1-custom-name.md', '# Initial Tier1\n\nTier 1 initial.\n')
+    assert.equal(store.sync().added, 1)
 
-test('CLI resolves every selected ID across worktrees even when the displayed selection is paginated', () => {
-  const f = fixture();
+    // Now rename citationKey & title in Zotero; tier1-custom-name.md still matches via previous md_path -> zotero_key
+    items = [
+      makeItem({ itemKey: 'K_TIER1', citationKey: 'tier1Renamed', title: 'Changed Completely' }),
+      makeItem({ itemKey: 'K_TIER2', citationKey: 'exactCiteKey2022', title: 'Tier Two Paper' }),
+      makeItem({
+        itemKey: 'K_TIER3',
+        citationKey: 'smith2023gp',
+        title: 'Unmatched Title In Md',
+        pdfAttachments: [{ filename: 'Smith 2023 - Genotype–Phenotype!.pdf' }],
+      }),
+      makeItem({
+        itemKey: 'K_TIER4_DOI',
+        citationKey: 'doiMatched2021',
+        title: 'DOI Target Paper',
+        doi: '10.1000/tier4-doi',
+      }),
+      makeItem({
+        itemKey: 'K_TIER4_ISBN',
+        citationKey: 'isbnMatched2020',
+        itemType: 'book',
+        title: 'ISBN Target Book',
+        isbn: '978-0-14-044913-6',
+      }),
+      makeItem({
+        itemKey: 'K_TIER5_OLD',
+        citationKey: 'shared2019',
+        title: 'Shared Title Across Years',
+        published: { year: 2019 },
+      }),
+      makeItem({
+        itemKey: 'K_TIER5_NEW',
+        citationKey: 'shared2022',
+        title: 'Shared Title Across Years',
+        published: { year: 2022 },
+      }),
+    ]
+
+    f.writeMd('nested/exactCiteKey2022.md', '# Different Heading\n\nTier 2 body.\n')
+    f.writeMd('smith-2023-genotypephenotype.md', '# Another Heading\n\nTier 3 en-dash slug.\n')
+    f.writeMd('by-doi.md', '# Arbitrary Heading\n\nSee https://doi.org/10.1000/tier4-doi for details.\n')
+    f.writeMd('by-isbn.md', '# Book Notes\n\nISBN-13: 978-0-14-044913-6\n')
+    f.writeMd('by-title-year.md', '# Shared Title Across Years\n\nPublished in 2022.\n')
+
+    const matched = store.sync()
+    assert.equal(matched.total, 6)
+    assert.deepEqual(
+      store.list().papers.map((p) => p.id),
+      [
+        'doiMatched2021',
+        'exactCiteKey2022',
+        'isbnMatched2020',
+        'shared2022',
+        'smith2023gp',
+        'tier1Renamed',
+      ],
+    )
+
+    const globalRefsPath = join(f.libraryDir, 'refs.jsonl')
+    const validSnapshot = readFileSync(globalRefsPath, 'utf8')
+
+    // Fail-fast 1: unmatched .md
+    const unmatchedPath = f.writeMd('orphan.md', '# Completely Unknown Paper\n\nNo metadata.\n')
+    assert.throws(() => store.sync(), /Unmatched markdown file/)
+    assert.equal(readFileSync(globalRefsPath, 'utf8'), validSnapshot)
+    rmSync(unmatchedPath)
+
+    // Fail-fast 2: ambiguous match (two items share title & no year disambiguation)
+    items.push(
+      makeItem({ itemKey: 'K_AMB1', citationKey: 'ambOne', title: 'Duplicate Study Title', published: { year: 2020 } }),
+      makeItem({ itemKey: 'K_AMB2', citationKey: 'ambTwo', title: 'Duplicate Study Title', published: { year: 2021 } }),
+    )
+    const ambigPath = f.writeMd('ambig.md', '# Duplicate Study Title\n\nNo year clue here.\n')
+    assert.throws(() => store.sync(), /Ambiguous Zotero match/)
+    assert.equal(readFileSync(globalRefsPath, 'utf8'), validSnapshot)
+    rmSync(ambigPath)
+    items = items.filter((it) => it.itemKey !== 'K_AMB1' && it.itemKey !== 'K_AMB2')
+
+    // Fail-fast 3: matched item missing citationKey
+    items.push(makeItem({ itemKey: 'K_NOKEY', title: 'Missing Citation Key Item', doi: '10.1000/nokey' }))
+    const noKeyPath = f.writeMd('nokey.md', '# Missing Citation Key Item\n\n10.1000/nokey\n')
+    assert.throws(() => store.sync(), /missing citationKey/)
+    assert.equal(readFileSync(globalRefsPath, 'utf8'), validSnapshot)
+    rmSync(noKeyPath)
+    items = items.filter((it) => it.itemKey !== 'K_NOKEY')
+
+    // Fail-fast 4: cross-file collision on zotero_key
+    const dupPath = f.writeMd('duplicate-doi.md', '# Duplicate DOI\n\n10.1000/tier4-doi\n')
+    assert.throws(() => store.sync(), /Multiple markdown files matched Zotero item K_TIER4_DOI/)
+    assert.equal(readFileSync(globalRefsPath, 'utf8'), validSnapshot)
+    rmSync(dupPath)
+
+    // Fail-fast 5: missing libraryDir
+    const movedLib = join(f.root, 'library-moved')
+    renameSync(f.libraryDir, movedLib)
+    assert.throws(() => store.sync(), /Cannot access paper library directory/)
+    renameSync(movedLib, f.libraryDir)
+    assert.equal(readFileSync(globalRefsPath, 'utf8'), validSnapshot)
+  } finally {
+    f.close()
+  }
+})
+
+// 3. File moves, deletions, citationKey renames, & project .paper-craft/refs.jsonl cascade + lazy self-healing
+test('sync cascades renames, warns on global deletions, prunes missing projects, and self-heals clones', () => {
+  const f = createFixture()
   try {
-    for (let i = 0; i < 55; i++) f.paper(`paper-${String(i).padStart(2, '0')}.md`, `# Paper ${i}\n\n${i === 54 ? 'unique-target' : 'ordinary'} evidence.\n`);
-    f.library.sync();
-    f.collection.add(f.library.list({ limit: 100 }).papers.map((p) => p.paperId));
-    const worktreeA = join(f.root, 'worktree-a');
-    const worktreeB = join(f.root, 'worktree-b');
-    mkdirSync(worktreeA); mkdirSync(worktreeB);
-    const requestFile = join(f.root, 'request.json');
-    const context = { sourceRoot: f.sourceRoot, libraryDir: f.libraryDir, collectionFile: f.collectionFile };
-    const args = ['--import', runtimeImport, cliPath];
-    writeFileSync(requestFile, JSON.stringify({ ...context, limit: 1 }));
-    const listing = JSON.parse(execFileSync(process.execPath, [...args, 'collection', 'list', '--input', requestFile], { cwd: worktreeA, encoding: 'utf8', timeout: 10000 }));
-    assert.equal(listing.ok, true);
-    assert.equal(listing.result.paperIds.length, 1);
-    const before = readFileSync(f.collectionFile, 'utf8');
-    writeFileSync(requestFile, JSON.stringify({ ...context, query: 'unique-target', scope: { kind: 'project' } }));
-    const result = JSON.parse(execFileSync(process.execPath, [...args, 'library', 'search', '--input', requestFile], { cwd: worktreeB, encoding: 'utf8', timeout: 10000 }));
-    assert.equal(result.ok, true);
-    assert.equal(result.result.requested, 55);
-    assert.equal(result.result.hits[0].relativePath, 'paper-54.md');
-    assert.equal(readFileSync(f.collectionFile, 'utf8'), before);
-  } finally { f.close(); }
-});
+    let items: ZoteroSourceItem[] = [
+      makeItem({
+        itemKey: 'K_ALPHA',
+        citationKey: 'alpha2023',
+        title: 'Alpha Original Title',
+        doi: '10.1000/alpha',
+      }),
+      makeItem({
+        itemKey: 'K_BETA',
+        citationKey: 'beta2024',
+        title: 'Beta Study',
+        doi: '10.1000/beta',
+      }),
+    ]
+    const source: MetadataSource = { load: () => ({ items }) }
 
-test('CLI rejects missing scope and malformed JSON instead of searching globally', () => {
-  const f = fixture();
+    const projectA = join(f.root, 'project-a')
+    const projectARefs = join(projectA, '.paper-craft', 'refs.jsonl')
+    mkdirSync(projectA, { recursive: true })
+
+    const storeA = new PaperStore({
+      libraryDir: f.libraryDir,
+      projectRefsFile: projectARefs,
+      metadataSource: source,
+    })
+
+    const alphaMd = f.writeMd('alpha2023.md', '# Alpha Original Title\n\n10.1000/alpha\n')
+    const betaMd = f.writeMd('beta2024.md', '# Beta Study\n\n10.1000/beta\n')
+    storeA.sync()
+    storeA.add(['alpha2023', 'beta2024'])
+
+    // Move .md file -> updates md_path in place without changing id or zotero_key
+    mkdirSync(join(f.libraryDir, 'moved'), { recursive: true })
+    renameSync(alphaMd, join(f.libraryDir, 'moved', 'alpha-relocated.md'))
+    const moveSync = storeA.sync()
+    assert.equal(moveSync.updated, 1)
+    assert.deepEqual(moveSync.idChanges, [])
+    assert.equal(storeA.get('alpha2023').md_path, 'moved/alpha-relocated.md')
+
+    // Rename citationKey in Zotero -> updates global & registered project refs.jsonl and reports idChanges
+    items = items.map((item) =>
+      item.itemKey === 'K_ALPHA'
+        ? { ...item, citationKey: 'alpha2023renamed', title: 'Alpha Updated Title' }
+        : item,
+    )
+    const renameSyncResult = storeA.sync()
+    assert.deepEqual(renameSyncResult.idChanges, [
+      { zoteroKey: 'K_ALPHA', oldId: 'alpha2023', newId: 'alpha2023renamed' },
+    ])
+    assert.equal(renameSyncResult.refreshedProjects, 1)
+    assert.deepEqual(
+      storeA.list({ scope: 'project' }).papers.map((p) => p.id),
+      ['alpha2023renamed', 'beta2024'],
+    )
+
+    // Delete beta2024.md -> removed globally, preserved in projectRefsFile with missing_in_global warning
+    rmSync(betaMd)
+    const deleteSync = storeA.sync()
+    assert.equal(deleteSync.removed, 1)
+    assert.deepEqual(
+      storeA.list({ scope: 'all' }).papers.map((p) => p.id),
+      ['alpha2023renamed'],
+    )
+    assert.equal(deleteSync.projectWarnings.length, 1)
+    assert.equal(deleteSync.projectWarnings[0].code, 'missing_in_global')
+    assert.equal(deleteSync.projectWarnings[0].paperId, 'beta2024')
+    assert.deepEqual(
+      storeA.list({ scope: 'project' }).papers.map((p) => p.id),
+      ['alpha2023renamed', 'beta2024'],
+    )
+
+    // Unregistered cloned project .paper-craft/refs.jsonl lazily self-heals on list & search
+    const staleEntry: Reference = {
+      id: 'alpha2023',
+      zotero_key: 'K_ALPHA',
+      item_type: 'journalArticle',
+      doi: '10.1000/alpha',
+      title: 'Stale Cloned Title',
+      authors: [{ first: 'Ada', last: 'Lovelace', role: 'author' }],
+      published: { year: 2023 },
+      venue: 'Journal of Testing',
+      abstract: 'Old abstract.',
+      md_path: 'alpha2023.md',
+    }
+    const clone1Refs = join(f.root, 'clone1', '.paper-craft', 'refs.jsonl')
+    const clone2Refs = join(f.root, 'clone2', '.paper-craft', 'refs.jsonl')
+    mkdirSync(join(f.root, 'clone1', '.paper-craft'), { recursive: true })
+    mkdirSync(join(f.root, 'clone2', '.paper-craft'), { recursive: true })
+    writeFileSync(clone1Refs, JSON.stringify(staleEntry) + '\n', 'utf8')
+    writeFileSync(clone2Refs, JSON.stringify(staleEntry) + '\n', 'utf8')
+
+    const clone1Store = new PaperStore({ libraryDir: f.libraryDir, projectRefsFile: clone1Refs })
+    const listedClone = clone1Store.list({ scope: 'project' })
+    assert.equal(listedClone.papers[0].id, 'alpha2023renamed')
+    assert.equal(listedClone.papers[0].title, 'Alpha Updated Title')
+    assert.equal(readJsonlRaw(clone1Refs)[0].id, 'alpha2023renamed')
+
+    const clone2Store = new PaperStore({ libraryDir: f.libraryDir, projectRefsFile: clone2Refs })
+    const searchedClone = clone2Store.search({ scope: { kind: 'project' }, query: 'Alpha' })
+    assert.equal(searchedClone.hits[0].paper.id, 'alpha2023renamed')
+    assert.equal(readJsonlRaw(clone2Refs)[0].id, 'alpha2023renamed')
+
+    // Delete registered project root -> pruned from state.json on sync
+    const statePath = join(f.libraryDir, '.paper-craft', 'state.json')
+    assert.ok(
+      (JSON.parse(readFileSync(statePath, 'utf8')) as { registeredProjects: string[] }).registeredProjects.includes(
+        projectARefs,
+      ),
+    )
+    rmSync(projectA, { recursive: true, force: true })
+    storeA.sync()
+    assert.equal(
+      (JSON.parse(readFileSync(statePath, 'utf8')) as { registeredProjects: string[] }).registeredProjects.includes(
+        projectARefs,
+      ),
+      false,
+    )
+  } finally {
+    f.close()
+  }
+})
+
+// 4. Structured + full-text search, live line reads, comment/URL masking, & path-traversal / corrupt-JSONL safety
+test('search masking, metadata filters, live reads, and corrupt/traversal guards protect integrity', () => {
+  const f = createFixture()
   try {
-    f.paper('study.md', '# Study\n\nFossil evidence.\n');
-    f.library.sync();
-    const request = JSON.stringify({ sourceRoot: f.sourceRoot, libraryDir: f.libraryDir, query: 'fossil' });
-    const args = ['--import', runtimeImport, cliPath, 'library', 'search', '--input', '-'];
-    const result = spawnSync(process.execPath, args, { input: request, encoding: 'utf8', timeout: 10000 });
-    assert.notEqual(result.status, 0);
-    assert.equal(JSON.parse(result.stdout).ok, false);
-    const malformed = spawnSync(process.execPath, args, { input: '{broken', encoding: 'utf8', timeout: 10000 });
-    assert.notEqual(malformed.status, 0);
-    assert.equal(JSON.parse(malformed.stdout).ok, false);
-  } finally { f.close(); }
-});
+    const maskedText = [
+      '<!--',
+      '# Hidden Comment Title',
+      'commentonlykeyword',
+      '-->',
+      '# Real Masked Title',
+      '',
+      '![Visible fossil caption](assets/urlonlykeyword(plot).png)',
+      '',
+      '[Visible link](https://example.test/linkonlykeyword "titleonlykeyword")',
+      '',
+      '[ref]: https://example.test/referenceonlykeyword',
+      '',
+      '```md',
+      'codekeyword inside fence',
+      '```',
+      '',
+      'Long paragraph ' + 'fossil '.repeat(220),
+    ].join('\r\n')
+
+    const paper1Path = f.writeMd('masked2023.md', maskedText)
+    const paper2Path = f.writeMd(
+      'filtered2021.md',
+      [
+        '# Coral Reef Resilience',
+        '',
+        'Line two intro.',
+        'Line four context.',
+        '## Methods',
+        'Bleaching recovery dynamics across reefs.',
+        'Line seven details.',
+      ].join('\n'),
+    )
+
+    const source: MetadataSource = {
+      load: () => ({
+        items: [
+          makeItem({
+            itemKey: 'K_MASK',
+            citationKey: 'masked2023',
+            title: 'Real Masked Title',
+            authors: [{ first: 'Grace', last: 'Hopper', role: 'author' }],
+            published: { year: 2023 },
+            venue: 'Proceedings of Masking',
+            doi: '10.1000/masked',
+          }),
+          makeItem({
+            itemKey: 'K_FILT',
+            citationKey: 'filtered2021',
+            title: 'Coral Reef Resilience',
+            authors: [{ first: 'Charles', last: 'Darwin', role: 'author' }],
+            published: { year: 2021 },
+            venue: 'Nature Ecology',
+            doi: '10.1000/reef',
+          }),
+        ],
+      }),
+    }
+
+    const projectRefsFile = join(f.root, 'proj', '.paper-craft', 'refs.jsonl')
+    const store = new PaperStore({
+      libraryDir: f.libraryDir,
+      projectRefsFile,
+      metadataSource: source,
+    })
+    store.sync()
+    store.add(['masked2023'])
+
+    // Comment & link metadata masking
+    for (const secret of [
+      'commentonlykeyword',
+      'urlonlykeyword',
+      'linkonlykeyword',
+      'titleonlykeyword',
+      'referenceonlykeyword',
+    ]) {
+      assert.deepEqual(store.search({ scope: { kind: 'all' }, query: secret }).hits, [], secret)
+    }
+
+    const fossilHit = store.search({ scope: { kind: 'all' }, query: 'fossil' }).hits[0]
+    assert.equal(fossilHit.paper.id, 'masked2023')
+    assert.ok(fossilHit.excerpts.some((e) => e.truncated))
+    for (const excerpt of fossilHit.excerpts) {
+      assert.ok(excerpt.text.length <= 1000)
+      const slice = maskedText.split('\r\n').slice(excerpt.startLine - 1, excerpt.endLine).join('\r\n')
+      assert.ok(slice.includes(excerpt.text))
+    }
+
+    // Metadata filters + query-less search
+    const byMeta = store.search({
+      scope: { kind: 'all' },
+      authors: ['Darwin, Ch'],
+      yearFrom: 2020,
+      yearTo: 2022,
+      venue: 'nature',
+      doi: 'https://doi.org/10.1000/reef',
+    })
+    assert.deepEqual(
+      byMeta.hits.map((h) => h.paper.id),
+      ['filtered2021'],
+    )
+    assert.deepEqual(byMeta.hits[0].excerpts, [])
+
+    // Live read() line range, past-EOF, and overly long line
+    const ranged = store.read('filtered2021', { startLine: 5, endLine: 7 })
+    assert.equal(ranged.startLine, 5)
+    assert.equal(ranged.endLine, 7)
+    assert.equal(ranged.nextLine, null)
+    assert.match(ranged.text, /^## Methods\nBleaching recovery/)
+    assert.throws(() => store.read('filtered2021', { startLine: 99 }), /past the end/)
+
+    writeFileSync(paper2Path, '# Coral Reef Resilience\n' + 'x'.repeat(12_050) + '\n', 'utf8')
+    assert.throws(() => store.read('filtered2021', { startLine: 1, endLine: 5 }), /output limit/)
+
+    // Diagnostics when a file disappears before search
+    rmSync(paper1Path)
+    const partial = store.search({ scope: { kind: 'all' }, query: 'Coral' })
+    assert.equal(partial.coverage, 'partial')
+    assert.equal(partial.read, 1)
+    assert.equal(partial.skipped, 1)
+    assert.equal(partial.diagnosticCount, 1)
+    assert.equal(partial.diagnostics[0].id, 'masked2023')
+
+    // Path-traversal & corrupt JSONL safety (global and project)
+    const globalRefsPath = join(f.libraryDir, 'refs.jsonl')
+    const validGlobal = readFileSync(globalRefsPath, 'utf8')
+    writeFileSync(join(f.root, 'outside.md'), '# Outside\nSecret.\n', 'utf8')
+    const tampered = readJsonlRaw(globalRefsPath)
+    tampered[0].md_path = '../outside.md'
+    const tamperedContent = tampered.map((r) => JSON.stringify(r)).join('\n') + '\n'
+    writeFileSync(globalRefsPath, tamperedContent, 'utf8')
+    assert.throws(() => store.read('filtered2021'), /Invalid md_path/)
+    assert.throws(() => store.search({ scope: { kind: 'all' }, query: 'Secret' }), /Invalid md_path/)
+    assert.throws(() => store.sync(), /Invalid md_path/)
+    assert.equal(readFileSync(globalRefsPath, 'utf8'), tamperedContent)
+
+    writeFileSync(globalRefsPath, '{corrupt-json\n', 'utf8')
+    assert.throws(() => store.list(), /Malformed JSON/)
+    assert.throws(() => store.sync(), /Malformed JSON/)
+    assert.equal(readFileSync(globalRefsPath, 'utf8'), '{corrupt-json\n')
+
+    writeFileSync(globalRefsPath, validGlobal, 'utf8')
+    writeFileSync(projectRefsFile, '{corrupt-project\n', 'utf8')
+    assert.throws(() => store.list({ scope: 'project' }), /Malformed JSON/)
+    assert.throws(() => store.add(['filtered2021']), /Malformed JSON/)
+    assert.throws(() => store.remove(['masked2023']), /Malformed JSON/)
+    assert.equal(readFileSync(projectRefsFile, 'utf8'), '{corrupt-project\n')
+  } finally {
+    f.close()
+  }
+})
+
+// 5. CLI flags, linked Git worktree primary-checkout resolution, & BibTeX export
+test('CLI resolves linked Git worktrees to primary checkout, rejects missing search scope, and exports BibTeX', () => {
+  const f = createFixture()
+  try {
+    const primaryRepo = join(f.root, 'primary-repo')
+    const linkedWorktree = join(f.root, 'linked-worktree')
+    mkdirSync(primaryRepo, { recursive: true })
+
+    execFileSync('git', ['init', '-b', 'main'], { cwd: primaryRepo, stdio: 'pipe' })
+    writeFileSync(join(primaryRepo, 'README.md'), '# Project\n', 'utf8')
+    execFileSync('git', ['add', 'README.md'], { cwd: primaryRepo, stdio: 'pipe' })
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init'],
+      { cwd: primaryRepo, stdio: 'pipe' },
+    )
+    execFileSync('git', ['worktree', 'add', linkedWorktree, '-b', 'feature'], {
+      cwd: primaryRepo,
+      stdio: 'pipe',
+    })
+
+    f.writeMd('esl2024.md', '# Evolution of ESL-PSC and mRNA with $\\alpha$-diversity\n\nEvidence.\n')
+    createZotero7Sqlite(f.zoteroDir, {
+      items: [
+        {
+          itemKey: 'K_CLI1',
+          itemType: 'journalArticle',
+          fields: {
+            title: 'Evolution of ESL-PSC and mRNA with $\\alpha$-diversity',
+            date: '2024-07-15',
+            publicationTitle: 'Molecular Biology & Evolution',
+            DOI: '10.1093/molbev/msae001',
+            extra: 'Citation Key: esl2024',
+          },
+          creators: [{ firstName: 'Marie', lastName: 'Curie', creatorType: 'author' }],
+        },
+      ],
+    })
+
+    const runCli = (args: string[]) =>
+      spawnSync(process.execPath, ['--import', runtimeImport, cliPath, ...args], {
+        encoding: 'utf8',
+        timeout: 10_000,
+      })
+
+    const syncRes = runCli(['sync', '--library', f.libraryDir, '--zotero', f.zoteroDir])
+    assert.equal(syncRes.status, 0, syncRes.stderr)
+    const syncJson = JSON.parse(syncRes.stdout) as { ok: boolean; result: { total: number } }
+    assert.equal(syncJson.ok, true)
+    assert.equal(syncJson.result.total, 1)
+
+    // --project <linked-worktree> writes to <primary-checkout>/.paper-craft/refs.jsonl
+    const addRes = runCli(['add', 'esl2024', '--library', f.libraryDir, '--project', linkedWorktree])
+    assert.equal(addRes.status, 0, addRes.stderr)
+    assert.equal((JSON.parse(addRes.stdout) as { ok: boolean }).ok, true)
+    assert.ok(existsSync(join(primaryRepo, '.paper-craft', 'refs.jsonl')))
+    assert.equal(existsSync(join(linkedWorktree, '.paper-craft', 'refs.jsonl')), false)
+
+    // Search via linked worktree reads primary checkout selection
+    const projSearch = runCli([
+      'search',
+      'Evolution',
+      '--library',
+      f.libraryDir,
+      '--project',
+      linkedWorktree,
+    ])
+    assert.equal(projSearch.status, 0, projSearch.stderr)
+    const projSearchJson = JSON.parse(projSearch.stdout) as {
+      ok: boolean
+      result: { hits: Array<{ paper: { id: string } }> }
+    }
+    assert.equal(projSearchJson.ok, true)
+    assert.deepEqual(
+      projSearchJson.result.hits.map((h) => h.paper.id),
+      ['esl2024'],
+    )
+
+    // Reject missing search scope
+    const noScope = runCli(['search', 'Evolution', '--library', f.libraryDir])
+    assert.notEqual(noScope.status, 0)
+    const noScopeJson = JSON.parse(noScope.stdout) as {
+      ok: boolean
+      error: { code: string; message: string }
+    }
+    assert.equal(noScopeJson.ok, false)
+    assert.equal(noScopeJson.error.code, 'invalid_input')
+
+    // export --bibtex protects inner-caps ({ESL-PSC}, {mRNA}) and math ({$\alpha$})
+    const bibRes = runCli([
+      'export',
+      '--bibtex',
+      '--library',
+      f.libraryDir,
+      '--project',
+      linkedWorktree,
+    ])
+    assert.equal(bibRes.status, 0, bibRes.stderr)
+    const bibJson = JSON.parse(bibRes.stdout) as { ok: boolean; result: { bibtex: string } }
+    assert.equal(bibJson.ok, true)
+    assert.match(bibJson.result.bibtex, /^@article\{esl2024,/m)
+    assert.ok(bibJson.result.bibtex.includes('{ESL-PSC}'))
+    assert.ok(bibJson.result.bibtex.includes('{mRNA}'))
+    assert.ok(bibJson.result.bibtex.includes('{$\\alpha$}'))
+  } finally {
+    f.close()
+  }
+})

@@ -1,52 +1,167 @@
-export interface PaperLibraryContext {
-  sourceRoot: string
-  libraryDir: string
+export interface ReferenceAuthor {
+  first: string
+  last: string
+  role: string
 }
 
-export interface PaperSummary {
-  paperId: string
-  relativePath: string
+export interface PublicationDate {
+  year: number
+  month?: number
+  day?: number
+}
+
+export interface Reference {
+  id: string
+  zotero_key: string
+  item_type: string
+  doi: string
+  isbn?: string
+  issn?: string
+  pmid?: string
+  pmcid?: string
+  arxiv_id?: string
+  url?: string
   title: string
-  availability: 'available' | 'unavailable'
+  authors: ReferenceAuthor[]
+  published: PublicationDate
+  venue: string
+  journal_abbreviation?: string
+  publisher?: string
+  place?: string
+  volume?: string
+  issue?: string
+  pages?: string
+  edition?: string
+  series?: string
+  language?: string
+  abstract: string
+  md_path: string
+  pdf_path?: string
 }
 
-export type SearchScope =
-  | { kind: 'all' }
-  | { kind: 'papers'; paperIds: string[] }
+export type ReferenceView = Reference & {
+  mdPath: string
+  pdfPath?: string
+}
 
-export interface PaperSyncResult {
+export interface ZoteroSourceItem {
+  itemKey: string
+  citationKey?: string
+  itemType: string
+  title: string
+  authors: ReferenceAuthor[]
+  published: PublicationDate
+  venue: string
+  journalAbbreviation?: string
+  publisher?: string
+  place?: string
+  volume?: string
+  issue?: string
+  pages?: string
+  edition?: string
+  series?: string
+  language?: string
+  abstract: string
+  doi: string
+  isbn?: string
+  issn?: string
+  pmid?: string
+  pmcid?: string
+  arxivId?: string
+  url?: string
+  pdfAttachments: Array<{ filename: string; pdfPath?: string }>
+}
+
+export interface ZoteroSnapshot {
+  items: ZoteroSourceItem[]
+  pdfBaseDir?: string
+  zoteroDir?: string
+}
+
+export interface MetadataSource {
+  load(): ZoteroSnapshot
+}
+
+export interface PaperContext {
+  libraryDir: string
+  projectRefsFile?: string
+  zoteroDir?: string
+  metadataSource?: MetadataSource
+}
+
+export interface IdChange {
+  zoteroKey: string
+  oldId: string
+  newId: string
+}
+
+export interface ProjectSyncWarning {
+  projectRefsFile: string
+  code: 'missing_in_global' | 'sync_failed'
+  paperId?: string
+  message: string
+}
+
+export interface SyncOptions {
+  dryRun?: boolean
+}
+
+export interface SyncResult {
+  dryRun: boolean
   total: number
   added: number
   updated: number
-  unavailable: number
-  changes: PaperSummary[]
+  removed: number
+  unchanged: number
+  idChanges: IdChange[]
+  refreshedProjects: number
+  projectWarnings: ProjectSyncWarning[]
+  changes: Reference[]
   truncated: boolean
 }
 
-export interface PaperListOptions {
+export interface ListOptions {
+  scope?: 'all' | 'project'
   offset?: number
   limit?: number
 }
 
-export interface PaperListResult {
-  papers: PaperSummary[]
+export interface ListResult {
+  papers: ReferenceView[]
   total: number
   nextOffset: number | null
 }
 
-export interface PaperReadRange {
+export interface ReadRange {
   startLine?: number
   endLine?: number
 }
 
-export interface PaperReadResult {
-  paperId: string
-  relativePath: string
+export interface ReadResult {
+  id: string
+  md_path: string
+  mdPath: string
   title: string
   text: string
   startLine: number
   endLine: number
   nextLine: number | null
+}
+
+export type SearchScope =
+  | { kind: 'all' }
+  | { kind: 'project' }
+  | { kind: 'papers'; ids: string[] }
+
+export interface SearchRequest {
+  scope: SearchScope
+  query?: string
+  authors?: string[]
+  yearFrom?: number
+  yearTo?: number
+  venue?: string
+  doi?: string
+  limit?: number
 }
 
 export interface PaperExcerpt {
@@ -57,25 +172,42 @@ export interface PaperExcerpt {
 }
 
 export interface PaperHit {
-  paperId: string
-  relativePath: string
-  title: string
+  paper: ReferenceView
   excerpts: PaperExcerpt[]
 }
 
-export interface PaperSearchDiagnostic {
-  paperId: string
-  relativePath: string
+export interface SearchDiagnostic {
+  id: string
+  md_path: string
   message: string
 }
 
-export interface PaperSearchResult {
+export interface SearchResult {
   hits: PaperHit[]
   coverage: 'complete' | 'partial' | 'none'
   requested: number
   read: number
   skipped: number
   diagnosticCount: number
-  diagnostics: PaperSearchDiagnostic[]
+  diagnostics: SearchDiagnostic[]
   truncated: boolean
+}
+
+export interface AddResult {
+  addedCount: number
+  addedIds: string[]
+  alreadyPresentCount: number
+  alreadyPresentIds: string[]
+}
+
+export interface RemoveResult {
+  removedCount: number
+  removedIds: string[]
+  alreadyAbsentCount: number
+  alreadyAbsentIds: string[]
+}
+
+export interface ExportOptions {
+  scope?: 'all' | 'project'
+  ids?: string[]
 }

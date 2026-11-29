@@ -1,31 +1,47 @@
 #!/usr/bin/env node
 
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
-import { ProjectCollection } from './collection.js'
-import { PaperLibrary } from './library.js'
-import type { PaperReadRange, SearchScope } from './types.js'
+import { basename, dirname, join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { PaperStore } from './store.js'
+import type { ReferenceView, SearchScope } from './types.js'
 
 const RESPONSE_LIMIT = 128 * 1024
 
 const HELP = `Usage:
-  node --import tsx packages/papers/src/cli.ts library sync|list|read|search --input /absolute/request.json
-  node --import tsx packages/papers/src/cli.ts collection list|add|remove --input /absolute/request.json
-  Use --input - to read the JSON request from standard input.
+  node --import tsx packages/papers/src/cli.ts <command> [options]
 
-Every request:
-  sourceRoot       Absolute Markdown source directory (required).
-  libraryDir       Absolute library data directory (defaults to ~/.paper-craft/papers).
-  collectionFile   Absolute shared project collection file (required for collection operations and project search).
+Commands:
+  sync      Synchronize <library>/refs.jsonl with Zotero SQLite metadata and markdown files
+  list      List papers from global or project refs.jsonl
+  get       Fetch a single paper record by citation key id or DOI
+  read      Read bounded markdown line ranges for a paper
+  search    Search papers by query and/or structured metadata filters
+  add       Add paper IDs from global refs.jsonl to the project refs.jsonl
+  remove    Remove paper IDs from the project refs.jsonl
+  export    Export records or BibTeX entries for global, project, or selected papers
 
-Operation fields:
-  sync             None.
-  list             Optional offset (default 0) and limit (default 50, maximum 100).
-  read             paperId and optional range {startLine?, endLine?} (1-based inclusive).
-  search           query, scope, and optional limit (default 10, maximum 50).
-                   scope is {kind:"all"}, {kind:"papers",paperIds:[...]}, or {kind:"project"}.
-  add, remove      paperIds (array of nonblank paper IDs).
+Global options:
+  --library <dir>           Paper markdown library directory (default: $PC_PAPERS_DIR or ~/papers)
+  --zotero <dir>            Zotero data directory (default: $ZOTERO_PATH or ~/Zotero)
+  --project <dir>           Project directory (resolves primary git checkout .paper-craft/refs.jsonl)
+  --collection-file <path>  Explicit override path for project refs.jsonl
+  -h, --help                Show this help message
+
+Command options:
+  sync      [--dry-run]
+  list      [--scope all|project] [--offset N] [--limit N]
+  get       <idOrDoi> | --id <idOrDoi>
+  read      <id> | --id <id> [--start N] [--end N] [--start-line N] [--end-line N]
+  search    [query] (--all | --project <dir> | --collection-file <path> | --paper <id>... | --scope all|project|papers)
+            [--ids id1,id2] [--query text] [--author name]... [--year YYYY|YYYY:YYYY|YYYY:|:YYYY]
+            [--venue text] [--doi doi] [--limit N]
+  add       <id...> [--ids id1,id2]
+  remove    <id...> [--ids id1,id2]
+  export    [--bibtex] (--all | --project <dir> | --collection-file <path> | <id>... | --scope all|project)
+            [--ids id1,id2] [--output <file>]
 
 Standard output is {ok:true,result} on success or {ok:false,error:{code,message}} on failure.
 `
@@ -43,69 +59,102 @@ function invalid(message: string): never {
   throw new CliError('invalid_input', message)
 }
 
-function object(value: unknown, name: string): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    invalid(`${name} must be a JSON object`)
+function expandTilde(inputPath: string): string {
+  if (inputPath === '~') return homedir()
+  if (inputPath.startsWith('~/') || inputPath.startsWith('~\\')) {
+    return join(homedir(), inputPath.slice(2))
   }
-  return value as Record<string, unknown>
-}
-
-function checkFields(data: Record<string, unknown>, names: string[]): void {
-  const unknown = Object.keys(data).find((key) => !names.includes(key))
-  if (unknown !== undefined) invalid(`Unexpected field: ${unknown}`)
+  return inputPath
 }
 
 function nonblank(value: unknown, name: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     invalid(`${name} must be a nonblank string`)
   }
-  return value
+  return value.trim()
 }
 
-function absolutePath(value: unknown, name: string): string {
-  const path = nonblank(value, name)
-  if (!isAbsolute(path) || path.includes('\0')) invalid(`${name} must be an absolute path`)
-  return path
-}
-
-function optionalInteger(value: unknown, name: string, min: number, max = Number.MAX_SAFE_INTEGER): number | undefined {
+function parseInteger(value: string | undefined, name: string, min: number, max = Number.MAX_SAFE_INTEGER): number | undefined {
   if (value === undefined) return undefined
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+  if (!/^\d+$/.test(value)) {
     invalid(`${name} must be an integer between ${min} and ${max}`)
   }
-  return value
+  const num = Number(value)
+  if (!Number.isSafeInteger(num) || num < min || num > max) {
+    invalid(`${name} must be an integer between ${min} and ${max}`)
+  }
+  return num
 }
 
-function paperIds(value: unknown): string[] {
-  if (!Array.isArray(value)) invalid('paperIds must be an array')
-  return value.map((id) => nonblank(id, 'paperIds entry'))
-}
-
-function readRange(value: unknown): PaperReadRange | undefined {
-  if (value === undefined) return undefined
-  const data = object(value, 'range')
-  checkFields(data, ['startLine', 'endLine'])
+function parseYearSpec(spec: string | undefined): { yearFrom?: number; yearTo?: number } {
+  if (spec === undefined) return {}
+  const trimmed = spec.trim()
+  if (!trimmed) invalid('--year must not be empty')
+  if (/^\d{4}$/.test(trimmed)) {
+    const year = Number(trimmed)
+    return { yearFrom: year, yearTo: year }
+  }
+  const rangeMatch = /^(\d{4})?:(\d{4})?$/.exec(trimmed)
+  if (!rangeMatch || (!rangeMatch[1] && !rangeMatch[2])) {
+    invalid(`Invalid --year specification "${spec}". Expected YYYY, YYYY:YYYY, YYYY:, or :YYYY`)
+  }
+  const yearFrom = rangeMatch[1] ? Number(rangeMatch[1]) : undefined
+  const yearTo = rangeMatch[2] ? Number(rangeMatch[2]) : undefined
+  if (yearFrom !== undefined && yearTo !== undefined && yearFrom > yearTo) {
+    invalid(`Invalid --year range "${spec}": start year exceeds end year`)
+  }
   return {
-    startLine: optionalInteger(data.startLine, 'startLine', 1),
-    endLine: optionalInteger(data.endLine, 'endLine', 1),
+    ...(yearFrom !== undefined ? { yearFrom } : {}),
+    ...(yearTo !== undefined ? { yearTo } : {}),
   }
 }
 
-function searchScope(value: unknown, getCollection: () => ProjectCollection): SearchScope {
-  const data = object(value, 'scope')
-  switch (data.kind) {
-    case 'all':
-      checkFields(data, ['kind'])
-      return { kind: 'all' }
-    case 'papers':
-      checkFields(data, ['kind', 'paperIds'])
-      return { kind: 'papers', paperIds: paperIds(data.paperIds) }
-    case 'project':
-      checkFields(data, ['kind'])
-      return { kind: 'papers', paperIds: getCollection().list().paperIds }
-    default:
-      return invalid('scope.kind must be all, papers, or project')
+function resolveProjectRefsFile(projectDirArg: string | undefined, collectionFileArg: string | undefined): string | undefined {
+  if (collectionFileArg !== undefined) {
+    return resolve(expandTilde(nonblank(collectionFileArg, '--collection-file')))
   }
+  if (projectDirArg === undefined) return undefined
+
+  const projectDir = resolve(expandTilde(nonblank(projectDirArg, '--project')))
+  let isDir: boolean
+  try {
+    isDir = existsSync(projectDir) && statSync(projectDir).isDirectory()
+  } catch {
+    isDir = false
+  }
+  if (!isDir) {
+    invalid(`Project directory does not exist: ${projectDir}`)
+  }
+
+  try {
+    const commonDir = execFileSync(
+      'git',
+      ['-C', projectDir, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    ).trim()
+    if (commonDir && basename(commonDir) === '.git') {
+      return join(dirname(commonDir), '.paper-craft', 'refs.jsonl')
+    }
+  } catch {
+    // Not a git checkout or git unavailable; fall back to projectDir directly.
+  }
+
+  return join(projectDir, '.paper-craft', 'refs.jsonl')
+}
+
+function collectIds(positionals: string[], idsFlag: string[] | undefined): string[] {
+  const collected: string[] = []
+  for (const pos of positionals) {
+    collected.push(nonblank(pos, 'paper id'))
+  }
+  if (idsFlag) {
+    for (const chunk of idsFlag) {
+      for (const part of chunk.split(',')) {
+        collected.push(nonblank(part, '--ids entry'))
+      }
+    }
+  }
+  return [...new Set(collected)]
 }
 
 function clipped(value: string, limit: number): string {
@@ -117,129 +166,420 @@ function displayTitle<T extends { title: string }>(item: T): T {
   return { ...item, title: clipped(item.title, 300) }
 }
 
-function request(input: string): Record<string, unknown> {
-  const path = input === '-' ? 0 : absolutePath(input, '--input')
-  let raw: string
-  try {
-    raw = readFileSync(path, 'utf8')
-  } catch {
-    throw new CliError('input_io', `Could not read the request from ${input === '-' ? 'standard input' : input}`)
-  }
-  let data: unknown
-  try {
-    data = JSON.parse(raw)
-  } catch {
-    return invalid('Request contains invalid JSON')
-  }
-  return object(data, 'Request')
-}
-
-const OPERATION_FIELDS: Record<string, string[]> = {
-  'library sync': [],
-  'library list': ['offset', 'limit'],
-  'library read': ['paperId', 'range'],
-  'library search': ['query', 'scope', 'limit'],
-  'collection list': ['offset', 'limit'],
-  'collection add': ['paperIds'],
-  'collection remove': ['paperIds'],
-}
-
-function run(args: string[]): unknown {
-  const [area, operation, flag, input] = args
-  const command = `${area} ${operation}`
-  if (args.length !== 4 || flag !== '--input' || !Object.hasOwn(OPERATION_FIELDS, command)) {
-    invalid('Expected <library|collection> <operation> --input /absolute/request.json (or --input -). See --help.')
-  }
-
-  const data = request(input)
-  checkFields(data, ['sourceRoot', 'libraryDir', 'collectionFile', ...OPERATION_FIELDS[command]])
-  const sourceRoot = absolutePath(data.sourceRoot, 'sourceRoot')
-  const libraryDir = data.libraryDir === undefined
-    ? join(homedir(), '.paper-craft', 'papers')
-    : absolutePath(data.libraryDir, 'libraryDir')
-  const collectionFile = data.collectionFile === undefined
-    ? undefined
-    : absolutePath(data.collectionFile, 'collectionFile')
-  const library = new PaperLibrary({ sourceRoot, libraryDir })
-  const getCollection = () => new ProjectCollection({
-    collectionFile: collectionFile ?? invalid('collectionFile is required'),
-    library,
-  })
-
-  switch (command) {
-    case 'library sync': {
-      const result = library.sync()
-      const display = { ...result, changes: result.changes.map(displayTitle) }
-      return responseSize(display) <= RESPONSE_LIMIT ? display : { ...result, changes: [], truncated: true }
-    }
-    case 'library list': {
-      const result = library.list({
-        offset: optionalInteger(data.offset, 'offset', 0),
-        limit: optionalInteger(data.limit, 'limit', 1, 100),
-      })
-      return { ...result, papers: result.papers.map(displayTitle) }
-    }
-    case 'library read':
-      return displayTitle(library.read(nonblank(data.paperId, 'paperId'), readRange(data.range)))
-    case 'library search': {
-      const query = nonblank(data.query, 'query')
-      const limit = optionalInteger(data.limit, 'limit', 1, 50)
-      const result = library.search(query, searchScope(data.scope, getCollection), limit)
-      return {
-        ...result,
-        hits: result.hits.map(displayTitle),
-        diagnostics: result.diagnostics.map((item) => ({ ...item, message: clipped(item.message, 500) })),
-      }
-    }
-    case 'collection list': {
-      const offset = optionalInteger(data.offset, 'offset', 0) ?? 0
-      const limit = optionalInteger(data.limit, 'limit', 1, 100) ?? 50
-      const { libraryId, paperIds } = getCollection().list()
-      const end = offset + limit
-      return {
-        libraryId,
-        paperIds: paperIds.slice(offset, end),
-        total: paperIds.length,
-        nextOffset: end < paperIds.length ? end : null,
-      }
-    }
-    case 'collection add':
-    case 'collection remove': {
-      const ids = [...new Set(paperIds(data.paperIds))]
-      // Both result lists partition the input IDs. Reserve space for the envelope and counts.
-      const includeIds = ids.length <= 100 && responseSize(ids) <= RESPONSE_LIMIT - 1024
-      const collection = getCollection()
-      if (command === 'collection add') {
-        const result = collection.add(ids)
-        return includeIds ? result : { ...result, addedIds: [], alreadyPresentIds: [], truncated: true }
-      }
-      const result = collection.remove(ids)
-      return includeIds ? result : { ...result, removedIds: [], alreadyAbsentIds: [], truncated: true }
-    }
-    default:
-      return invalid('Unrecognized papers operation')
-  }
+function displayView(view: ReferenceView): ReferenceView {
+  return displayTitle(view)
 }
 
 function responseSize(result: unknown): number {
   return Buffer.byteLength(JSON.stringify({ ok: true, result })) + 1
 }
 
-const args = process.argv.slice(2)
-if (args.length === 1 && args[0] === '--help') {
-  process.stdout.write(HELP)
-} else {
+function parseCommandArgs(command: string, rawArgs: string[]) {
+  const shared = {
+    library: { type: 'string' },
+    zotero: { type: 'string' },
+    project: { type: 'string' },
+    'collection-file': { type: 'string' },
+    help: { type: 'boolean', short: 'h' },
+  } as const
+
   try {
-    const result = run(args)
-    const output = JSON.stringify({ ok: true, result }) + '\n'
+    switch (command) {
+      case 'sync':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: false,
+          strict: true,
+          options: { ...shared, 'dry-run': { type: 'boolean' } },
+        })
+      case 'list':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: false,
+          strict: true,
+          options: {
+            ...shared,
+            scope: { type: 'string' },
+            offset: { type: 'string' },
+            limit: { type: 'string' },
+          },
+        })
+      case 'get':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: true,
+          strict: true,
+          options: { ...shared, id: { type: 'string' } },
+        })
+      case 'read':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: true,
+          strict: true,
+          options: {
+            ...shared,
+            id: { type: 'string' },
+            start: { type: 'string' },
+            end: { type: 'string' },
+            'start-line': { type: 'string' },
+            'end-line': { type: 'string' },
+          },
+        })
+      case 'search':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: true,
+          strict: true,
+          options: {
+            ...shared,
+            all: { type: 'boolean' },
+            paper: { type: 'string', multiple: true },
+            scope: { type: 'string' },
+            ids: { type: 'string', multiple: true },
+            query: { type: 'string' },
+            author: { type: 'string', multiple: true },
+            year: { type: 'string' },
+            venue: { type: 'string' },
+            doi: { type: 'string' },
+            limit: { type: 'string' },
+          },
+        })
+      case 'add':
+      case 'remove':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: true,
+          strict: true,
+          options: { ...shared, ids: { type: 'string', multiple: true } },
+        })
+      case 'export':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: true,
+          strict: true,
+          options: {
+            ...shared,
+            bibtex: { type: 'boolean' },
+            all: { type: 'boolean' },
+            output: { type: 'string' },
+            scope: { type: 'string' },
+            ids: { type: 'string', multiple: true },
+          },
+        })
+      default:
+        return invalid(`Unrecognized command "${command}". See --help.`)
+    }
+  } catch (error) {
+    if (error instanceof CliError) throw error
+    return invalid(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function run(argv: string[]): { help: boolean; result?: unknown } {
+  if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
+    return { help: true }
+  }
+
+  const [command, ...rest] = argv
+  if (rest.includes('--help') || rest.includes('-h')) {
+    return { help: true }
+  }
+
+  const parsed = parseCommandArgs(command, rest)
+  const values = parsed.values as Record<string, unknown>
+  const positionals = parsed.positionals
+
+  const libraryDir =
+    typeof values.library === 'string'
+      ? resolve(expandTilde(nonblank(values.library, '--library')))
+      : process.env.PC_PAPERS_DIR
+        ? resolve(expandTilde(process.env.PC_PAPERS_DIR))
+        : join(homedir(), 'papers')
+
+  const zoteroDir =
+    typeof values.zotero === 'string'
+      ? resolve(expandTilde(nonblank(values.zotero, '--zotero')))
+      : process.env.ZOTERO_PATH
+        ? resolve(expandTilde(process.env.ZOTERO_PATH))
+        : join(homedir(), 'Zotero')
+
+  const projectRefsFile = resolveProjectRefsFile(
+    typeof values.project === 'string' ? values.project : undefined,
+    typeof values['collection-file'] === 'string' ? values['collection-file'] : undefined,
+  )
+
+  const store = new PaperStore({
+    libraryDir,
+    zoteroDir,
+    ...(projectRefsFile !== undefined ? { projectRefsFile } : {}),
+  })
+
+  switch (command) {
+    case 'sync': {
+      const result = store.sync({ dryRun: Boolean(values['dry-run']) })
+      const display = { ...result, changes: result.changes.map(displayTitle) }
+      return {
+        help: false,
+        result: responseSize(display) <= RESPONSE_LIMIT ? display : { ...result, changes: [], truncated: true },
+      }
+    }
+
+    case 'list': {
+      const scopeRaw =
+        typeof values.scope === 'string'
+          ? values.scope
+          : projectRefsFile !== undefined
+            ? 'project'
+            : 'all'
+      if (scopeRaw !== 'all' && scopeRaw !== 'project') {
+        invalid('--scope must be all or project')
+      }
+      const result = store.list({
+        scope: scopeRaw,
+        offset: parseInteger(typeof values.offset === 'string' ? values.offset : undefined, '--offset', 0),
+        limit: parseInteger(typeof values.limit === 'string' ? values.limit : undefined, '--limit', 1, 100),
+      })
+      return {
+        help: false,
+        result: { ...result, papers: result.papers.map(displayView) },
+      }
+    }
+
+    case 'get': {
+      if (positionals.length > 1 || (positionals.length === 1 && values.id !== undefined)) {
+        invalid('Provide a single paper ID or DOI via positional argument or --id')
+      }
+      const idOrDoi = nonblank(values.id ?? positionals[0], 'idOrDoi')
+      return { help: false, result: displayView(store.get(idOrDoi)) }
+    }
+
+    case 'read': {
+      if (positionals.length > 1 || (positionals.length === 1 && values.id !== undefined)) {
+        invalid('Provide a single paper ID via positional argument or --id')
+      }
+      if (values.start !== undefined && values['start-line'] !== undefined) {
+        invalid('Provide only one of --start or --start-line')
+      }
+      if (values.end !== undefined && values['end-line'] !== undefined) {
+        invalid('Provide only one of --end or --end-line')
+      }
+      const id = nonblank(values.id ?? positionals[0], 'id')
+      const startRaw =
+        typeof values.start === 'string'
+          ? values.start
+          : typeof values['start-line'] === 'string'
+            ? values['start-line']
+            : undefined
+      const endRaw =
+        typeof values.end === 'string'
+          ? values.end
+          : typeof values['end-line'] === 'string'
+            ? values['end-line']
+            : undefined
+      const startLine = parseInteger(startRaw, values.start !== undefined ? '--start' : '--start-line', 1)
+      const endLine = parseInteger(endRaw, values.end !== undefined ? '--end' : '--end-line', 1)
+      return {
+        help: false,
+        result: displayTitle(store.read(id, { startLine, endLine })),
+      }
+    }
+
+    case 'search': {
+      if (positionals.length > 1 || (positionals.length === 1 && values.query !== undefined)) {
+        invalid('Provide search query via positional argument or --query, not both')
+      }
+      const paperArgs = Array.isArray(values.paper) ? (values.paper as string[]) : undefined
+      const rawIds = Array.isArray(values.ids) ? (values.ids as string[]) : undefined
+      const ids =
+        paperArgs !== undefined || rawIds !== undefined
+          ? collectIds([], [...(paperArgs ?? []), ...(rawIds ?? [])])
+          : undefined
+
+      const hasAll = Boolean(values.all)
+      const hasProject = projectRefsFile !== undefined
+      const hasPapers = Boolean(ids && ids.length > 0)
+
+      let scope: SearchScope
+      const scopeArg = typeof values.scope === 'string' ? values.scope : undefined
+      if (scopeArg === 'all') {
+        if (hasProject) invalid('--project/--collection-file cannot be combined with --scope all')
+        if (hasPapers) invalid('--paper/--ids cannot be combined with --scope all')
+        scope = { kind: 'all' }
+      } else if (scopeArg === 'project') {
+        if (hasAll) invalid('--all cannot be combined with --scope project')
+        if (hasPapers) invalid('--paper/--ids cannot be combined with --scope project')
+        scope = { kind: 'project' }
+      } else if (scopeArg === 'papers') {
+        if (hasAll) invalid('--all cannot be combined with --scope papers')
+        if (hasProject) invalid('--project/--collection-file cannot be combined with --scope papers')
+        if (!ids || ids.length === 0) invalid('--paper or --ids is required when --scope papers is used')
+        scope = { kind: 'papers', ids }
+      } else if (scopeArg !== undefined) {
+        return invalid('--scope must be all, project, or papers')
+      } else {
+        const activeCount = Number(hasAll) + Number(hasProject) + Number(hasPapers)
+        if (activeCount === 0) {
+          invalid('Search requires an explicit scope (--all, --project, --collection-file, or --paper)')
+        }
+        if (activeCount > 1) {
+          invalid('Specify only one search scope (--all, --project/--collection-file, or --paper/--ids)')
+        }
+        if (hasAll) {
+          scope = { kind: 'all' }
+        } else if (hasProject) {
+          scope = { kind: 'project' }
+        } else {
+          scope = { kind: 'papers', ids: ids! }
+        }
+      }
+
+      const queryArg = typeof values.query === 'string' ? values.query : positionals[0]
+      const query = queryArg !== undefined ? nonblank(queryArg, '--query') : undefined
+      const authors = Array.isArray(values.author)
+        ? (values.author as string[]).map((a) => nonblank(a, '--author'))
+        : undefined
+      const { yearFrom, yearTo } = parseYearSpec(typeof values.year === 'string' ? values.year : undefined)
+      const venue = typeof values.venue === 'string' ? nonblank(values.venue, '--venue') : undefined
+      const doi = typeof values.doi === 'string' ? nonblank(values.doi, '--doi') : undefined
+      const limit = parseInteger(typeof values.limit === 'string' ? values.limit : undefined, '--limit', 1, 50)
+
+      const result = store.search({
+        scope,
+        ...(query !== undefined ? { query } : {}),
+        ...(authors !== undefined ? { authors } : {}),
+        ...(yearFrom !== undefined ? { yearFrom } : {}),
+        ...(yearTo !== undefined ? { yearTo } : {}),
+        ...(venue !== undefined ? { venue } : {}),
+        ...(doi !== undefined ? { doi } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      })
+      return {
+        help: false,
+        result: {
+          ...result,
+          hits: result.hits.map((hit) => ({ ...hit, paper: displayView(hit.paper) })),
+          diagnostics: result.diagnostics.map((d) => ({ ...d, message: clipped(d.message, 500) })),
+        },
+      }
+    }
+
+    case 'add':
+    case 'remove': {
+      const ids = collectIds(positionals, Array.isArray(values.ids) ? (values.ids as string[]) : undefined)
+      if (ids.length === 0) invalid(`Provide at least one paper ID to ${command}`)
+      const includeIds = ids.length <= 100 && responseSize(ids) <= RESPONSE_LIMIT - 1024
+      if (command === 'add') {
+        const result = store.add(ids)
+        return {
+          help: false,
+          result: includeIds ? result : { ...result, addedIds: [], alreadyPresentIds: [], truncated: true },
+        }
+      }
+      const result = store.remove(ids)
+      return {
+        help: false,
+        result: includeIds ? result : { ...result, removedIds: [], alreadyAbsentIds: [], truncated: true },
+      }
+    }
+
+    case 'export': {
+      const rawIds = Array.isArray(values.ids) ? (values.ids as string[]) : undefined
+      const ids =
+        positionals.length > 0 || rawIds !== undefined ? collectIds(positionals, rawIds) : undefined
+      const hasAll = Boolean(values.all)
+      const hasProject = projectRefsFile !== undefined
+      const scopeArg = typeof values.scope === 'string' ? values.scope : undefined
+
+      let scope: 'all' | 'project'
+      if (scopeArg !== undefined) {
+        if (scopeArg !== 'all' && scopeArg !== 'project') {
+          invalid('--scope must be all or project')
+        }
+        if (scopeArg === 'all' && hasProject) {
+          invalid('--project/--collection-file cannot be combined with --scope all')
+        }
+        if (scopeArg === 'project' && hasAll) {
+          invalid('--all cannot be combined with --scope project')
+        }
+        scope = scopeArg
+      } else {
+        if (hasAll && hasProject) {
+          invalid('Specify only one of --all or --project/--collection-file')
+        }
+        if (hasAll) {
+          scope = 'all'
+        } else if (hasProject) {
+          scope = 'project'
+        } else if (ids && ids.length > 0) {
+          scope = 'all'
+        } else {
+          invalid('Export requires an explicit scope (--all, --project, --collection-file) or paper IDs')
+        }
+      }
+
+      const outputPath =
+        typeof values.output === 'string'
+          ? resolve(expandTilde(nonblank(values.output, '--output')))
+          : undefined
+
+      if (values.bibtex) {
+        const bibtex = store.exportBibtex({
+          scope,
+          ...(ids !== undefined ? { ids } : {}),
+        })
+        if (outputPath !== undefined) {
+          mkdirSync(dirname(outputPath), { recursive: true })
+          writeFileSync(outputPath, bibtex, 'utf8')
+          return { help: false, result: { output: outputPath, format: 'bibtex' } }
+        }
+        return { help: false, result: { bibtex } }
+      }
+
+      const allRecords: ReferenceView[] = []
+      let offset: number | null = 0
+      while (offset !== null) {
+        const page = store.list({ scope, offset, limit: 100 })
+        allRecords.push(...page.papers)
+        offset = page.nextOffset
+      }
+      const byId = new Map(allRecords.map((r) => [r.id, r]))
+      const selected =
+        ids !== undefined
+          ? ids.map((id) => {
+              const ref = byId.get(id)
+              if (!ref) throw new Error(`Unknown paper ID: ${id}`)
+              return ref
+            })
+          : allRecords
+
+      if (outputPath !== undefined) {
+        mkdirSync(dirname(outputPath), { recursive: true })
+        const content = selected.length > 0 ? selected.map((r) => JSON.stringify(r)).join('\n') + '\n' : ''
+        writeFileSync(outputPath, content, 'utf8')
+        return { help: false, result: { output: outputPath, format: 'jsonl', count: selected.length } }
+      }
+      return { help: false, result: { papers: selected.map(displayView) } }
+    }
+
+    default:
+      return invalid(`Unrecognized command "${command}"`)
+  }
+}
+
+try {
+  const outcome = run(process.argv.slice(2))
+  if (outcome.help) {
+    process.stdout.write(HELP)
+  } else {
+    const output = JSON.stringify({ ok: true, result: outcome.result }) + '\n'
     if (Buffer.byteLength(output) > RESPONSE_LIMIT) {
       throw new CliError('output_limit', 'Response exceeds 128 KiB. Request fewer entries or a smaller range.')
     }
     process.stdout.write(output)
-  } catch (error) {
-    const code = error instanceof CliError ? error.code : 'operation_failed'
-    const message = clipped(error instanceof Error ? error.message : String(error), 500)
-    process.stdout.write(JSON.stringify({ ok: false, error: { code, message } }) + '\n')
-    process.exitCode = 1
   }
+} catch (error) {
+  const code = error instanceof CliError ? error.code : 'operation_failed'
+  const message = clipped(error instanceof Error ? error.message : String(error), 500)
+  process.stdout.write(JSON.stringify({ ok: false, error: { code, message } }) + '\n')
+  process.exitCode = 1
 }
