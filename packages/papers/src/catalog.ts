@@ -82,9 +82,9 @@ function readCatalog(context: PaperLibraryContext, allowMissing: boolean): Catal
   } catch (error) {
     if (hasCode(error, 'ENOENT')) {
       if (allowMissing) return undefined
-      throw new Error(`Paper catalog is missing at ${path}; synchronize the library first`)
+      throw new Error(`Paper catalog is missing at ${path}; synchronize the library first`, { cause: error })
     }
-    throw new Error(`Cannot read paper catalog at ${path}: ${errorMessage(error)}`)
+    throw new Error(`Cannot read paper catalog at ${path}: ${errorMessage(error)}`, { cause: error })
   }
 
   let data: unknown
@@ -153,7 +153,7 @@ function discoverTitles(root: string): Map<string, string> {
         }
       }
     } catch (error) {
-      throw new Error(`Cannot synchronize paper sources in ${absoluteDirectory}: ${errorMessage(error)}`)
+      throw new Error(`Cannot synchronize paper sources in ${absoluteDirectory}: ${errorMessage(error)}`, { cause: error })
     }
   }
 
@@ -165,7 +165,7 @@ function discoverTitles(root: string): Map<string, string> {
       const expectedKind = titles.has(path) ? stat.isFile() : stat.isDirectory()
       if (!expectedKind || realpathSync(absolutePath) !== absolutePath) throw new Error('Source path changed')
     } catch (error) {
-      throw new Error(`Cannot complete paper synchronization at ${absolutePath}: ${errorMessage(error)}`)
+      throw new Error(`Cannot complete paper synchronization at ${absolutePath}: ${errorMessage(error)}`, { cause: error })
     }
   }
   return titles
@@ -201,7 +201,7 @@ export function syncCatalog(context: PaperLibraryContext): PaperSyncResult {
   try {
     mkdirSync(lock)
   } catch (error) {
-    if (hasCode(error, 'EEXIST')) throw new Error(`Paper catalog is locked at ${lock}`)
+    if (hasCode(error, 'EEXIST')) throw new Error(`Paper catalog is locked at ${lock}`, { cause: error })
     throw error
   }
 

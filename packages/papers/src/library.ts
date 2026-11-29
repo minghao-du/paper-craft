@@ -61,7 +61,7 @@ export class PaperLibrary {
       return readDocument(catalog.sourceRoot, paper, range)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      throw new Error(`Cannot read paper ${paperId} (${paper.relativePath}): ${message}`)
+      throw new Error(`Cannot read paper ${paperId} (${paper.relativePath}): ${message}`, { cause: error })
     }
   }
 
@@ -96,7 +96,7 @@ export function validateLibraryPapers(library: PaperLibrary, ids: string[], cata
       checkReadableSource(catalog.sourceRoot, paper.relativePath)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      throw new Error(`Cannot validate new member ${paper.paperId}: ${message}`)
+      throw new Error(`Cannot validate new member ${paper.paperId}: ${message}`, { cause: error })
     }
   }
 }

@@ -171,7 +171,7 @@ export class ProjectCollection {
     try {
       lockDescriptor = openSync(lock, 'wx', 0o600)
     } catch (error) {
-      if (hasCode(error, 'EEXIST')) throw new Error(`Collection is locked: ${lock}`)
+      if (hasCode(error, 'EEXIST')) throw new Error(`Collection is locked: ${lock}`, { cause: error })
       throw error
     }
 

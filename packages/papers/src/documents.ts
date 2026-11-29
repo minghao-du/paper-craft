@@ -34,7 +34,7 @@ export function checkSourceRoot(root: string): void {
     }
     accessSync(root, constants.R_OK | constants.X_OK)
   } catch (error) {
-    throw new Error(`Cannot access paper source root ${root}: ${message(error)}`)
+    throw new Error(`Cannot access paper source root ${root}: ${message(error)}`, { cause: error })
   }
 }
 
@@ -53,7 +53,7 @@ function openSource(root: string, relativePath: string): number {
       throw error
     }
   } catch (error) {
-    throw new Error(`Cannot open paper source ${path}: ${message(error)}`)
+    throw new Error(`Cannot open paper source ${path}: ${message(error)}`, { cause: error })
   }
 }
 
@@ -66,7 +66,7 @@ export function readSource(root: string, relativePath: string): string {
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(fd))
   } catch (error) {
-    throw new Error(`Cannot read paper source ${join(root, relativePath)}: ${message(error)}`)
+    throw new Error(`Cannot read paper source ${join(root, relativePath)}: ${message(error)}`, { cause: error })
   } finally {
     closeSync(fd)
   }
