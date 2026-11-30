@@ -118,7 +118,8 @@ Incorporate strategic review discipline before finalizing children:
    - Expected output artifacts or state evidence and relevant paths.
    - Scope boundaries (in scope / out of scope).
    - Test plan with concrete execution commands.
-2. Write local drafts as `ISSUE-<slug>.md`.
+   - A final `## Reference` section following the [local reference index rules](../pc-issue-next/SKILL.md#local-reference-index). Copy each parent reference needed to execute or accept this stage into the child itself. Preserve its name and GitHub URL for a PR or issue, or its name and absolute local path for other materials. Resolve stale or missing entries and index every additional source introduced by the child.
+2. Write local drafts as `ISSUE-<slug>.md`. Check each child as a standalone brief before marking it ready or filing it. Verify its GitHub references and local files against the stage's inputs and acceptance evidence, and distinguish existing materials from outputs still to be created. If a required source is missing, report the specific gap and keep that child pending.
 3. A request to execute or deliver the root issue authorizes creating the necessary children: complete filing and relationship verification before returning the execution plan. Explicit assessment-only or draft-only requests stop at the report and local drafts. Reconcile the plan with existing native children and tasklist entries before creating anything. Reuse matching issues. Submit new drafts via `/pc-issue-file` with explicit CREATE intent and target repository, distinguishing the parent reference from an issue to update.
 4. Run `plan` from the [Issue tree helper](references/issue-tree.md) with the full set of authorized
    child identities. Supply only children from the accepted plan. On partial failure, report filed

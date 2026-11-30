@@ -103,14 +103,24 @@ The slug should be a short kebab-case summary (e.g., `ISSUE-quartet-timing-instr
 - **Experiment** (if applicable): Question, Hypothesis, Conditions table, Dataset, Running instructions (exact CLI), Success criteria (quantitative thresholds), Diagnostics.
 - **Success criteria**: Numbered, falsifiable, with concrete thresholds.
 - **Scope boundaries**: Explicit "In scope" / "Out of scope" lists.
-- **References**: Link to source PR (if any), parent issue, related issues, papers if applicable.
 - **Depends on / Blocked by**: If there are dependency relationships.
+- **Reference**: End the draft with `## Reference` and build the local index described below.
 
 **Avoid vague language:** Every adjective must have a measurable criterion. No "fast", "scalable", "robust" without numbers.
 
 **Apply prose discipline:** Read `PROSE-DISCIPLINE.md` at the paper-craft repo root before drafting and apply its rules. Apply `EVIDENCE-DISCIPLINE.md` to every number the draft cites. Defaults toward shorter: open with a plain-language **Goal.**, then lead with the deliverable, state each fact once, bullets for enumerations, show the change site (not its surroundings), drop non-contested options, list bug-catching tests (not invariants).
 
 **No hard-wrapping:** Write each paragraph as a single long line. Do NOT insert newlines at 70-80 characters within paragraphs or bullet points. Let GitHub's renderer handle line wrapping. Only use newlines for actual structural breaks (between paragraphs, list items, headings).
+
+#### Local reference index
+
+For every existing material named anywhere in the draft, including in commands, tables, and acceptance criteria, add one entry to the final `## Reference` section using the same name as in the body.
+- For a GitHub PR or issue, its GitHub URL alone is sufficient. When citing a specific review or comment, link directly to it.
+- For all other materials, spell out the absolute local path. Point scripts and functions to their source files and papers to their readable full text, with the DOI or source link alongside the path when available. Include cited datasets, configurations, results, and project documents. If a required file is only available remotely, locate or save a readable local copy. Prefer a path that will survive cleanup of the current task's worktree.
+
+Check each cited GitHub record or local file for the referenced content. Add a locator such as a function name, paper section, or dataset key when needed.
+
+Mark each planned file or generated output as **to be created** in the body and give its intended path or output pattern. Index the existing inputs and acceptance evidence used to produce or verify it. If required material cannot be located or verified, identify it in the draft and report the gap to the caller. Keep the draft pending until the reference is resolved.
 
 ### Step 4b: Re-check for duplicates immediately before filing
 
@@ -128,6 +138,7 @@ Report the collision and ask the user whether to close/link the draft against th
 ### Step 5: Review the draft and prepare for filing
 
 Review the drafted file (or run `/pc-issue-check ISSUE-<slug>.md` if available) to verify completeness and ensure no vague language.
+After review edits, cross-check the final body against its local reference index before marking the draft ready.
 When the issue is ready to be published, use `/pc-issue-file ISSUE-<slug>.md` (or `gh issue create --body-file ISSUE-<slug>.md`).
 
 ## Quality Requirements & Completion Criteria
