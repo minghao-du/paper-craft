@@ -8,6 +8,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanup } from './cleanup.js';
+import { boundedCleanupReason } from './preservation.js';
 import { prepare } from './prepare.js';
 import {
   atomicWriteText,
@@ -433,9 +434,13 @@ async function runCleanup(
     const cleanupResult = cleanup(request);
     externalReport = mapCleanupResultToExternalReport(cleanupResult);
     summary = `Confirmed ${externalReport.removed_paths.length} worktrees absent. Retained ${externalReport.retained_paths.length} candidates.`;
+    if (externalReport.preservation) {
+      const { count, destination } = externalReport.preservation;
+      summary += ` Preserved ${count} entries at ${destination}.`;
+    }
   } catch (err) {
     status = 'blocked';
-    const errMsg = err instanceof Error ? err.message : String(err);
+    const errMsg = boundedCleanupReason(err instanceof Error ? err.message : String(err));
     externalReport = {
       outcome: 'incomplete',
       removed_paths: [],

@@ -36,7 +36,10 @@ locations as absolute local paths or host-qualified remote paths. When `.paper-c
 configures `shared_paths`, `pc-workspace` links those git-ignored paths from the primary checkout into
 new or reused worktrees; use `environment.primary_checkout` (when supplied) to locate unlinked read-only
 assets in the primary checkout. Preserve the unique research home and retained artifacts independently of
-disposable code worktrees. Assigned external result files authorize writes at their exact paths.
+disposable code worktrees. If preparation reports `skipped_absent` for an environment this task needs,
+resolve it in the primary checkout on the authorized compute host and re-run preparation before use.
+Confirm a recovered shared environment is usable on its host before launching work that depends on it.
+Assigned external result files authorize writes at their exact paths.
 
 ## Artifact handoff
 
@@ -46,14 +49,19 @@ via `pc-workspace` and route missing mappings through `/pc-config` for review an
 
 ### Worker delivery
 
-Before execution, resolve run-owned scratch on the execution host for transient outputs and a
-project-approved durable destination outside disposable worktrees and scratch for required non-Git
-deliverables. Use a run-specific destination if later jobs could overwrite the usual path.
+Before launch, identify the task's required files or output sets and the subset requested locally.
+Use an empty, task-owned output directory on the execution host. Keep inputs and the project
+environment outside that directory. The final destination is the same relative path in the host's
+persistent project root (the configured Remote workspace on HPC). Concurrent tasks publish to
+that destination after producing their own outputs. An existing destination alone cannot satisfy
+this task's acceptance criteria.
 
-Before reporting success, verify each required deliverable or output set is readable at its durable
-destination in the named environment. Record its absolute local or host-qualified remote path in
-`artifact_locations` and the check in the receipt's verification evidence. If a required handoff
-remains unresolved, report `blocked` with the current location and action needed.
+For HPC work, follow [remote artifact delivery](remote-delivery.md) using the configured platform
+skill. For local work, verify each required output against the producing task before delivery.
+Apply the same publication procedure for early handoff from a local output directory; workspace
+cleanup also preserves remaining configured worktree files. Record absolute local or host-qualified
+remote destinations in `artifact_locations`, together with the job/revision, checks, and any
+approved reuse evidence. A missing result, conflict, or failed transfer keeps delivery incomplete.
 
 ### Independent verification
 
@@ -64,11 +72,8 @@ scratch on the execution host and treat delivered evidence as read-only.
 
 ### Workspace check
 
-When a command requires fixed output paths in the worktree, inspect them before execution and track
-which files or directories the run creates. At handoff, after passing or failing checks, run
-`git status --short --ignored=matching` in the assigned worktree and inspect output paths on the
-execution host. After the last consumer, remove only proven disposable files from this run or wholly
-run-owned disposable directories. Verify a required result's durable copy before discarding its local
-copy. Preserve configured `shared_paths`, `protected_ignored` paths, needed diagnostics, and paths of
-uncertain ownership. Check removal and report retained paths with reasons in the worker receipt or
-verifier evidence. Report cleanup findings separately from scientific acceptance.
+Inspect task outputs on the execution host after both successful and failed jobs. Preserve logs
+and partial results. Before releasing any resource, establish ownership, finished writers and
+consumers, and the disposition of all material. Retain and report unknown entries, conflicting
+destinations and unverified transfers to the user. Report scratch disposition separately from
+scientific acceptance. For local worktrees, use the [cleanup protocol](../SKILL.md#5-cleanup-protocol).

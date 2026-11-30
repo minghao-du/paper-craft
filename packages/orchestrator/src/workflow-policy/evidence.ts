@@ -161,7 +161,7 @@ export function validateNoChangeWork(
   if (stage.logical_task !== "issue_work" ||
       ["rework_needed", "out_of_scope", "failed", "blocked"].includes(String(result.outcome)) ||
       !isNonEmptyString(result.commit) ||
-      missingWorkEvidence(stage, { execution_status: "succeeded", result }).length > 0) {
+      missingWorkEvidence(stage, { execution_status: "succeeded", result }, { recorded: true }).length > 0) {
     throw new Error(`No-change work dispatch '${dispatchId}' lacks completed work evidence.`);
   }
   return {

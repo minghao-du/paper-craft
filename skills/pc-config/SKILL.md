@@ -27,12 +27,13 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 1. **Workspace configuration (`.paper-craft/workspace-config.json`)**
    - Verify schema `1.0`, valid `base_remote`, `push_remote`, `base_branch`, `delivery_target`, and `worktree_container`.
-   - Apply any Snakemake standard cleanup rules reported in `audit`'s `addedCleanupRules`.
-   - Verify appropriate `shared_paths` (such as `.venv`) and `protected_ignored` (such as `research-state`).
+   - Review `removedCleanupRules` in the audit draft. Remove legacy blanket deletion rules for durable paths and configure additional project output roots through `preserve_paths`.
+   - Verify appropriate `shared_paths` (such as `.venv`) and `protected_ignored` (for material that must remain in place).
    - Flag any `unknownKeys` (including migrating legacy `default_workflow` to `workflow`).
 
 2. **Git ignore & tracking contract**
    - Require `.gitignore` entries and zero Git-tracked files for: `/.paper-craft/workspace-config.json` (migrate out of `.git/info/exclude`), `/research-state/` (when maintained in-repo), every `shared_paths` entry (written without a trailing `/` so directory symlinks match Git ignore rules), and `cleanable_ignored` roots.
+   - Check that preserved non-Git outputs will remain ignored in the primary checkout after delivery. For mixed roots, scope ignore rules to generated files so project sources keep their tracking policy.
    - Track `.paper-craft/refs.jsonl` and `.paper-craft/compute.md` in Git by default. If the project explicitly git-ignores `.paper-craft/compute.md`, require `.paper-craft/compute.md` in `shared_paths` so linked worktrees retain access.
 
 3. **Two-tier canonical allowlist**
@@ -78,7 +79,7 @@ Ask one consolidated round of questions for decisions that cannot be inferred fr
 - Local-only vs. remote CPU/GPU backend selection (and GPU model/resource defaults only when required by the platform or specified by the user).
 - Whether to use Git (`yes` or `no`) on each selected HPC backend.
 - `Remote workspace` nonempty project root for any selected backend where it is unknown.
-- Custom `cleanable_ignored` roots when the user wants additional ignored outputs cleaned on worktree teardown.
+- Custom `cleanable_ignored` roots when the user wants explicitly disposable ignored material cleaned on worktree teardown.
 - Confirmation to delete flagged `unowned` entries or `git rm --cached` tracked ignored paths.
 
 **Done:** Every decision required for in-scope fixes is established from disk or answered by the user, with any remaining unavailable compute settings named as explicit pending items.
@@ -87,7 +88,7 @@ Ask one consolidated round of questions for decisions that cannot be inferred fr
 
 Present one consolidated diff and action list covering every planned mutation:
 
-- Exact `.paper-craft/workspace-config.json` draft (including `--prune-unknown` key removals and `addedCleanupRules`).
+- Exact `.paper-craft/workspace-config.json` draft (including `--prune-unknown` key removals and `removedCleanupRules`).
 - `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair --dry-run` output when project `refs.jsonl` repairs or refreshes apply.
 - Exact diffs or initial drafts for `.gitignore`, `.paper-craft/compute.md`, root `AGENTS.md` (`CLAUDE.md`), nested `AGENTS.md`, `PRE-MERGE-CHECKLIST.md` or diff-scoped gate scripts (if proposed), and `research-state/RESEARCH-STATE.local.md`.
 - Exact `git rm --cached`, `git rm`, and `rm` target paths.

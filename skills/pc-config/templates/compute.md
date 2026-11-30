@@ -53,7 +53,7 @@ Resolve pending settings before executing an affected task.
 Local source files are authoritative; stage the version needed by the task using the platform skill's transfer procedure.
 Transfer only required code and inputs, keeping credentials and local environments out of uploads.
 Use the input/output locations above and existing project data conventions; report missing mappings before transferring data.
-Keep independent work units' outputs distinct and retrieve or inspect the requested artifacts through the selected platform skill.
+Produce outputs in task-owned scratch. Deliver all retained outputs under their original relative paths in the persistent remote workspace. Retrieve only the key results selected by the task. Keep both copies and report conflicts or unclassified scratch entries before cleanup.
 
 ## Mixed workloads
 

@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   loadWorkspaceConfig,
   normalizeRelativePathList,
+  resolvePreservePaths,
   validateSharedPathGitHygiene,
 } from '../../workspace-config/src/index.js';
 import { isParentDir, resolvePath } from './git.js';
@@ -11,9 +12,7 @@ import { type SharedPathStatus, WorkspaceError } from './types.js';
 
 /**
  * Default regenerable runtime/tool cache, OS metadata, and disposable worktree
- * `_ignore` patterns safe to remove during verified worktree cleanup. Real
- * `.venv` directories are intentionally excluded unless configured via
- * `shared_paths` (symlink) or `cleanable_ignored`.
+ * `_ignore` patterns safe to remove during verified worktree cleanup.
  */
 export const DEFAULT_CLEANABLE_IGNORED: readonly string[] = [
   '.pytest_cache',
@@ -43,18 +42,14 @@ export interface IgnoredCleanupPolicy {
   sharedPaths: string[];
   cleanableIgnored: string[];
   protectedIgnored: string[];
+  preservePaths: string[];
 }
 
 export interface WorktreeStatusEntries {
-  nonIgnored: string[];
+  trackedChanges: string[];
+  untracked: string[];
   ignored: string[];
-}
-
-export interface IgnoredCleanupPlan {
-  safe: boolean;
-  symlinksToUnlink: string[];
-  pathsToRemove: string[];
-  blockingPaths: string[];
+  incomplete: boolean;
 }
 
 function toPosix(relPath: string): string {
@@ -108,7 +103,7 @@ function matchPatternRoot(relPath: string, pattern: string): string | null {
   return null;
 }
 
-function matchesAnyPattern(relPath: string, patterns: readonly string[]): string | null {
+export function matchesAnyPattern(relPath: string, patterns: readonly string[]): string | null {
   for (const pattern of patterns) {
     const root = matchPatternRoot(relPath, pattern);
     if (root !== null) return root;
@@ -167,10 +162,11 @@ export function loadIgnoredCleanupPolicy(repoDir: string): IgnoredCleanupPolicy 
       sharedPaths: [],
       cleanableIgnored: [],
       protectedIgnored: [],
+      preservePaths: resolvePreservePaths([]),
     };
   }
   const parseField = (
-    key: 'shared_paths' | 'cleanable_ignored' | 'protected_ignored',
+    key: 'shared_paths' | 'preserve_paths' | 'cleanable_ignored' | 'protected_ignored',
     allowGlobs: boolean,
   ): string[] => {
     const raw = loaded.data[key];
@@ -185,126 +181,40 @@ export function loadIgnoredCleanupPolicy(repoDir: string): IgnoredCleanupPolicy 
     sharedPaths: parseField('shared_paths', false),
     cleanableIgnored: parseField('cleanable_ignored', true),
     protectedIgnored: parseField('protected_ignored', true),
+    preservePaths: resolvePreservePaths(parseField('preserve_paths', false)),
   };
 }
 
 /**
  * List non-ignored and ignored paths from `git status --porcelain=v1 -z`.
  */
-export function listWorktreeStatus(worktreeDir: string): WorktreeStatusEntries {
+export function listWorktreeStatus(worktreeDir: string, pathspecs: string[] = []): WorktreeStatusEntries {
   const res = spawnSync(
     'git',
-    ['status', '--porcelain=v1', '--untracked-files=all', '--ignored', '-z'],
-    { cwd: worktreeDir, encoding: 'utf8' },
+    ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '--ignored', '-z', '--', ...pathspecs],
+    { cwd: worktreeDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   );
-  if (res.status !== 0) {
-    const msg = (res.stderr || res.stdout || '').trim() || `git status failed (${res.status})`;
-    throw new WorkspaceError('COMMAND_FAILED', msg, { directory: worktreeDir });
-  }
-
-  const nonIgnored: string[] = [];
-  const ignored: string[] = [];
+  const entries: WorktreeStatusEntries = {
+    trackedChanges: [], untracked: [], ignored: [], incomplete: res.status !== 0,
+  };
   const records = (res.stdout ?? '').split('\0');
-
+  // A killed status command can supply a prefix. Only include complete records
+  // in its diagnostic and always block cleanup when the inventory is incomplete.
+  records.pop();
   for (let i = 0; i < records.length; i += 1) {
     const record = records[i];
-    if (!record) continue;
     const xy = record.slice(0, 2);
-    const entryPath = toPosix(record.slice(3));
+    const entryPath = record.slice(3).replace(/\/+$/, '');
     if (xy === '!!') {
-      ignored.push(entryPath);
+      entries.ignored.push(entryPath);
+    } else if (xy === '??') {
+      entries.untracked.push(entryPath);
     } else {
-      nonIgnored.push(entryPath);
-      if (xy[0] === 'R' || xy[0] === 'C') {
-        i += 1;
-      }
+      entries.trackedChanges.push(entryPath);
+      if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') i += 1;
     }
   }
-
-  return { nonIgnored, ignored };
-}
-
-/**
- * Classify ignored worktree entries into managed symlinks, safe caches, and
- * blocking entries without mutating the filesystem.
- */
-export function planIgnoredCleanup(
-  worktreeDir: string,
-  primaryCheckout: string,
-  ignoredEntries: readonly string[],
-  policy: IgnoredCleanupPolicy,
-): IgnoredCleanupPlan {
-  const symlinks = new Set<string>();
-  const removeRoots = new Set<string>();
-  const blockingPaths: string[] = [];
-  const cleanablePatterns = [...DEFAULT_CLEANABLE_IGNORED, ...policy.cleanableIgnored];
-
-  for (const rawEntry of ignoredEntries) {
-    const entry = toPosix(rawEntry);
-    if (!entry) continue;
-
-    if (matchesAnyPattern(entry, policy.protectedIgnored) !== null) {
-      blockingPaths.push(entry);
-      continue;
-    }
-
-    if (isManagedSharedSymlink(worktreeDir, primaryCheckout, entry, policy.sharedPaths)) {
-      symlinks.add(entry);
-      continue;
-    }
-
-    const matchedRoot = matchesAnyPattern(entry, cleanablePatterns);
-    if (matchedRoot !== null) {
-      removeRoots.add(matchedRoot);
-    } else {
-      blockingPaths.push(entry);
-    }
-  }
-
-  const sortedRoots = [...removeRoots].sort((a, b) => a.length - b.length);
-  const dedupedRoots: string[] = [];
-  for (const root of sortedRoots) {
-    if (!dedupedRoots.some((parent) => root === parent || root.startsWith(`${parent}/`))) {
-      dedupedRoots.push(root);
-    }
-  }
-
-  return {
-    safe: blockingPaths.length === 0,
-    symlinksToUnlink: [...symlinks],
-    pathsToRemove: dedupedRoots,
-    blockingPaths,
-  };
-}
-
-/**
- * Remove only pre-validated managed symlinks and safe cleanable cache paths.
- */
-export function executeIgnoredCleanupPlan(
-  worktreeDir: string,
-  plan: IgnoredCleanupPlan,
-): void {
-  if (!plan.safe) {
-    throw new WorkspaceError(
-      'UNCLEAN_CHECKOUT',
-      'Refusing to execute unsafe ignored cleanup plan.',
-    );
-  }
-  for (const relLink of plan.symlinksToUnlink) {
-    const absLink = path.join(worktreeDir, ...relLink.split('/'));
-    if (fs.lstatSync(absLink).isSymbolicLink()) {
-      fs.unlinkSync(absLink);
-    }
-  }
-  for (const relPath of plan.pathsToRemove) {
-    const absTarget = path.join(worktreeDir, ...relPath.split('/'));
-    try {
-      fs.lstatSync(absTarget);
-      fs.rmSync(absTarget, { recursive: true, force: true });
-    } catch {
-      // Path already absent
-    }
-  }
+  return entries;
 }
 
 /**

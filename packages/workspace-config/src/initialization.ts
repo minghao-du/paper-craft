@@ -19,7 +19,7 @@ import {
   validateWorkspaceConfig,
   type ResolvedWorkspaceConfig,
 } from './config.js';
-import { prepareSnakemakeCleanup } from './snakemake-cleanup.js';
+import { migrateOutputDeletionRules } from './snakemake-cleanup.js';
 
 const ALLOWED_KEY_SET = new Set<string>(ALLOWED_WORKSPACE_CONFIG_KEYS);
 
@@ -77,6 +77,7 @@ export interface WorkspaceConfigInitPreparation {
   isFork: boolean;
   draft: WorkspaceConfigDraft;
   addedCleanupRules: string[];
+  removedCleanupRules: string[];
   unknownKeys: string[];
   savedConfig: Record<string, unknown> | null;
 }
@@ -261,7 +262,7 @@ export function prepareWorkspaceConfigInitialization(
     replans_max: replansMax,
   };
 
-  const cleanup = prepareSnakemakeCleanup(primaryCheckout, draft);
+  const cleanup = migrateOutputDeletionRules(draft);
 
   return {
     primaryCheckout,

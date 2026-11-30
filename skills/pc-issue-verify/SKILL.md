@@ -65,6 +65,7 @@ Verify repository integrity and automated checks on the integrated commit:
 
 ### Tier 2: Scientific Artifact Authenticity & Non-Triviality
 Verify that the declared research artifacts exist in the named environment and represent legitimate computational work:
+- Reconcile every required result with its producing job, revision and durable location, or with explicitly permitted reuse and prior acceptance evidence. Report missing outputs even when a previous run left the same pathname.
 - Inspect file sizes and headers: ensure artifacts are **non-empty**, **valid**, and **not mock/placeholder data**.
 - Verify that pipeline outputs align structurally with modular standards (e.g., 1:1 mirroring between analytical scripts and result subdirectories).
 

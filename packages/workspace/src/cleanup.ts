@@ -5,6 +5,7 @@
  */
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   checkRefFormat,
@@ -26,23 +27,29 @@ import {
   updateRefDelete,
   type WorktreeEntry,
 } from './git.js';
+import { loadIgnoredCleanupPolicy } from './ignored-policy.js';
 import {
-  type IgnoredCleanupPlan,
-  type IgnoredCleanupPolicy,
-  executeIgnoredCleanupPlan,
-  listWorktreeStatus,
-  loadIgnoredCleanupPolicy,
-  planIgnoredCleanup,
-} from './ignored-policy.js';
+  boundedCleanupReason,
+  findRetainedCleanupStage,
+  planPreservation,
+  publishPreservation,
+  recheckPreservation,
+  RetainedVenv,
+  stageCleanup,
+  verifyPreservationDestination,
+} from './preservation.js';
 import {
   type CandidateCleanupResult,
   type CleanupCandidate,
+  type CleanupPreservation,
   type CleanupRequest,
   type CleanupResult,
   type DetachedCleanupCandidate,
   type OwnershipEvidence,
   type PrDeliveryEvidence,
+  type ResourceDisposition,
   type TaskBranchCleanupCandidate,
+  type VenvConfirmation,
   WorkspaceError,
 } from './types.js';
 
@@ -155,6 +162,19 @@ function branchDeliveryProof(
   return { integratedCommit: mergeCommitSha, headRepository: expectedRepo };
 }
 
+export function validateVenvConfirmation(value: unknown, idx: number): VenvConfirmation | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    const { destination, fingerprint, source } = value as Record<string, unknown>;
+    if (typeof destination === 'string' && path.isAbsolute(destination)
+      && typeof fingerprint === 'string' && /^[a-f0-9]{64}$/.test(fingerprint)
+      && typeof source === 'string' && source.trim()) {
+      return { destination, fingerprint, source };
+    }
+  }
+  throw new WorkspaceError('INVALID_INPUT', `Candidate at index ${idx} venv confirmation requires an absolute destination, SHA-256 fingerprint and verification evidence source.`);
+}
+
 /**
  * Validate explicit kind and strict boolean/structural types for a cleanup candidate.
  */
@@ -213,6 +233,7 @@ export function validateCleanupCandidate(
   checkOptionalString(c.base_remote, 'base_remote');
   checkOptionalString(c.pushRemote, 'pushRemote');
   checkOptionalString(c.push_remote, 'push_remote');
+  validateVenvConfirmation(c.venvConfirmation, idx);
 
   // Ownership evidence validation (non-object is malformed; missing/empty object is retained later)
   const ev = c.ownershipEvidence ?? c.ownership_evidence;
@@ -482,35 +503,13 @@ function verifyOwnershipAndCompletion(
   return { valid: true };
 }
 
-/**
- * Evaluate worktree cleanliness, classifying ignored entries against the safe
- * cleanup policy without mutating the worktree.
- */
-function evaluateWorktreeCleanliness(
-  target: string,
-  primary: string,
-  policy: IgnoredCleanupPolicy,
-): { clean: boolean; plan: IgnoredCleanupPlan | null; reason?: string } {
-  const status = listWorktreeStatus(target);
-  if (status.nonIgnored.length > 0) {
-    return {
-      clean: false,
-      plan: null,
-      reason: 'Candidate contains tracked, untracked, or ignored material.',
-    };
+function rollbackCleanup(staged: ReturnType<typeof stageCleanup> | undefined, error: unknown): string {
+  try {
+    staged?.restore();
+    return (error as Error).message;
+  } catch (rollbackError) {
+    return `${(rollbackError as Error).message}. ${(error as Error).message}`;
   }
-  if (status.ignored.length === 0) {
-    return { clean: true, plan: null };
-  }
-  const plan = planIgnoredCleanup(target, primary, status.ignored, policy);
-  if (!plan.safe) {
-    return {
-      clean: false,
-      plan: null,
-      reason: `Candidate contains tracked, untracked, or ignored material (${plan.blockingPaths.join(', ')}).`,
-    };
-  }
-  return { clean: true, plan };
 }
 
 /**
@@ -520,7 +519,28 @@ export function cleanup(
   request: CleanupRequest,
   options?: CleanupOptions,
 ): CleanupResult {
-  const { source, primary, commonDir, protectedPaths } = validateRequest(request);
+  const validated = validateRequest(request);
+  const lock = path.join(validated.commonDir, 'pc-workspace-cleanup.lock');
+  try {
+    fs.mkdirSync(lock);
+  } catch (error) {
+    const reason = (error as NodeJS.ErrnoException).code === 'EEXIST'
+      ? `Repository cleanup lock exists at ${lock}. Wait for the active cleanup or remove the empty lock directory once you confirm it is stale. Check for sibling .pc-cleanup-* directories holding worktree data first.`
+      : (error as Error).message;
+    throw new WorkspaceError('WORKTREE_CONFLICT', boundedCleanupReason(reason));
+  }
+  try {
+    return executeCleanup(request, validated, options);
+  } finally {
+    fs.rmdirSync(lock);
+  }
+}
+
+function executeCleanup(
+  request: CleanupRequest,
+  { source, primary, commonDir, protectedPaths }: ReturnType<typeof validateRequest>,
+  options?: CleanupOptions,
+): CleanupResult {
   const ignoredPolicy = loadIgnoredCleanupPolicy(primary);
 
   const ghRunner = options?.ghRunner ?? defaultGhRunner;
@@ -622,6 +642,28 @@ export function cleanup(
             reasonCode: protection.reasonCode,
             reason: protection.reason,
           };
+        }
+        results.push(candidateResult);
+        continue;
+      }
+    }
+
+    if (target) {
+      let reason: string | undefined;
+      try {
+        const staged = findRetainedCleanupStage(target);
+        if (staged) reason = `Recover retained staged data at ${staged} before retrying cleanup.`;
+      } catch (error) {
+        reason = (error as Error).message;
+      }
+      if (reason) {
+        const blocked: ResourceDisposition = {
+          status: 'retained', reasonCode: 'STAGED_SOURCE_RETAINED', reason: boundedCleanupReason(reason),
+        };
+        candidateResult.worktree = blocked;
+        if (branch) {
+          candidateResult.remoteBranch = blocked;
+          candidateResult.localBranch = blocked;
         }
         results.push(candidateResult);
         continue;
@@ -756,8 +798,8 @@ export function cleanup(
           continue;
         }
 
-        const preflightClean = evaluateWorktreeCleanliness(target, primary, ignoredPolicy);
-        if (!preflightClean.clean) {
+        const preflightClean = planPreservation(target, primary, ignoredPolicy);
+        if (!preflightClean.plan) {
           const reason =
             preflightClean.reason ?? 'Candidate contains tracked, untracked, or ignored material.';
           candidateResult.worktree = {
@@ -804,8 +846,9 @@ export function cleanup(
       }
     }
 
-    // 5. Branch mode validations and remote branch deletion
+    // 5. Verify branch delivery and record the lease for remote deletion.
     let branchVerificationPassed = true;
+    let deleteRemoteBranch: (() => void) | undefined;
     let localRefSha: string | null = null;
 
     if (branch) {
@@ -940,26 +983,27 @@ export function cleanup(
             throw new Error('Remote branch has changed since delivery.');
           }
 
-          // Force-with-lease push deletion
-          const { code: pushCode, stderr: pushErr, stdout: pushOut } = runGit(
-            source,
-            'push',
-            `--force-with-lease=${ref}:${commit}`,
-            pushRemote,
-            `:${ref}`,
-          );
-
-          if (pushCode !== 0) {
-            throw new Error(`Failed to remove remote branch: ${pushErr || pushOut}`);
-          }
-
-          candidateResult.remoteBranch = { status: 'removed' };
+          deleteRemoteBranch = () => {
+            const { code: pushCode, stderr: pushErr, stdout: pushOut } = runGit(
+              source,
+              'push',
+              `--force-with-lease=${ref}:${commit}`,
+              pushRemote,
+              `:${ref}`,
+            );
+            if (pushCode !== 0) {
+              const reason = boundedCleanupReason(`Failed to remove remote branch: ${pushErr || pushOut}`);
+              candidateResult.remoteBranch = { status: 'retained', reasonCode: 'PR_VERIFICATION_FAILED', reason };
+              throw new Error(reason);
+            }
+            candidateResult.remoteBranch = { status: 'removed' };
+          };
         } else {
           candidateResult.remoteBranch = { status: 'already_absent' };
         }
       } catch (err: unknown) {
         branchVerificationPassed = false;
-        const reason = (err as Error).message || String(err);
+        const reason = boundedCleanupReason((err as Error).message || String(err));
         candidateResult.remoteBranch = {
           status: 'retained',
           reasonCode: 'PR_VERIFICATION_FAILED',
@@ -996,23 +1040,28 @@ export function cleanup(
           headMatches = false;
         }
 
-        const removalCheck = headMatches
-          ? evaluateWorktreeCleanliness(target, primary, ignoredPolicy)
-          : { clean: false, plan: null };
-
-        if (headMatches && removalCheck.clean && removalCheck.plan) {
-          executeIgnoredCleanupPlan(target, removalCheck.plan);
-        }
-
-        if (!headMatches || !removalCheck.clean || !isClean(target, { includeIgnored: true })) {
-          const reason = removalCheck.reason
-            ? `Worktree changed during cleanup: ${removalCheck.reason}`
-            : 'Worktree changed during cleanup.';
-          candidateResult.worktree = {
-            status: 'retained',
-            reasonCode: 'WORKTREE_CHANGED',
-            reason,
-          };
+        let staged: ReturnType<typeof stageCleanup> | undefined;
+        let preservation: CleanupPreservation | undefined;
+        let verified: ReturnType<typeof recheckPreservation>;
+        try {
+          if (!headMatches) throw new Error('Worktree HEAD changed');
+          const removalCheck = planPreservation(target, primary, ignoredPolicy);
+          if (!removalCheck.plan) throw new Error(removalCheck.reason);
+          publishPreservation(removalCheck.plan);
+          const { entries, venv } = removalCheck.plan;
+          const preservedCount = entries.length + (venv.length ? 1 : 0);
+          if (preservedCount) preservation = { destination: primary, count: preservedCount };
+          verified = recheckPreservation(removalCheck.plan, ignoredPolicy, candidate.venvConfirmation);
+          if (getHeadCommit(target) !== commit) throw new Error('Worktree HEAD changed');
+          staged = stageCleanup(verified);
+          if (!isClean(target, { includeIgnored: true })) throw new Error('Worktree status changed');
+          verifyPreservationDestination(verified);
+        } catch (error) {
+          const reason = boundedCleanupReason(`Worktree cleanup blocked: ${rollbackCleanup(staged, error)}`);
+          const reasonCode = error instanceof RetainedVenv ? error.reasonCode : 'WORKTREE_CHANGED';
+          if (error instanceof RetainedVenv && preservation) candidateResult.preservation = preservation;
+          candidateResult.worktree = { status: 'retained', reasonCode, reason };
+          if (deleteRemoteBranch) candidateResult.remoteBranch = { status: 'retained', reasonCode, reason };
           if (branch) {
             candidateResult.localBranch = {
               status: 'retained',
@@ -1025,19 +1074,43 @@ export function cleanup(
         }
 
         try {
+          if (deleteRemoteBranch) {
+            deleteRemoteBranch();
+            deleteRemoteBranch = undefined;
+            verifyPreservationDestination(verified);
+          }
           removeWorktree(source, target);
-          candidateResult.worktree = { status: 'removed' };
         } catch (err: unknown) {
           candidateResult.worktree = {
             status: 'retained',
             reasonCode: 'COMMAND_FAILED',
-            reason: (err as Error).message,
+            reason: boundedCleanupReason(rollbackCleanup(staged, err)),
           };
           if (branch) {
             candidateResult.localBranch = {
               status: 'retained',
               reasonCode: 'WORKTREE_STILL_EXISTS',
               reason: 'Worktree removal was blocked.',
+            };
+          }
+          results.push(candidateResult);
+          continue;
+        }
+        try {
+          staged.discard();
+          candidateResult.worktree = { status: 'removed' };
+          if (preservation) candidateResult.preservation = preservation;
+        } catch (error) {
+          candidateResult.worktree = {
+            status: 'retained',
+            reasonCode: 'STAGED_SOURCE_RETAINED',
+            reason: boundedCleanupReason(`Worktree removed. Recover its retained staged data at ${staged.path}. ${(error as Error).message}`),
+          };
+          if (branch) {
+            candidateResult.localBranch = {
+              status: 'retained',
+              reasonCode: 'STAGED_SOURCE_RETAINED',
+              reason: 'Worktree recovery is still pending.',
             };
           }
           results.push(candidateResult);
@@ -1066,8 +1139,15 @@ export function cleanup(
       }
     }
 
-    // 7. Local branch deletion
+    // 7. Branch-only cleanup and local branch deletion
     if (branch) {
+      try {
+        deleteRemoteBranch?.();
+      } catch {
+        candidateResult.localBranch = candidateResult.remoteBranch;
+        results.push(candidateResult);
+        continue;
+      }
       const ref = `refs/heads/${branch}`;
       const afterWorktrees = listWorktrees(source);
 
@@ -1096,7 +1176,7 @@ export function cleanup(
             candidateResult.localBranch = {
               status: 'retained',
               reasonCode: 'COMMAND_FAILED',
-              reason: (err as Error).message,
+              reason: boundedCleanupReason((err as Error).message),
             };
           }
         } else {

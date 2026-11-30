@@ -10,6 +10,7 @@ import {
 import {
   findPrimaryCheckout,
   loadWorkspaceConfig,
+  resolveWorkspaceConfig,
   validateWorkspaceConfig,
   type SavedWorkspaceConfig,
 } from './config.js';
@@ -47,6 +48,7 @@ function printHelp(): void {
 Commands:
   init      Initialize workspace configuration (.paper-craft/workspace-config.json)
   show      Show current workspace configuration
+  artifact-policy  Export effective durable roots for an HPC handoff declaration
   validate  Validate workspace configuration against repository and schema
   audit     Audit repository config, .paper-craft/ contents, and Git hygiene as JSON
 
@@ -126,10 +128,10 @@ async function cmdInit(values: Record<string, unknown>, repoDir: string): Promis
   }
 
   let { draft } = preparation;
-  const { primaryCheckout, isFork, addedCleanupRules } = preparation;
+  const { primaryCheckout, isFork, removedCleanupRules } = preparation;
 
-  if (addedCleanupRules.length && !process.stdin.isTTY && !isDefaults) {
-    process.stderr.write('Review the proposed Snakemake cleanup rules with /pc-config or pass --defaults to accept them.\n');
+  if (removedCleanupRules.length && !process.stdin.isTTY && !isDefaults) {
+    process.stderr.write('Review the removal of legacy output-deletion rules with /pc-config or pass --defaults to accept them.\n');
     return 1;
   }
 
@@ -179,10 +181,10 @@ async function cmdInit(values: Record<string, unknown>, repoDir: string): Promis
         worktree_container: worktreeContainer,
       };
 
-      if (addedCleanupRules.length) {
-        console.log('Ignored outputs matching these rules can be deleted during eligible worktree cleanup:');
-        for (const rule of addedCleanupRules) console.log(`  + ${rule}`);
-        const answer = (await rl.question('  Save configuration with these rules? [y/N] ')).trim();
+      if (removedCleanupRules.length) {
+        console.log('Remove these legacy deletion rules for preserved paths:');
+        for (const rule of removedCleanupRules) console.log(`  - ${rule}`);
+        const answer = (await rl.question('  Save this migration? [y/N] ')).trim();
         if (!/^y(es)?$/i.test(answer)) return 1;
       }
     } catch {
@@ -326,12 +328,22 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       return cmdInit(parsed.values, repoDir);
     case 'show':
       return cmdShow(repoDir);
+    case 'artifact-policy': {
+      try {
+        const config = resolveWorkspaceConfig({ repoDir });
+        console.log(JSON.stringify({ outputs: config.preserve_paths, required: [] }, null, 2));
+        return 0;
+      } catch (err) {
+        process.stderr.write(`Error: ${errorMessage(err)}\n`);
+        return 1;
+      }
+    }
     case 'validate':
       return cmdValidate(repoDir);
     case 'audit':
       return cmdAudit(repoDir);
     default:
-      process.stderr.write(`Error: Unknown subcommand '${subcommand}'. Expected 'init', 'show', 'validate', or 'audit'.\n`);
+      process.stderr.write(`Error: Unknown subcommand '${subcommand}'. Expected 'init', 'show', 'artifact-policy', 'validate', or 'audit'.\n`);
       return 1;
   }
 }

@@ -1,46 +1,25 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { parse } from 'yaml';
-import cleanupRules from '../../../skills/pc-pipeline-snakemake/references/workspace-cleanup.json' with { type: 'json' };
-import { normalizeRelativePathList } from './config.js';
+import { DEFAULT_PRESERVE_PATHS, normalizeRelativePathList } from './config.js';
 
-function usesStandardOutputLayout(primaryCheckout: string): boolean {
-  if (!fs.statSync(path.join(primaryCheckout, 'workflow/Snakefile'), { throwIfNoEntry: false })?.isFile()) {
-    return false;
-  }
-
-  let settings: Record<string, unknown> | null;
-  try {
-    settings = parse(fs.readFileSync(path.join(primaryCheckout, 'config/config.yaml'), 'utf8'));
-  } catch {
-    return false;
-  }
-
-  return Object.entries(cleanupRules).every(([setting, rule]) => {
-    const root = settings?.[setting];
-    return typeof root === 'string' && root.replace(/^(?:\.\/)+|\/+$/g, '') === rule.slice(0, -2);
+/** Remove legacy blanket deletion rules from the draft; leave unrelated settings intact. */
+export function migrateOutputDeletionRules<T extends Record<string, unknown>>(config: T): { draft: T; removedCleanupRules: string[]; addedCleanupRules: string[] } {
+  const removedCleanupRules: string[] = [];
+  const existing = config.cleanable_ignored;
+  if (!Array.isArray(existing)) return { draft: config, removedCleanupRules, addedCleanupRules: [] };
+  const retained = existing.filter((entry: unknown) => {
+    const { items } = normalizeRelativePathList([entry], 'cleanable_ignored', { allowGlobs: true });
+    if (DEFAULT_PRESERVE_PATHS.some(root => items[0] === root || items[0] === `${root}/*`)) {
+      removedCleanupRules.push(String(entry));
+      return false;
+    }
+    return true;
   });
+  const draft = removedCleanupRules.length ? { ...config, cleanable_ignored: retained } : config;
+  return { draft, removedCleanupRules, addedCleanupRules: [] };
 }
 
-/** Prepare a read-only cleanup proposal. Confirm other standard layouts from project evidence. */
+/** Compatibility entry point for callers preparing a Snakemake project draft. */
 export function prepareSnakemakeCleanup<T extends Record<string, unknown>>(
-  primaryCheckout: string,
-  config: T,
-  { standardLayoutConfirmed = false } = {},
-): { draft: T; addedCleanupRules: string[] } {
-  if (!standardLayoutConfirmed && !usesStandardOutputLayout(primaryCheckout)) {
-    return { draft: config, addedCleanupRules: [] };
-  }
-
-  const existing = config.cleanable_ignored === undefined ? [] : config.cleanable_ignored;
-  const { items, errors } = normalizeRelativePathList(existing, 'cleanable_ignored', { allowGlobs: true });
-  if (!Array.isArray(existing) || errors.length) {
-    return { draft: config, addedCleanupRules: [] };
-  }
-
-  const addedCleanupRules = Object.values(cleanupRules).filter((rule) => !items.includes(rule));
-  const draft = addedCleanupRules.length
-    ? { ...config, cleanable_ignored: [...existing, ...addedCleanupRules] }
-    : config;
-  return { draft, addedCleanupRules };
+  _primaryCheckout: string, config: T, _options?: { standardLayoutConfirmed?: boolean },
+) {
+  return migrateOutputDeletionRules(config);
 }

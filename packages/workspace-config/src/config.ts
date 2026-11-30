@@ -17,6 +17,7 @@ export const ALLOWED_WORKSPACE_CONFIG_KEYS = [
   'delivery_attempts_max',
   'replans_max',
   'shared_paths',
+  'preserve_paths',
   'cleanable_ignored',
   'protected_ignored',
 ] as const;
@@ -24,6 +25,13 @@ export const DEFAULT_WORKTREE_CONTAINER = '../project-worktrees';
 export const DEFAULT_WORKFLOW = 'default';
 export const DEFAULT_DELIVERY_ATTEMPTS_MAX = 3;
 export const DEFAULT_REPLANS_MAX = 2;
+
+export const DEFAULT_PRESERVE_PATHS = ['processed', 'results', 'logs', 'research-state'] as const;
+
+/** Project-specific non-Git outputs extend the standard durable roots. */
+export function resolvePreservePaths(additional: readonly string[]): string[] {
+  return [...new Set([...DEFAULT_PRESERVE_PATHS, ...additional])];
+}
 
 export type SharedPathHygieneErrorCode =
   | 'OUTSIDE_REPO'
@@ -58,6 +66,7 @@ export interface ResolvedWorkspaceConfig {
   repo_checkout: string;
   worktree_container_resolved: string;
   shared_paths: string[];
+  preserve_paths: string[];
   cleanable_ignored: string[];
   protected_ignored: string[];
 }
@@ -73,6 +82,7 @@ export interface WorkspaceConfigOverrides {
   delivery_attempts_max?: number;
   replans_max?: number;
   shared_paths?: string[];
+  preserve_paths?: string[];
   cleanable_ignored?: string[];
   protected_ignored?: string[];
 }
@@ -625,6 +635,7 @@ export function validateWorkspaceConfig(data: unknown, repoRoot?: string): strin
   }
   const pathListFields: Array<[string, boolean]> = [
     ['shared_paths', false],
+    ['preserve_paths', false],
     ['cleanable_ignored', true],
     ['protected_ignored', true],
   ];
@@ -735,7 +746,7 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
     : resolvePath(path.resolve(primaryCheckout, container));
 
   const resolvePathList = (
-    key: 'shared_paths' | 'cleanable_ignored' | 'protected_ignored',
+    key: 'shared_paths' | 'preserve_paths' | 'cleanable_ignored' | 'protected_ignored',
     allowGlobs: boolean,
   ): string[] => {
     const raw = overrides[key] !== undefined ? overrides[key] : configData[key];
@@ -770,6 +781,7 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
     repo_checkout: primaryCheckout,
     worktree_container_resolved: worktreeContainerResolved,
     shared_paths: resolvePathList('shared_paths', false),
+    preserve_paths: resolvePreservePaths(resolvePathList('preserve_paths', false)),
     cleanable_ignored: resolvePathList('cleanable_ignored', true),
     protected_ignored: resolvePathList('protected_ignored', true),
   };

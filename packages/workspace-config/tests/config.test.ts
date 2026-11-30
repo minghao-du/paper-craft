@@ -496,12 +496,12 @@ describe('workspace-config unit and CLI tests', () => {
       expect(parsedStdout).not.toHaveProperty('cleanable_ignored');
     });
 
-    it('proposes standard Snakemake cleanup once and retains explicit settings when reinitialized', () => {
+    it('migrates legacy output deletion rules without dropping unrelated project settings', () => {
       const { repoDir } = setupStandardRepo('cli-init-snakemake');
       writeSnakemakeLayout(repoDir, './results/');
 
       const { configPath, draft } = prepareWorkspaceConfigInitialization(repoDir);
-      expect(draft.cleanable_ignored).toEqual(['processed/*', 'results/*', 'logs/*']);
+      expect(draft.cleanable_ignored).toBeUndefined();
       expect(fs.existsSync(configPath)).toBe(false);
 
       const saved: Record<string, unknown> = {
@@ -511,6 +511,7 @@ describe('workspace-config unit and CLI tests', () => {
         delivery_attempts_max: 7,
         replans_max: 4,
         shared_paths: ['.venv'],
+        preserve_paths: ['reports'],
         cleanable_ignored: ['local/smoke', './processed/*'],
         protected_ignored: ['results/published/figure.svg'],
         project_note: 'keep',
@@ -518,9 +519,11 @@ describe('workspace-config unit and CLI tests', () => {
       delete saved.workflow;
       atomicWriteJson(configPath, saved);
 
+      const snapshot = runCli(['artifact-policy', '--repo-dir', repoDir]);
+      expect(JSON.parse(snapshot.stdout).outputs).toEqual(['processed', 'results', 'logs', 'research-state', 'reports']);
       const review = prepareSnakemakeCleanup(repoDir, saved);
-      expect(review.addedCleanupRules).toEqual(['results/*', 'logs/*']);
-      expect(prepareSnakemakeCleanup(repoDir, review.draft).addedCleanupRules).toEqual([]);
+      expect(review.removedCleanupRules).toEqual(['./processed/*']);
+      expect(prepareSnakemakeCleanup(repoDir, review.draft).removedCleanupRules).toEqual([]);
       expect(loadWorkspaceConfig({ repoDir })?.data).toEqual(saved);
 
       const result = runCli(['init', '--repo-dir', repoDir, '--defaults', '--replans-max', '6']);
@@ -529,7 +532,7 @@ describe('workspace-config unit and CLI tests', () => {
         ...saved,
         workflow: 'existing-workflow',
         replans_max: 6,
-        cleanable_ignored: ['local/smoke', './processed/*', 'results/*', 'logs/*'],
+        cleanable_ignored: ['local/smoke'],
       });
     });
 
@@ -810,6 +813,7 @@ describe('workspace-config unit and CLI tests', () => {
         config: {
           ...prep.draft,
           shared_paths: ['./.venv/', '.venv', 'tools/env/'],
+          preserve_paths: ['./reports/', 'results'],
           cleanable_ignored: ['./.cache/', '*.tmp'],
           protected_ignored: ['results/', '.cache/keep.json'],
         },
@@ -817,6 +821,7 @@ describe('workspace-config unit and CLI tests', () => {
 
       const resolved = resolveWorkspaceConfig({ repoDir, requireFile: true });
       expect(resolved.shared_paths).toEqual(['.venv', 'tools/env']);
+      expect(resolved.preserve_paths).toEqual(['processed', 'results', 'logs', 'research-state', 'reports']);
       expect(resolved.cleanable_ignored).toEqual(['.cache', '*.tmp']);
       expect(resolved.protected_ignored).toEqual(['results', '.cache/keep.json']);
 

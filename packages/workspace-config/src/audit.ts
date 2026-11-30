@@ -49,6 +49,7 @@ export interface WorkspaceProjectAudit {
     validationErrors: string[];
     unknownKeys: string[];
     draft: WorkspaceConfigDraft | null;
+    removedCleanupRules: string[];
     addedCleanupRules: string[];
     savedConfig: Record<string, unknown> | null;
   };
@@ -149,7 +150,7 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
   let validationErrors: string[] = [];
   let unknownKeys: string[] = [];
   let draft: WorkspaceConfigDraft | null = null;
-  let addedCleanupRules: string[] = [];
+  let removedCleanupRules: string[] = [];
 
   try {
     const loaded = loadWorkspaceConfig({ repoDir: primaryCheckout });
@@ -167,10 +168,9 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
     try {
       const prep = prepareWorkspaceConfigInitialization(primaryCheckout);
       draft = prep.draft;
-      addedCleanupRules = prep.addedCleanupRules;
+      removedCleanupRules = prep.removedCleanupRules;
     } catch {
       draft = null;
-      addedCleanupRules = [];
     }
   }
 
@@ -271,7 +271,8 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
       validationErrors,
       unknownKeys,
       draft,
-      addedCleanupRules,
+      addedCleanupRules: [],
+      removedCleanupRules,
       savedConfig,
     },
     paperCraftDir: {

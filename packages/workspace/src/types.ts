@@ -89,6 +89,12 @@ export interface OwnershipEvidence {
   pushedRepository?: string;
 }
 
+export interface VenvConfirmation {
+  destination: string;
+  fingerprint: string;
+  source: string;
+}
+
 export interface TaskBranchCleanupCandidate {
   kind: 'task_branch';
   worktree?: string;
@@ -103,6 +109,7 @@ export interface TaskBranchCleanupCandidate {
   created?: boolean;
   ownershipEvidence?: OwnershipEvidence;
   consumersFinished?: boolean;
+  venvConfirmation?: VenvConfirmation;
 }
 
 export interface DetachedCleanupCandidate {
@@ -115,6 +122,7 @@ export interface DetachedCleanupCandidate {
   pushRemote?: string;
   ownershipEvidence?: OwnershipEvidence;
   consumersFinished?: boolean;
+  venvConfirmation?: VenvConfirmation;
   verificationCompleted?: boolean;
 }
 
@@ -126,8 +134,14 @@ export interface ResourceDisposition {
   reason?: string;
 }
 
+export interface CleanupPreservation {
+  destination: string;
+  count: number;
+}
+
 export interface CandidateCleanupResult {
   candidate: CleanupCandidate;
+  preservation?: CleanupPreservation;
   worktree?: ResourceDisposition;
   localBranch?: ResourceDisposition;
   remoteBranch?: ResourceDisposition;
@@ -150,6 +164,7 @@ export interface CleanupResult {
 // External 4-list contract compatible with Orchestrator/Workflow
 export interface ExternalCleanupReport {
   outcome: 'cleaned' | 'incomplete';
+  preservation?: CleanupPreservation;
   /** Worktree paths removed during cleanup or verified to be already absent. */
   removed_paths: string[];
   retained_paths: Array<{ path: string; reason: string }>;

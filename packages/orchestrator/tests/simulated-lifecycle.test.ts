@@ -199,14 +199,21 @@ if __name__ == "__main__":
       missing_evidence: ['commit', 'quality_gates', 'self_review'] });
 
     // A partly completed multi-job run must keep the original dispatch and its attempt.
-    const checked = { status: 'completed', job_id: '42', exit_code: '0:0', checked_artifacts: ['output.tsv'] };
+    const checked = { status: 'completed', job_id: '42', exit_code: '0:0', checked_artifacts: ['/project/results/output.tsv'] };
     const stillRunning = { ...report2, result: { ...report2.result,
       external_compute: [checked, { job_id: '43', status: 'running' }] } };
     const progress = runLifecycleKernelCli(['complete', '--receipt-root', rootDir, '--report', JSON.stringify(stillRunning)]);
     expect(JSON.parse(progress.stdout)).toEqual({
       action: 'continue_same_dispatch', dispatch_id: p2.dispatch_id, missing_evidence: ['external_compute'],
     });
-    report2.result.external_compute = [checked, { ...checked, job_id: '43' }];
+    // A completed job and a pre-existing path alone cannot establish this delivery.
+    report2.result.external_compute = checked;
+    const noDelivery = runLifecycleKernelCli(['complete', '--receipt-root', rootDir, '--report', JSON.stringify(report2)]);
+    expect(JSON.parse(noDelivery.stdout)).toMatchObject({ action: 'continue_same_dispatch', missing_evidence: ['external_compute'] });
+    const delivered = { ...checked, artifact_delivery: { outcome: 'delivered', project_root: '/project',
+      verified_files: 1, provenance: 'Job 42 produced results/output.tsv in fresh job scratch at the delivered revision.' } };
+    report2.result.external_compute = [delivered, { ...delivered, job_id: '43', artifact_delivery: {
+      ...delivered.artifact_delivery, provenance: 'Job 43 verified permitted reuse of job 42 output against its accepted digest.' } }];
     const comp2 = runLifecycleKernelCli([
       'complete',
       '--receipt-root', rootDir,
