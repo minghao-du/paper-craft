@@ -102,6 +102,9 @@ it("keeps a defective tree finalization open until the same worker supplies evid
     });
     expect(fs.readFileSync(statePath, "utf8")).toBe(before);
     expect(inspectState({ receipt_root }).cleanup).toBeUndefined();
+    expect(() => inspectState({ receipt_root, field: "cleanup" })).toThrow(
+      /Field 'cleanup' not found in inspection/,
+    );
 
     expect(settle(finalization, { ...result, issues: tree })).toMatchObject({
       dispatch_id: finalization.dispatch_id, execution_status: "succeeded",
@@ -109,11 +112,17 @@ it("keeps a defective tree finalization open until the same worker supplies evid
     expect(inspectState({ receipt_root }).cleanup).toMatchObject({
       status: "first_attempt", parameters: { candidates: [], unresolved: [] },
     });
+    expect(inspectState({ receipt_root, field: "cleanup.parameters" })).toEqual({
+      candidates: [],
+      unresolved: [],
+    });
+    expect(inspectState({ receipt_root, field: "finish_check.status" })).toBe("blocked");
     settle(dispatch("workspace_cleanup"), {
       outcome: "cleaned", removed_paths: [], retained_paths: [],
       removed_branches: [], retained_branches: [],
     });
     expect(inspectState({ receipt_root }).finish_check.status).toBe("ready");
+    expect(inspectState({ receipt_root, field: "finish_check.status" })).toBe("ready");
     expect(resolveDecision({ receipt_root, decision: "finish", reason: "Closure and cleanup verified." }))
       .toMatchObject({ decision: "finish" });
   } finally {

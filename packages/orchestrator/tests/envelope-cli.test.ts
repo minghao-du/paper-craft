@@ -185,6 +185,21 @@ describe('Task Input Envelope Core Features', () => {
     ]);
     expect(providerArgsField.status).toBe(0);
     expect(JSON.parse(providerArgsField.stdout)).toEqual(['--dry-run']);
+
+    const stageFieldJson = runEnvelopeCli([
+      'show', envelopePath,
+      '--field', 'task.logical_stage',
+      '--json',
+    ]);
+    expect(stageFieldJson.status).toBe(0);
+    expect(JSON.parse(stageFieldJson.stdout)).toBe('stage_4_refactor_execute');
+
+    const firstArgField = runEnvelopeCli([
+      'show', envelopePath,
+      '--field', 'provider.args.0',
+    ]);
+    expect(firstArgField.status).toBe(0);
+    expect(firstArgField.stdout.trim()).toBe('--dry-run');
   });
 
   it('F1.5: budgets and limits are correctly serialized and bounded', () => {
@@ -626,5 +641,9 @@ describe('Envelope Boundary & Corner Cases (B2.1-B2.8)', () => {
     const result = runEnvelopeCli(['show', envelopePath, '--field', 'non.existent.field']);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("Error: Field 'non.existent.field' not found");
+
+    const protoResult = runEnvelopeCli(['show', envelopePath, '--field', 'task.constructor']);
+    expect(protoResult.status).not.toBe(0);
+    expect(protoResult.stderr).toContain("Error: Field 'task.constructor' not found in envelope.");
   });
 });

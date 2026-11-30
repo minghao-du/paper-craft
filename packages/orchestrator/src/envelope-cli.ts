@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { loadEnvelope } from "./run-operations/index.js";
+import { loadEnvelope, selectViewField } from "./run-operations/index.js";
 import { isObject, validateTaskInputEnvelope } from "./protocol/index.js";
 
 export async function main(
@@ -38,20 +38,17 @@ export async function main(
       if (errors.length) return 1;
       return 0;
     }
-    if (values.json) {
-      console.log(JSON.stringify(data, null, 2));
+    if (values.field !== undefined) {
+      const value = selectViewField(data, values.field, "envelope");
+      console.log(
+        (typeof value === "object" && value !== null) || values.json
+          ? JSON.stringify(value, null, 2)
+          : String(value),
+      );
       return 0;
     }
-    if (values.field) {
-      let value: unknown = data;
-      for (const key of values.field.split(".")) {
-        if (!isObject(value) || !(key in value))
-          throw new Error(`Field '${values.field}' not found in envelope.`);
-        value = value[key];
-      }
-      console.log(
-        typeof value === "object" ? JSON.stringify(value, null, 2) : value,
-      );
+    if (values.json) {
+      console.log(JSON.stringify(data, null, 2));
       return 0;
     }
     if (!isObject(data)) throw new Error("Envelope must be a JSON object");

@@ -308,7 +308,7 @@ Organize touched pipeline files under scientific invariance with a human steerin
   }
   ```
 - **Objective**: Remove eligible worktrees and merged local and remote task branches belonging to the root issue tree, including evidenced historical resources; retain changed or still-used resources with reasons.
-- **Inputs**: Use the `cleanup.parameters` returned by `inspect` according to the [cleanup resolution protocol](../references/workspaces.md#cleanup-resolution). Confirm durable artifact locations and completed-consumer status before dispatch.
+- **Inputs**: Use the `cleanup.parameters` returned by `inspect` (e.g. `inspect --field cleanup.parameters --json`) according to the [cleanup resolution protocol](../references/workspaces.md#cleanup-resolution). Confirm durable artifact locations and completed-consumer status before dispatch.
 - **Contract**: Writes cleanup receipt to `contract.receipt_path` and emits `{ execution_status: "succeeded", result: { outcome: "cleaned" | "incomplete", removed_paths: [...], retained_paths: [...], removed_branches: [...], retained_branches: [...] }, receipt_path, summary }`.
 - **Routing**:
   - Follow the [cleanup resolution protocol](../references/workspaces.md#cleanup-resolution) through `finish_check.status: ready`. Preserve closed issues and accepted delivery.

@@ -255,49 +255,7 @@ Wait for the human user's prompt instruction before proceeding.
 
 ## State Persistence & Session Recovery
 
-- **Structured State Snapshot (`state.json`)** — The authoritative runtime state machine snapshot on disk. The Orchestrator interacts with this state exclusively via the lifecycle kernel helpers, never modifying `state.json` directly:
-  ```json
-  {
-    "schema_version": "1.0",
-    "root_issue_id": "<root_issue_id>",
-    "current_issue_id": "<current_issue_id>",
-    "workflow": "default",
-    "current_stage": "<current_stage_name>",
-    "stage_status": "pending",
-    "next_step_index": 2,
-    "active_dispatch": null,
-    "completed_stages": [
-      {
-        "dispatch_id": "<step_index>-<stage>-issue-<id>-try-<attempt>",
-        "step_index": 1,
-        "stage": "<stage_name>",
-        "attempt": 1,
-        "issue_id": "<current_issue_id>",
-        "execution_status": "succeeded",
-        "result": { "outcome": "<domain_outcome>" },
-        "receipt_path": "<assigned_absolute_receipt_path>",
-        "summary": "<summary>",
-        "completed_at": "<iso_timestamp>"
-      }
-    ],
-    "decisions": [
-      {
-        "decision": "continue",
-        "reason": "<reason>",
-        "options": [],
-        "timestamp": "<iso_timestamp>"
-      }
-    ],
-    "budgets": {
-      "delivery_attempts_used": 1,
-      "delivery_attempts_max": 3,
-      "replans_used": 0,
-      "replans_max": 2
-    },
-    "context": {},
-    "last_updated": "<iso_timestamp>"
-  }
-  ```
+- **Opaque Kernel-Owned State Snapshot (`<receipt_root>/state.json`)** — `<receipt_root>/state.json` is an **opaque kernel-owned snapshot** (`schema_version: "1.1"`; legacy `"1.0"` runs are read-only). The Orchestrator interacts with runtime state exclusively through `packages/orchestrator/src/cli.ts`, never reading or modifying `state.json` directly or coupling to its internal storage fields.
 
 ### Lifecycle Operations
 
@@ -312,13 +270,13 @@ The lifecycle kernel (`packages/orchestrator/src/cli.ts`) provides five operatio
   - **`resolve`**: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" resolve --receipt-root "<receipt_root>" --decision <wait_user|continue|halt|finish> --reason "<reason>" [--option "<option>"] [--next-stage <stage>] [--plan-dispatch-id <id>] [--no-change-dispatch-id <work_dispatch_id>] [--current-issue <id>] [--mark-landed <id> --landing-dispatch-id <id>] [--complete-sequence]`
     Records orchestrator steering decisions. Execution facts (`completed_stages`) and orchestrator decisions (`decisions`) are stored separately. Decisions are strictly constrained to `wait_user`, `continue`, `halt`, or `finish`; explicit stage selection uses `--decision continue --next-stage <stage>` (canonicalizing unique `logical_task` aliases and rejecting ambiguous ones identically to plan acceptance). Plan acceptance requires `--decision continue --plan-dispatch-id <id> --next-stage <stage> --reason "<reason>"`, which references the recorded planning dispatch, constructs the delivery sequence, and behaves idempotently on repeated submissions without mutating active runtime state. Deprecated `--plan` and `--child-issue` parameters are removed and rejected. `--mark-landed` and `--landing-dispatch-id` must be passed together and reference valid landing evidence from completed stages.
   - **`inspect`**: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" inspect --receipt-root "<receipt_root>" [--json] [--field <path>]`
-    Queries current state, active dispatch, orchestrator decisions, budgets, and reasons blocking progression (and may finish an interrupted pending storage commit without changing workflow routing).
+    Finishes any interrupted pending storage commit without changing workflow routing and returns the public `RunInspection` view (`current_stage`, `stage_status`, `orchestrator_decision`, `active_dispatch`, `last_decision`, `protocol_error`, active-issue `budgets`, `completed_stages_count`, `blocking_reasons`, `finish_check`, and conditional `cleanup` and `delivery_sequence`; plus `legacy: true` on read-only v1.0 runs). `--field <path>` projects any defined dot-path or array index directly from this `RunInspection` view (including `cleanup`, `cleanup.parameters`, and `finish_check`).
 
 ### Runtime References
 
 - **Task Input Envelope Helper (`packages/orchestrator/src/envelope-cli.ts`)** — Low-level validation and inspection:
   - Validate: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/envelope-cli.ts" validate "<receipt_root>/<step>-input.json"`
-  - Inspect: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/envelope-cli.ts" show "<receipt_root>/<step>-input.json" [--json]`
+  - Inspect: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/envelope-cli.ts" show "<receipt_root>/<step>-input.json" [--json] [--field <path>]`
 - **Durable File Receipts** — Specialist agents write their evidence, logs, and verification outputs to their assigned `<step_index>-<task_name>-issue-<current_issue_id>-try-<attempt>.md` file using [the receipt template](templates/subagent-receipt.template.md). Receipts remain outside source checkouts.
 - **Resumption ($O(1)$)** — To resume an interrupted workflow, the Orchestrator inspects workflow state via `packages/orchestrator/src/cli.ts inspect`:
   1. If valid state exists, restore in-memory tracking from its fields and resume from `current_stage` using recorded receipt references, active dispatch status, and consumed budgets.
