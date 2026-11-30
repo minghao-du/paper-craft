@@ -13,6 +13,8 @@ Modules follow these principles:
 
 ## Skill and execution boundaries
 
+Users must be able to complete every supported task through a skill without running CLI commands themselves. When one or more CLI commands can complete the same task, users may also run them directly. Invoking the skill lets the agent sequence the commands, check their results, and handle recoverable errors within its authorization. Tasks that require professional judgment may be available exclusively through a skill.
+
 The architecture separates professional task knowledge from workflow policy.
 
 - **Skill**: teaches how to complete a coherent professional task. Specialist skills know neither workflows nor the orchestrator and require no dispatch CLI. Genuine dependencies on other skills are permitted; dispatch-specific modes and workflow routing logic are not. Specialist skills focus on professional collaboration without introducing a separate skill for every operation.
