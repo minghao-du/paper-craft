@@ -194,6 +194,25 @@ export function allocatesDeliveryAttempt(stage: WorkflowStage): boolean {
 }
 
 /**
+ * Predicate: determines whether a stage can target an individual sequence item via `rework_issue`.
+ * Root/tree-scoped stages cannot target an individual child item for rework.
+ */
+export function allowsReworkIssue(stage: WorkflowStage): boolean {
+  if (
+    isInitialPlanStage(stage) ||
+    isVerificationStage(stage) ||
+    stage.logical_task === "pipeline_refactor_execute" ||
+    stage.logical_task === "pipeline_refactor_redeliver" ||
+    isResearchRecordStage(stage) ||
+    isFinalizationStage(stage) ||
+    isCleanupStage(stage)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Consequence helper: determines whether execution of this stage invalidates existing landing evidence.
  * Section 7.3: Only content-changing work invalidates an accepted landing.
  */

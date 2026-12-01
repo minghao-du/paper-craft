@@ -10,12 +10,12 @@ import type {
 } from "./types.js";
 import { WorkflowIntegrityError } from "./types.js";
 import {
+  allocatesDeliveryAttempt,
+  allowsReworkIssue,
   isAuxiliaryStage,
-  isCleanupStage,
-  isFinalizationStage,
   isInitialPlanStage,
+  isLandingStage,
   isReplanStage,
-  isVerificationStage,
   resolveCanonicalStage,
 } from "./stage.js";
 import {
@@ -186,11 +186,6 @@ export function calculateDeliveryDispatch(
   const rootIssueId = String(nextDeliveryState.rootIssueId).trim();
 
   const isReplan = isReplanStage(stageDef);
-  const isAux = isAuxiliaryStage(stageDef);
-  const isPostDeliveryReview =
-    isVerificationStage(stageDef) ||
-    isFinalizationStage(stageDef) ||
-    isCleanupStage(stageDef);
 
   // 1. Issue ownership
   const designated =
@@ -201,6 +196,11 @@ export function calculateDeliveryDispatch(
   let targetIssueId: string;
 
   if (designated !== null) {
+    if (!allowsReworkIssue(stageDef)) {
+      throw new Error(
+        `Cannot target rework_issue '${designated}' on root-scoped stage '${stageDef.id}' (logical_task '${stageDef.logical_task}'). Omit 'rework_issue' when dispatching root-scoped stages.`,
+      );
+    }
     const inSequence = nextDeliveryState.sequence?.items?.find(
       (i) => String(i.issue_id) === designated,
     );
@@ -284,6 +284,12 @@ export function calculateDeliveryDispatch(
   let originStage: string | undefined;
 
   // 2. Budget calculations by stage type
+  if (!allocatesDeliveryAttempt(stageDef) && request.attempt_intent === "new") {
+    throw new Error(
+      `Cannot start a new delivery attempt on non-content-changing stage '${stageDef.id}' (logical_task '${stageDef.logical_task}'). Omit 'attempt_intent' (or pass 'same'); only content-changing stages allocate delivery attempts.`,
+    );
+  }
+
   if (isReplan) {
     if (request.originating_stage && request.originating_stage.trim() !== "") {
       const originDef = resolveCanonicalStage(
@@ -342,24 +348,36 @@ export function calculateDeliveryDispatch(
 
     attempt = used + 1;
     deliveryAttempt = targetBudgets.delivery_attempts_used || 1;
-  } else if (isAux) {
-    const used = targetBudgets.delivery_attempts_used ?? 0;
-    attempt = Math.max(1, used);
-    deliveryAttempt = used;
-  } else if (isPostDeliveryReview) {
-    // F13: Verification, finalization, cleanup after landing
-    // MUST NOT allocate a new delivery attempt, must NOT clear landing evidence,
-    // and must NOT be rejected in direct mode just because the issue is landed.
-    if (request.attempt_intent === "new") {
+  } else if (!allocatesDeliveryAttempt(stageDef)) {
+    const revisitsNoChangeDelivery =
+      stageDef.logical_task === "issue_land" &&
+      Boolean(
+        sequenceItem?.no_change_evidence ||
+          (isRootTarget && nextDeliveryState.rootNoChangeEvidence),
+      );
+    if (
+      stageDef.logical_task === "issue_land" &&
+      (targetItem?.landed ||
+        (isRootTarget && Boolean(nextDeliveryState.rootLandingEvidence)) ||
+        revisitsNoChangeDelivery)
+    ) {
       throw new Error(
-        `Cannot start a new delivery attempt on non-content-changing stage '${stageDef.id}'.`,
+        `Issue '${targetIssueId}' already has accepted delivery evidence. Modifying a delivered issue requires attempt_intent: 'new'.`,
       );
     }
+
+    if (isLandingStage(stageDef) && targetItem) {
+      targetItem.stage = stageDef.id;
+      if (!nextDeliveryState.sequence?.active_rework_issue_id) {
+        targetItem.status = "pending";
+      }
+    }
+
     const used = targetBudgets.delivery_attempts_used ?? 0;
     attempt = Math.max(1, used);
     deliveryAttempt = used;
   } else {
-    // Content-changing work / ordinary delivery stage
+    // Content-changing work stage
     const isExplicitRework = designated !== null;
     const isActiveRework = Boolean(
       nextDeliveryState.sequence?.active_rework_issue_id,
@@ -412,9 +430,12 @@ export function calculateDeliveryDispatch(
         }
       }
     } else {
-      const revisitsNoChangeDelivery = (
-        stageDef.logical_task === "issue_work" || stageDef.logical_task === "issue_land"
-      ) && (sequenceItem?.no_change_evidence || (isRootTarget && nextDeliveryState.rootNoChangeEvidence));
+      const revisitsNoChangeDelivery =
+        stageDef.logical_task === "issue_work" &&
+        Boolean(
+          sequenceItem?.no_change_evidence ||
+            (isRootTarget && nextDeliveryState.rootNoChangeEvidence),
+        );
       if ((targetItem?.landed || revisitsNoChangeDelivery) && request.attempt_intent !== "new") {
         throw new Error(
           `Issue '${targetIssueId}' already has accepted delivery evidence. Modifying a delivered issue requires attempt_intent: 'new'.`,

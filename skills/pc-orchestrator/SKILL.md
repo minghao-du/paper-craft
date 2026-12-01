@@ -61,7 +61,7 @@ The lifecycle kernel writes the structured Task Input Envelope to
 
 The Task Input Envelope schema contains 7 top-level sections:
 1. `schema_version`: Always `"1.0"`.
-2. `task`: `{ "logical_stage": string, "step_index": int, "attempt": int, "root_issue_id": string, "current_issue_id": string }`.
+2. `task`: `{ "logical_stage": string, "step_index": int, "attempt": int, "root_issue_id": string, "current_issue_id": string }` (`step_index` uniquely identifies every invocation in the run; `attempt` reflects the active issue's current `delivery_attempt` or, on replanning roles, replan count rather than per-stage invocation count).
 3. `provider`: `{ "type": "skill", "target": string, "args": string[] }`.
 4. `environment`: `{ "working_directory": string, "repository": string, "base_branch": string, "branch": string | null, "commit": string | null }`.
 5. `inputs`: `{ "objective": string, "scope": string, "acceptance_criteria": string[], "predecessor_receipts": string[], "parameters": object }`.
@@ -74,7 +74,7 @@ An explicit root takes precedence. Keep it fixed across worktrees, stages, and r
 Use filenames:
 - Task Input Envelope: `<receipt_root>/<step_index>-input.json`
 - Durable Markdown Receipt: `<receipt_root>/<step_index>-<task_name>-issue-<current_issue_id>-try-<attempt>.md`
-Assign a unique, increasing `step_index` to each invocation and retain it on recovery.
+Assign a unique, increasing `step_index` to every invocation in the run and retain it on recovery; `task.attempt` (and `-try-<attempt>` in the receipt filename) reflects the active issue's current `delivery_attempt` (or replan count on replanning roles) rather than per-stage invocation count.
 Use the receipt basename as `dispatch_id`. Rework tasks also identify `original_dispatch_id`.
 The assigned absolute path authorizes the report write. Providers create parent directories as needed.
 Envelopes and receipts remain outside source checkouts and source commits.
@@ -300,7 +300,12 @@ Write a JSON object to an absolute file path using a JSON serializer. Required f
 }
 ```
 
-Optional string arrays `provider.args`, `acceptance_criteria`, and `predecessor_receipts` default to empty lists. Each provider argument occupies one array element and retains its exact contents. Predecessor receipts must be explicitly specified; an empty predecessor list remains empty (`[]`). Explicitly referenced predecessor receipts must exist on disk and be non-empty. Optional `scope` is a string defaulting to `""`. Optional `workdir`, `branch`, `commit`, and `receipt_template` are strings (`workdir` and `receipt_template` non-empty; `branch` and `commit` non-empty strings or `null`). Omitted `branch` and `commit` inherit from runtime context only when `workdir` is omitted or lexically matches the inherited directory; dispatching with a different explicit `workdir` defaults omitted `branch`/`commit` to `null`, and explicit `null` always clears inheritance. The bundled receipt template is used by default. `attempt_intent` accepts `same` (default) or `new`. Optional `rework_issue` designates an existing issue ID for targeted rework after parent acceptance or during delivery. Pass all task parameters in the JSON request (without `receipt_root`, which is CLI-only). Unknown fields and invalid values fail request validation. The kernel supplies issue context and allocates the step index, attempts, budgets and output paths.
+Optional string arrays `provider.args`, `acceptance_criteria`, and `predecessor_receipts` default to empty lists. Each provider argument occupies one array element and retains its exact contents. Predecessor receipts must be explicitly specified; an empty predecessor list remains empty (`[]`). Explicitly referenced predecessor receipts must exist on disk and be non-empty. Optional `scope` is a string defaulting to `""`. Optional `workdir`, `branch`, `commit`, and `receipt_template` are strings (`workdir` and `receipt_template` non-empty; `branch` and `commit` non-empty strings or `null`). Omitted `branch` and `commit` inherit from runtime context only when `workdir` is omitted or lexically matches the inherited directory; dispatching with a different explicit `workdir` defaults omitted `branch`/`commit` to `null`, and explicit `null` always clears inheritance. The bundled receipt template is used by default.
+
+- `attempt_intent` (`same` default, or `new`) controls delivery-attempt budget allocation rather than stage invocation count: omit `attempt_intent` (default `same`) on every non-content-changing role (planning, workspace preparation and cleanup, landing and redelivery, verification, refactoring audit, research recording, finalization, and replanning — including repeat dispatches), on an issue's initial content-changing dispatch (`delivery_attempts_used === 0`), and on same-attempt continuations; pass `new` if and only if starting a subsequent (`attempt >= 2`) content-changing delivery attempt (in-place retry or targeted rework), which consumes one delivery attempt and resets prior accepted delivery evidence for the target issue (non-content-changing roles reject `new`).
+- Optional `rework_issue` designates an existing planned issue ID for item-scoped rework (workspace preparation, content-changing implementation, landing, or item scope replanning); omit `rework_issue` on root-scoped planning, verification, refactoring, research-recording, finalization, and cleanup roles (which reject `rework_issue`).
+
+Pass all task parameters in the JSON request (without `receipt_root`, which is CLI-only). Unknown fields and invalid values fail request validation. The kernel supplies issue context and allocates the step index, attempts, budgets and output paths.
 
 ### Dispatch Recovery
 

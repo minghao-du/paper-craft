@@ -1346,6 +1346,236 @@ describe("F13: verification after landing in direct and decomposed modes", () =>
     expect(res.attempt).toBe(1); // envelope attempt default Math.max(1, 0)
     expect(res.deliveryAttempt).toBe(0); // actual delivery attempt count remains 0
   });
+
+  const f13Workflow: WorkflowDefinition = {
+    ...workflow,
+    stages: [
+      ...workflow.stages,
+      {
+        id: "stage_4_refactor_audit",
+        logical_task: "pipeline_refactor_audit",
+        provider: { type: "skill", target: "pc-pipeline-refactor", args: ["--audit"] },
+      },
+      {
+        id: "stage_4_refactor_execute",
+        logical_task: "pipeline_refactor_execute",
+        provider: { type: "skill", target: "pc-pipeline-refactor", args: ["--execute"] },
+      },
+      {
+        id: "stage_5_redeliver",
+        logical_task: "pipeline_refactor_redeliver",
+        provider: { type: "skill", target: "pc-pr-land", args: [] },
+      },
+      {
+        id: "stage_6_research_record",
+        logical_task: "research_record",
+        provider: { type: "skill", target: "pc-research-state", args: [] },
+      },
+    ],
+  };
+
+  it("rejects attempt_intent: 'new' on every non-content-changing stage", () => {
+    const state = defaultDeliveryState();
+    const nonAllocatingStageIds = [
+      "workspace_prepare",
+      "workspace_cleanup",
+      "stage_1_plan",
+      "stage_2_land",
+      "stage_5_redeliver",
+      "issue_verify",
+      "stage_4_refactor_audit",
+      "stage_6_research_record",
+      "issue_finalize",
+      "scope_replan",
+    ];
+
+    for (const stageId of nonAllocatingStageIds) {
+      const stageDef = f13Workflow.stages.find((s) => s.id === stageId)!;
+      expect(
+        () =>
+          calculateDeliveryDispatch(f13Workflow, state, stageDef, {
+            attempt_intent: "new",
+          }),
+        `Expected stage '${stageId}' to reject attempt_intent: 'new'`,
+      ).toThrow(/Cannot start a new delivery attempt on non-content-changing stage/);
+    }
+  });
+
+  it("never allocates delivery attempts or clears landing evidence for non-allocating stages in direct and decomposed modes", () => {
+    const nonAllocatingToDispatch = [
+      "stage_1_plan",
+      "workspace_prepare",
+      "issue_verify",
+      "stage_4_refactor_audit",
+      "stage_5_redeliver",
+      "stage_6_research_record",
+      "issue_finalize",
+      "workspace_cleanup",
+      "issue_verify",
+    ];
+
+    // Decomposed mode: rootBudgets.delivery_attempts_used starts at 0 and remains 0
+    const decomposedSeq = makeTestDeliverySequence(["1", "2"], 3);
+    decomposedSeq.items[0].landed = true;
+    decomposedSeq.items[0].land_dispatch_id = "d1";
+    decomposedSeq.items[0].land_receipt_path = "/r/d1.json";
+    decomposedSeq.items[1].landed = true;
+    decomposedSeq.items[1].land_dispatch_id = "d2";
+    decomposedSeq.items[1].land_receipt_path = "/r/d2.json";
+    decomposedSeq.completed = true;
+
+    let decomposedState: DeliveryState = {
+      rootIssueId: "0",
+      currentIssueId: "0",
+      rootBudgets: {
+        delivery_attempts_used: 0,
+        delivery_attempts_max: 3,
+        replans_used: 0,
+        replans_max: 2,
+      },
+      rootLandingEvidence: {
+        dispatch_id: "root-land",
+        receipt_path: "/r/root-land.json",
+        delivery_attempt: 1,
+      },
+      sequence: decomposedSeq,
+    };
+
+    for (const stageId of nonAllocatingToDispatch) {
+      const stageDef = f13Workflow.stages.find((s) => s.id === stageId)!;
+      const res = calculateDeliveryDispatch(f13Workflow, decomposedState, stageDef, {
+        attempt_intent: "same",
+      });
+      expect(res.budgets.delivery_attempts_used).toBe(0);
+      expect(res.attempt).toBe(1);
+      expect(res.deliveryAttempt).toBe(0);
+      expect(res.nextDeliveryState.rootLandingEvidence).toEqual(
+        decomposedState.rootLandingEvidence,
+      );
+      expect(res.nextDeliveryState.sequence!.items[0].landed).toBe(true);
+      expect(res.nextDeliveryState.sequence!.items[1].landed).toBe(true);
+      decomposedState = res.nextDeliveryState;
+    }
+
+    // Direct mode: rootBudgets.delivery_attempts_used starts at 1 and remains 1
+    const directSeq = makeTestDeliverySequence(["0"], 3);
+    directSeq.items[0].landed = true;
+    directSeq.items[0].land_dispatch_id = "d0";
+    directSeq.items[0].land_receipt_path = "/r/d0.json";
+    directSeq.completed = false;
+
+    let directState: DeliveryState = {
+      rootIssueId: "0",
+      currentIssueId: "0",
+      rootBudgets: {
+        delivery_attempts_used: 1,
+        delivery_attempts_max: 3,
+        replans_used: 0,
+        replans_max: 2,
+      },
+      rootLandingEvidence: {
+        dispatch_id: "d0",
+        receipt_path: "/r/d0.json",
+        delivery_attempt: 1,
+      },
+      sequence: directSeq,
+    };
+
+    for (const stageId of nonAllocatingToDispatch) {
+      const stageDef = f13Workflow.stages.find((s) => s.id === stageId)!;
+      const res = calculateDeliveryDispatch(f13Workflow, directState, stageDef, {
+        attempt_intent: "same",
+      });
+      expect(res.budgets.delivery_attempts_used).toBe(1);
+      expect(res.attempt).toBe(1);
+      expect(res.deliveryAttempt).toBe(1);
+      expect(res.nextDeliveryState.rootLandingEvidence).toEqual(
+        directState.rootLandingEvidence,
+      );
+      expect(res.nextDeliveryState.sequence!.items[0].landed).toBe(true);
+      directState = res.nextDeliveryState;
+    }
+  });
+
+  it("rejects rework_issue on root-scoped stages while accepting it on item-targetable stages", () => {
+    const seq = makeTestDeliverySequence(["1", "2"], 3);
+    seq.items[0].landed = true;
+    seq.items[0].land_dispatch_id = "d1";
+    seq.items[0].land_receipt_path = "/r/d1.json";
+    seq.current_index = 1;
+
+    const state: DeliveryState = {
+      rootIssueId: "0",
+      currentIssueId: "2",
+      rootBudgets: {
+        delivery_attempts_used: 0,
+        delivery_attempts_max: 3,
+        replans_used: 0,
+        replans_max: 2,
+      },
+      sequence: seq,
+    };
+
+    const rootScopedStages = [
+      "stage_1_plan",
+      "issue_verify",
+      "stage_4_refactor_audit",
+      "stage_4_refactor_execute",
+      "stage_5_redeliver",
+      "stage_6_research_record",
+      "issue_finalize",
+      "workspace_cleanup",
+    ];
+
+    for (const stageId of rootScopedStages) {
+      const stageDef = f13Workflow.stages.find((s) => s.id === stageId)!;
+      expect(
+        () =>
+          calculateDeliveryDispatch(f13Workflow, state, stageDef, {
+            rework_issue: "1",
+          }),
+        `Expected root-scoped stage '${stageId}' to reject rework_issue`,
+      ).toThrow(/Cannot target rework_issue/);
+    }
+
+    const prepRes = calculateDeliveryDispatch(
+      f13Workflow,
+      state,
+      f13Workflow.stages.find((s) => s.id === "workspace_prepare")!,
+      { rework_issue: "1" },
+    );
+    expect(prepRes.currentIssueId).toBe("1");
+    expect(prepRes.budgets.delivery_attempts_used).toBe(1);
+
+    const workRes = calculateDeliveryDispatch(
+      f13Workflow,
+      state,
+      f13Workflow.stages.find((s) => s.id === "stage_2_work")!,
+      { rework_issue: "1", attempt_intent: "new" },
+    );
+    expect(workRes.currentIssueId).toBe("1");
+    expect(workRes.budgets.delivery_attempts_used).toBe(2);
+    expect(workRes.nextDeliveryState.sequence!.active_rework_issue_id).toBe("1");
+
+    const landRes = calculateDeliveryDispatch(
+      f13Workflow,
+      workRes.nextDeliveryState,
+      f13Workflow.stages.find((s) => s.id === "stage_2_land")!,
+      { rework_issue: "1" },
+    );
+    expect(landRes.currentIssueId).toBe("1");
+    expect(landRes.budgets.delivery_attempts_used).toBe(2);
+    expect(landRes.nextDeliveryState.sequence!.items[0].stage).toBe("stage_2_land");
+
+    const replanRes = calculateDeliveryDispatch(
+      f13Workflow,
+      state,
+      f13Workflow.stages.find((s) => s.id === "scope_replan")!,
+      { rework_issue: "1", originating_stage: "stage_2_work" },
+    );
+    expect(replanRes.currentIssueId).toBe("1");
+    expect(replanRes.nextDeliveryState.sequence!.items[0].budgets.replans_used).toBe(1);
+  });
 });
 
 describe("F14: child sequence budget inheritance", () => {

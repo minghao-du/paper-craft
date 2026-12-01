@@ -111,7 +111,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       expect(first.launch_granted).toBe(true);
       const statePath = getStateFilePath(env.dir);
       const firstState = fs.readFileSync(statePath, 'utf8');
-      expect(JSON.parse(firstState).budgets.delivery_attempts_used).toBe(1);
+      expect(JSON.parse(firstState).budgets.delivery_attempts_used).toBe(0);
 
       const replay = dispatchTask({
         ...request,
@@ -325,7 +325,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       });
 
       const state2 = loadRun<{ budgets: Record<string, unknown> }>(env.dir);
-      expect(state2.budgets.delivery_attempts_used).toBe(1);
+      expect(state2.budgets.delivery_attempts_used).toBe(0);
 
       fs.writeFileSync(p1.receipt_path, '# Plan\n');
       completeDispatch({
@@ -348,7 +348,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       });
 
       const state3 = loadRun<{ budgets: Record<string, unknown> }>(env.dir);
-      expect(state3.budgets.delivery_attempts_used).toBe(1);
+      expect(state3.budgets.delivery_attempts_used).toBe(0);
     } finally {
       env.cleanup();
     }

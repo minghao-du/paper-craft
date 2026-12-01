@@ -29,6 +29,7 @@ import {
 } from '../src/workflow-policy/index.js';
 import {
   allocatesDeliveryAttempt,
+  allowsReworkIssue,
   invalidatesLanding,
   invalidatesVerification,
   isAuxiliaryStage,
@@ -884,6 +885,7 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
     expect(isVerificationStage(conflictingVerify)).toBe(true);
     expect(isContentChangingStage(conflictingVerify)).toBe(false);
     expect(allocatesDeliveryAttempt(conflictingVerify)).toBe(false);
+    expect(allowsReworkIssue(conflictingVerify)).toBe(false);
     expect(invalidatesLanding(conflictingVerify)).toBe(false);
     expect(invalidatesVerification(conflictingVerify)).toBe(false);
     expect(isEvidenceSensitiveStage(conflictingVerify)).toBe(true);
@@ -893,6 +895,7 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
     expect(isVerificationStage(conflictingWork)).toBe(false);
     expect(isContentChangingStage(conflictingWork)).toBe(true);
     expect(allocatesDeliveryAttempt(conflictingWork)).toBe(true);
+    expect(allowsReworkIssue(conflictingWork)).toBe(true);
     expect(invalidatesLanding(conflictingWork)).toBe(true);
     expect(invalidatesVerification(conflictingWork)).toBe(true);
     expect(isEvidenceSensitiveStage(conflictingWork)).toBe(false);
@@ -901,18 +904,26 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
     const customImpl = resolveCanonicalStage(renamedWf, 'stage_1_plan');
     expect(isInitialPlanStage(customImpl)).toBe(false);
     expect(isContentChangingStage(customImpl)).toBe(true);
+    expect(allowsReworkIssue(customImpl)).toBe(true);
     expect(isEvidenceSensitiveStage(customImpl)).toBe(false);
 
     // Renamed built-in roles retain full semantics and evidence sensitivity
     expect(isAuxiliaryStage(resolveCanonicalStage(renamedWf, 'custom_prep'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_prep'))).toBe(true);
     expect(isInitialPlanStage(resolveCanonicalStage(renamedWf, 'custom_plan'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_plan'))).toBe(false);
     expect(isLandingStage(resolveCanonicalStage(renamedWf, 'custom_land'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_land'))).toBe(true);
     expect(isFinalizationStage(resolveCanonicalStage(renamedWf, 'custom_finalize'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_finalize'))).toBe(false);
     expect(isCleanupStage(resolveCanonicalStage(renamedWf, 'custom_cleanup'))).toBe(true);
     expect(isAuxiliaryStage(resolveCanonicalStage(renamedWf, 'custom_cleanup'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_cleanup'))).toBe(false);
     expect(isResearchRecordStage(resolveCanonicalStage(renamedWf, 'custom_research'))).toBe(true);
     expect(isContentChangingStage(resolveCanonicalStage(renamedWf, 'custom_research'))).toBe(false);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_research'))).toBe(false);
     expect(isReplanStage(resolveCanonicalStage(renamedWf, 'custom_replan'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_replan'))).toBe(true);
 
     // Provider override on renamed verification stage (stage_2_work / issue_verify) is rejected
     expect(() =>

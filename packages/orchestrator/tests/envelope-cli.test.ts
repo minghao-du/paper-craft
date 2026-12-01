@@ -446,7 +446,17 @@ describe('Stage-Provider Decoupling Core Features', () => {
 
     // The task structure, environment structure, contract structure and schema version are invariant
     expect(env1.schema_version).toBe(env2.schema_version);
-    expect(env1.budgets).toEqual(env2.budgets);
+    expect(Object.keys(env1.budgets)).toEqual(Object.keys(env2.budgets));
+    expect(env1.budgets).toEqual({
+      delivery_attempts_used: 0,
+      delivery_attempts_max: 3,
+      replans_used: 0,
+      replans_max: 2,
+    });
+    expect(env2.budgets).toEqual({
+      ...env1.budgets,
+      delivery_attempts_used: 1,
+    });
     expect(Object.keys(env1)).toEqual(Object.keys(env2));
   }, 20000);
 });
