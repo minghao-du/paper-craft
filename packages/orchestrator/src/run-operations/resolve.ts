@@ -361,6 +361,7 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
         landingId,
       ),
     });
+    canonicalNextStage = deliveryResult.nextStage;
     nextDeliveryState = deliveryResult.nextDeliveryState;
   }
 

@@ -42,14 +42,32 @@ it("keeps a defective tree finalization open until the same worker supplies evid
       plan_dispatch_id: plan.dispatch_id, next_stage: "stage_2_work",
     });
     const work = dispatch("stage_2_work");
-    const head = "a".repeat(40);
+    const baseline = "a".repeat(40);
     settle(work, {
-      commit: head, no_change_base: head, quality_gates: "passed",
+      commit: baseline, no_change_base: baseline, quality_gates: "passed",
       self_review: "completed", external_compute: "none",
     });
     resolveDecision({
       receipt_root, decision: "continue", reason: "Acceptance confirmed on the unchanged baseline.",
       no_change_dispatch_id: work.dispatch_id,
+    });
+    const audit = dispatch("stage_4_refactor_audit");
+    settle(audit, { outcome: "plan_ready" });
+    resolveDecision({ receipt_root, decision: "wait_user", reason: "Pipeline audit proposed a move." });
+    resolveDecision({
+      receipt_root, decision: "continue", next_stage: "stage_4_refactor_execute",
+      reason: "User approved the proposed move.",
+    });
+    settle(dispatch("stage_4_refactor_execute"), { outcome: "completed", changedFiles: ["workflow/scripts/job.py"] });
+    resolveDecision({
+      receipt_root, decision: "continue", next_stage: "stage_5_redeliver",
+      reason: "Pipeline operability checks passed.",
+    });
+    const head = "b".repeat(40);
+    settle(dispatch("stage_5_redeliver"), { outcome: "landed", merged: true, mergedCommit: head });
+    resolveDecision({
+      receipt_root, decision: "continue", next_stage: "stage_3_verify",
+      reason: "Verify the root with the merged refactor.",
     });
     const verification = dispatch("stage_3_verify");
     settle(verification, { outcome: "verified", evaluatedHead: head });

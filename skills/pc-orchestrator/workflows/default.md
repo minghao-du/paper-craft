@@ -1,14 +1,14 @@
 # Default Issue Delivery Workflow
 
 - **Workflow Name**: default
-- **Version**: 1.0.0
+- **Version**: 1.1.0
 - **Initial Stage**: stage_1_plan
-- **Target**: Coordinate end-to-end issue delivery from planning through implementation, landing, verification, refactoring, and state recording.
+- **Target**: Coordinate end-to-end issue delivery from planning through implementation, landing, pipeline refactoring, integrated verification, and state recording.
 - **Workflow Definition**: Defined in [default.json](default.json).
 
-This document provides natural-language documentation for the lifecycle stages, environment bindings, routing rules, and acceptance gates declared in `default.json`.
+Follow the run's workflow snapshot when resuming. The stages below describe the default snapshot that declares `delivery_complete_stage: stage_4_refactor_audit`.
 
----
+For earlier default snapshots without that field, complete the sequence with `stage_3_verify` first. Select it explicitly on the final landing. Accepted zero-diff work selects it automatically. After verification passes, select the audit. Audit `no_change` or a declined plan leads to research recording. If refactoring lands, repeat root verification on the updated HEAD, then proceed to research recording when it passes.
 
 ---
 
@@ -23,7 +23,7 @@ Environment preparation and cleanup are defined as decoupled logical tasks (`wor
 | `issue_work` | Prepared isolated feature worktree | Fresh or existing feature worktree for `current_issue_id` |
 | `issue_land` | Same feature worktree | Retain verified worktree and latest delivered SHA |
 | `issue_verify` | Prepared detached worktree | Detached worktree pinned to integrated base commit |
-| `pipeline_refactor_audit` | Integrated checkout environment | Accepted integrated environment |
+| `pipeline_refactor_audit` | Integrated checkout | Checked-out integrated base HEAD with accepted delivery evidence |
 | `pipeline_refactor_execute` | Fresh refactor feature worktree | Prepared branch/worktree from current integrated base |
 | `pipeline_refactor_redeliver` | Same refactor worktree | Retain refactor worktree with latest delivered SHA |
 | `research_record` | Validated persistent checkout | Persistent checkout plus fixed shared research entry |
@@ -110,7 +110,7 @@ Deliver the `current_issue_id` through the implementation stage and, when there 
 - **Routing**:
   - **Incomplete work**: When `complete` returns `continue_same_dispatch`, follow the [continuation and recovery procedure](../SKILL.md#same-conversation-continuation-for-incomplete-evidence).
   - `succeeded` with a deliverable diff: Transition to `stage_2_land`, passing the implementation receipt to the landing provider. A single delivery attempt covers work and landing.
-  - `succeeded` with `result.no_change_base`: Review the current issue and attempt's work receipt, including the resolved target baseline SHA, empty PR diff evidence from the clean worktree, and passing evidence for each issue acceptance criterion. Check that the acceptance evidence applies to the target baseline. If it does, record the Git and acceptance rationale with `resolve --decision continue --no-change-dispatch-id "<work_dispatch_id>" --reason "<rationale>"`. The lifecycle records the no-change delivery and selects the next pending item or root verification. If the evidence is insufficient, route back to `stage_2_work` with a new attempt and the missing evidence. When an older receipt reports zero diff but lacks the baseline SHA, dispatch work to verify the comparison and complete the evidence. Reuse valid computation results from the predecessor receipt. The Orchestrator makes this decision using the work receipt. It applies equally to direct delivery, decomposed delivery, and targeted rework.
+  - `succeeded` with `result.no_change_base`: Review the current issue and attempt's work receipt, including the resolved target baseline SHA, empty PR diff evidence from the clean worktree, and passing evidence for each issue acceptance criterion. Check that the acceptance evidence applies to the target baseline. If it does, record the Git and acceptance rationale with `resolve --decision continue --no-change-dispatch-id "<work_dispatch_id>" --reason "<rationale>"`. The lifecycle records the no-change delivery and selects the next pending item, the configured initial completion stage, or root verification after targeted rework. If the evidence is insufficient, route back to `stage_2_work` with a new attempt and the missing evidence. When an older receipt reports zero diff but lacks the baseline SHA, dispatch work to verify the comparison and complete the evidence. Reuse valid computation results from the predecessor receipt. The Orchestrator makes this decision using the work receipt. It applies equally to direct delivery, decomposed delivery, and targeted rework.
   - `failed` or `rework_needed`: Execution stops and stays on `current_issue_id`. The orchestrator may explicitly initiate the next attempt for this issue via a new `dispatch` request with `attempt_intent: "new"`, which consumes only that issue's independent delivery budget. Other issues in the delivery sequence are unaffected, and previous attempt history is preserved without zeroing.
 
 ### Stage 2.2 — Landing and Merge (`stage_2_land`)
@@ -131,7 +131,7 @@ Deliver the `current_issue_id` through the implementation stage and, when there 
 - **Inputs**: Implementation receipt with verified worktree and SHA. Pass issue association references without automatic closing keywords. Parent tasklists are updated after acceptance, not landing.
 - **Expected Result**: Native `result.outcome`, `merged`, and, for `landed`, `mergedCommit`. The provider validates and uses predecessor worktree and SHA.
 - **Routing**:
-  - `landed` with verified merge evidence: Record merge evidence. For a child issue, advance directly to the next child issue in the ordered delivery sequence (`stage_2_work`), without child-level independent verification or finalization. Child issues with a deliverable diff rely on merge evidence for sequence progression; final closure verification is unified at root finalization. If children remain in the delivery sequence, pass the predecessor receipts to the next child’s `stage_2_work` and follow its delivery routing. Once all sequence items have accepted delivery evidence, transition to `stage_3_verify` with the parent root objective and all delivery receipts.
+  - `landed` with verified merge evidence: Record merge evidence. For a child issue, advance directly to the next child issue in the ordered delivery sequence (`stage_2_work`), without child-level independent verification or finalization. Child issues with a deliverable diff rely on merge evidence for sequence progression; final closure verification is unified at root finalization. If children remain in the delivery sequence, pass the predecessor receipts to the next child’s `stage_2_work` and follow its delivery routing. On the last initial landing, add `--complete-sequence` to the landing acceptance decision and omit `--next-stage`. This returns scope to the root and selects the snapshot’s `delivery_complete_stage` (`stage_4_refactor_audit`). The same gate applies when the last item instead has accepted no-change evidence. Carry the root objective and all delivery receipts forward.
   - `rework_needed` or `failed`: Execution stays on `current_issue_id`. Routes to a fresh `stage_2_work` execution with `attempt_intent="new"`, consuming one delivery attempt from that issue's independent budget (maximum 3 delivery attempts per issue). Switching targets, run recovery, and post-merge repairs never zero consumed attempts. When budget is exhausted, further attempts are blocked.
   - `blocked`: Execution status `blocked` when prerequisites prevent landing; halt to Blocker Decision Board.
 
@@ -139,36 +139,11 @@ Accept a landing for `landed` with verified merge evidence.
 
 ---
 
-## Stage 3 — Integrated Acceptance Verification (`stage_3_verify`)
-
-- **Stage ID**: `stage_3_verify`
-- **Logical Task**: `issue_verify`
-- **Default Provider**:
-  ```json
-  {
-    "provider": {
-      "type": "skill",
-      "target": "pc-issue-verify",
-      "args": []
-    }
-  }
-  ```
-- **Entry Gate**: All planned children have accepted delivery evidence, or the root was delivered directly. Individual child completion does not establish parent acceptance.
-- **Objective**: Verify every original parent requirement and acceptance threshold against the integrated HEAD and combined artifacts. Check that the delivered children collectively fulfill the parent, including cross-child integration; child receipts support this verification but do not replace it.
-- **Environment**: Isolated detached worktree pinned to the integrated base commit prepared by `workspace_prepare`.
-- **Inputs**: Parent objective, acceptance criteria, delivery receipt paths. Supply execution directory and expected SHA; the verifier validates and records them before checks. Pass both merge receipts and accepted no-change work receipts as delivery evidence for the integrated tree. Carry the accepted no-change baseline and receipt as issue and workspace ownership evidence into finalization and cleanup inventory reconciliation.
-- **Expected Result**: Native `result.outcome` and `evaluatedHead`.
-- **Routing**:
-  - `verified`: Every original parent acceptance criterion has passing evidence for that integrated HEAD; transition to `stage_4_refactor_audit`. Missing evidence or unmet criteria keep parent acceptance incomplete, even when all children are closed.
-  - `rework_needed`: When parent acceptance identifies defects attributable to an existing issue, the orchestrator designates that issue for targeted rework via a new `dispatch` request with `rework_issue` set to that issue ID and `attempt_intent: "new"`. Targeted rework reuses the target issue's work/land loop and its own independent delivery budget, retaining previous attempt history without zeroing. Once the reworked issue obtains accepted delivery evidence and sequence completion restores active scope to `root_issue_id`, targeted rework ends and `stage_3_verify` is dispatched in normal root scope against the updated integrated HEAD; other delivered issues are not re-executed, their budgets and records remain untouched, and sequence order is preserved. Gaps that cannot be attributed to an existing issue must be routed to replanning (`scope_replan`); the kernel rejects unattributable rework targets rather than guessing attribution or replacing the plan.
-
----
-
-## Stage 4 — Pipeline Reorganization
+## Stage 3 — Pipeline Reorganization
 
 Organize touched pipeline files under scientific invariance with a human steering gate on proposed structural changes.
 
-### Stage 4.1 — Pipeline Refactoring Audit & Plan (`stage_4_refactor_audit`)
+### Stage 3.1 — Pipeline Refactoring Audit & Plan (`stage_4_refactor_audit`)
 - **Stage ID**: `stage_4_refactor_audit`
 - **Logical Task**: `pipeline_refactor_audit`
 - **Default Provider**:
@@ -183,19 +158,20 @@ Organize touched pipeline files under scientific invariance with a human steerin
     }
   }
   ```
+- **Entry Gate**: All planned items have accepted delivery evidence (verified merge or accepted zero-diff work), and scope has returned to the root.
 - **Objective**: Audit touched pipeline scope and generate the migration ledger without modifying code or filesystem structures.
-- **Environment**: Accepted integrated checkout environment.
-- **Inputs**: Touched pipeline scope, target pipeline path, and migration ledger template.
+- **Environment**: Integrated checkout at the base HEAD that contains the accepted deliveries.
+- **Inputs**: Root objective, all accepted delivery receipts, integrated base HEAD, touched pipeline scope, target pipeline path, and migration ledger template. Use the work receipts and baseline for zero-diff items.
 - **Expected Result**: Native `result.outcome` (`plan_ready`, `no_change`, or `out_of_scope`). For `plan_ready`, include `ledgerPath` and a concise summary of proposed path mappings and rewiring in `result`.
 - **Routing**:
-  - `no_change` with verification evidence: Layout already conforms; transition to `stage_6_research_record`.
-  - `plan_ready`: Present the refactoring plan (Migration Ledger summary and path) to the human user via Decision Board for confirmation before proceeding.
+  - `no_change` with audit evidence: Select `stage_3_verify` against the audited integrated HEAD. For deliveries with no touched pipeline scope, record the delivery evidence that established the empty scope.
+  - `plan_ready`: Record `resolve --decision wait_user` and present the migration ledger summary and path for user confirmation.
     - If approved: Dispatch `stage_4_refactor_execute` with the approved ledger receipt.
-    - If skipped/rejected: Skip pipeline reorganization and transition to `stage_6_research_record`.
+    - If skipped/rejected: Record the decision and select `stage_3_verify` against the audited integrated HEAD.
     - If scope adjustments requested: Dispatch replan or adjust scope.
   - `out_of_scope`: Route to `scope_replan`. Require rationale, affected objectives, and partial-change state in receipt.
 
-### Stage 4.2 — Pipeline Refactoring Execution (`stage_4_refactor_execute`)
+### Stage 3.2 — Pipeline Refactoring Execution (`stage_4_refactor_execute`)
 - **Stage ID**: `stage_4_refactor_execute`
 - **Logical Task**: `pipeline_refactor_execute`
 - **Default Provider**:
@@ -220,7 +196,7 @@ Organize touched pipeline files under scientific invariance with a human steerin
 
 ---
 
-## Stage 5 — Re-delivery of Pipeline Changes (`stage_5_redeliver`)
+## Stage 4 — Re-delivery of Pipeline Changes (`stage_5_redeliver`)
 
 - **Stage ID**: `stage_5_redeliver`
 - **Logical Task**: `pipeline_refactor_redeliver`
@@ -240,7 +216,32 @@ Organize touched pipeline files under scientific invariance with a human steerin
 - **Expected Result**: Native `result.outcome` of `landed` with `mergedCommit`.
 - **Routing**:
   - Apply Stage 2 landing gates and rework limit (max 3 delivery attempts). Use a fresh refactor specialist for structural repairs. Logic changes require replanning.
-  - `landed`: Reverify the root criteria against the new integrated HEAD before transitioning to `stage_6_research_record`.
+  - `landed`: Use `resolve --decision continue --next-stage stage_3_verify` in root scope. Pin its workspace to the integrated HEAD that includes the refactor merge and pass the merged commit and re-delivery receipt alongside the previously accepted delivery evidence.
+
+---
+
+## Stage 5 — Integrated Acceptance Verification (`stage_3_verify`)
+
+- **Stage ID**: `stage_3_verify`
+- **Logical Task**: `issue_verify`
+- **Default Provider**:
+  ```json
+  {
+    "provider": {
+      "type": "skill",
+      "target": "pc-issue-verify",
+      "args": []
+    }
+  }
+  ```
+- **Entry Gate**: All planned items have accepted delivery evidence. The pipeline audit found no applicable changes, the user declined the plan, or the approved refactor landed.
+- **Objective**: Verify every original parent requirement and acceptance threshold against the final integrated HEAD and combined artifacts. Check that the delivered children collectively fulfill the parent, including cross-child integration; child receipts support this verification but do not replace it.
+- **Environment**: Isolated detached worktree pinned to the integrated base commit prepared by `workspace_prepare`.
+- **Inputs**: Parent objective, acceptance criteria, accepted delivery and audit receipts, and refactor execution and re-delivery receipts when applicable. Supply execution directory and expected SHA; the verifier validates and records them before checks. Pass both merge receipts and accepted no-change work receipts as delivery evidence for the integrated tree. Carry the accepted no-change baseline and receipt as issue and workspace ownership evidence into finalization and cleanup inventory reconciliation.
+- **Expected Result**: Native `result.outcome` and `evaluatedHead`.
+- **Routing**:
+  - `verified`: Every original parent acceptance criterion has passing evidence for that integrated HEAD; transition to `stage_6_research_record`. Missing evidence or unmet criteria keep parent acceptance incomplete, even when all children are closed.
+  - `rework_needed`: When parent acceptance identifies defects attributable to an existing issue, the orchestrator designates that issue for targeted rework via a new `dispatch` request with `rework_issue` set to that issue ID and `attempt_intent: "new"`. Targeted rework reuses the target issue's work/land loop and its own independent delivery budget, retaining previous attempt history without zeroing. Accept the reworked issue’s delivery and restore root scope. Compare the repair’s integrated changes with the previous audit and approval scope, including pipeline layout, entry points, and path mappings. When the repair affects that scope, select `stage_4_refactor_audit` with a rationale and repeat the audit and any approval and delivery it requires. Otherwise select `stage_3_verify` against the resulting integrated HEAD. For a rework landing, combine `--complete-sequence` with the explicit `--next-stage` in the landing acceptance decision. Accepted zero-diff rework selects root verification automatically. If separately evidenced changes affect the audit scope, select the audit in a subsequent `resolve` before verification. Reuse the other accepted delivery receipts. Gaps that cannot be attributed to an existing issue must be routed to replanning (`scope_replan`); the kernel rejects unattributable rework targets rather than guessing attribution or replacing the plan.
 
 ---
 

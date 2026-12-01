@@ -1,10 +1,11 @@
 {
   "name": "default",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "initial_stage": "stage_1_plan",
   "completion_policy": "issue_delivery",
   "target": "End-to-end issue delivery lifecycle",
-  "description": "Default issue delivery workflow coordinating workspace preparation, planning, implementation with self-review, landing, verification, refactoring, research recording, finalization, and cleanup.\n",
+  "description": "Default issue delivery workflow coordinating workspace preparation, planning, implementation with self-review, landing, pipeline refactoring, integrated verification, research recording, finalization, and cleanup.\n",
+  "delivery_complete_stage": "stage_4_refactor_audit",
   "stages": [
     {
       "id": "workspace_prepare",
@@ -52,20 +53,9 @@
       "description": "Review, verify pre-merge checks, and land (merge) implementation changes into base branch.\n"
     },
     {
-      "id": "stage_3_verify",
-      "logical_task": "issue_verify",
-      "name": "Stage 3 — Integrated Acceptance Verification",
-      "provider": {
-        "type": "skill",
-        "target": "pc-issue-verify",
-        "args": []
-      },
-      "description": "Verify every original parent requirement and acceptance threshold against the integrated HEAD and combined delivery artifacts.\n"
-    },
-    {
       "id": "stage_4_refactor_audit",
       "logical_task": "pipeline_refactor_audit",
-      "name": "Stage 4.1 — Pipeline Refactoring Audit & Plan",
+      "name": "Stage 3.1 — Pipeline Refactoring Audit & Plan",
       "provider": {
         "type": "skill",
         "target": "pc-pipeline-refactor",
@@ -78,7 +68,7 @@
     {
       "id": "stage_4_refactor_execute",
       "logical_task": "pipeline_refactor_execute",
-      "name": "Stage 4.2 — Pipeline Refactoring Execution",
+      "name": "Stage 3.2 — Pipeline Refactoring Execution",
       "provider": {
         "type": "skill",
         "target": "pc-pipeline-refactor",
@@ -91,13 +81,24 @@
     {
       "id": "stage_5_redeliver",
       "logical_task": "pipeline_refactor_redeliver",
-      "name": "Stage 5 — Re-delivery of Pipeline Changes",
+      "name": "Stage 4 — Re-delivery of Pipeline Changes",
       "provider": {
         "type": "skill",
         "target": "pc-pr-land",
         "args": []
       },
       "description": "Deliver and merge refactored pipeline files.\n"
+    },
+    {
+      "id": "stage_3_verify",
+      "logical_task": "issue_verify",
+      "name": "Stage 5 — Integrated Acceptance Verification",
+      "provider": {
+        "type": "skill",
+        "target": "pc-issue-verify",
+        "args": []
+      },
+      "description": "Verify every original parent requirement and acceptance threshold against the final integrated HEAD after pipeline audit and any approved refactor delivery, using all delivery artifacts.\n"
     },
     {
       "id": "stage_6_research_record",

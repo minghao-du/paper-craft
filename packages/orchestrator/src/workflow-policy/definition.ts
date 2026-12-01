@@ -9,6 +9,8 @@ import {
   BUILTIN_AUXILIARY_ROLES,
   BUILTIN_NON_AUXILIARY_NON_REPLAN_ROLES,
   BUILTIN_REPLAN_ROLES,
+  isAuxiliaryStage,
+  resolveCanonicalStage,
 } from "./stage.js";
 
 export { resolveCanonicalStage } from "./stage.js";
@@ -325,6 +327,23 @@ function validateWorkflow(
 
   // Cross-reference checks for stage references
   const stageList = wf.stages as Array<Record<string, unknown>>;
+
+  if (wf.delivery_complete_stage !== undefined) {
+    if (wf.completion_policy !== "issue_delivery") {
+      throw new Error("Workflow 'delivery_complete_stage' requires the issue_delivery completion policy.");
+    }
+    if (typeof wf.delivery_complete_stage !== "string" || !wf.delivery_complete_stage.trim()) {
+      throw new Error("Workflow 'delivery_complete_stage' must be a non-empty stage reference.");
+    }
+    const stage = resolveCanonicalStage(
+      wf as unknown as WorkflowDefinition,
+      wf.delivery_complete_stage,
+    );
+    if (isAuxiliaryStage(stage)) {
+      throw new Error("Workflow 'delivery_complete_stage' must select a non-auxiliary stage.");
+    }
+    wf.delivery_complete_stage = stage.id;
+  }
 
   for (const rawStage of stageList) {
     const stageId = rawStage.id as string;

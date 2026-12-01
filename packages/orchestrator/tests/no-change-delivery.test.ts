@@ -6,8 +6,10 @@ import {
   dispatchTask,
   initWorkflow,
   inspectState,
+  loadEnvelope,
   resolveDecision,
 } from "../src/run-operations/index.js";
+import { loadAndValidateWorkflow } from "../src/workflow-policy/index.js";
 import { createTestDir, runLifecycleKernelCli } from "./helpers.js";
 
 const workResult = {
@@ -18,27 +20,42 @@ const workResult = {
 };
 const baseline = "b".repeat(40);
 
-it("records direct zero-diff delivery after rework, replays without moving the run, and still requires root acceptance", () => {
+function startDelivery(receipt_root: string) {
+  function start(stage: string, request_id: string, attempt_intent?: "new") {
+    return dispatchTask({
+      receipt_root, stage, request_id, objective: "Deliver issue 100",
+      workdir: receipt_root, attempt_intent,
+    });
+  }
+
+  function settle(task: ReturnType<typeof start>, result: Record<string, unknown>) {
+    fs.writeFileSync(task.receipt_path, "# Verified task receipt\n");
+    completeDispatch({
+      receipt_root,
+      dispatch_id: task.dispatch_id,
+      report: { execution_status: "succeeded", result, receipt_path: task.receipt_path, summary: "Verified result" },
+    });
+  }
+  return { start, settle };
+}
+
+it.each([
+  { label: "current default", initialStage: "stage_4_refactor_audit" },
+  { label: "older snapshot", initialStage: "stage_3_verify" },
+])("routes zero-diff delivery and preserves retry and rework behavior for the $label", ({ initialStage }) => {
   const env = createTestDir("pc-no-change-direct-");
   const receipt_root = env.dir;
   try {
-    initWorkflow({ receipt_root, root_issue: "100" });
-
-    function start(stage: string, request_id: string, attempt_intent?: "new") {
-      return dispatchTask({
-        receipt_root, stage, request_id, objective: "Deliver issue 100",
-        workdir: env.dir, attempt_intent,
-      });
+    let workflowPath: string | undefined;
+    if (initialStage === "stage_3_verify") {
+      const workflow = loadAndValidateWorkflow();
+      delete workflow.delivery_complete_stage;
+      workflow.version = "1.0.0";
+      workflowPath = path.join(receipt_root, "legacy-workflow.json");
+      fs.writeFileSync(workflowPath, JSON.stringify(workflow));
     }
-
-    function settle(task: ReturnType<typeof start>, result: Record<string, unknown>) {
-      fs.writeFileSync(task.receipt_path, "# Verified task receipt\n");
-      completeDispatch({
-        receipt_root,
-        dispatch_id: task.dispatch_id,
-        report: { execution_status: "succeeded", result, receipt_path: task.receipt_path, summary: "Verified result" },
-      });
-    }
+    initWorkflow({ receipt_root, root_issue: "100", workflow: workflowPath });
+    const { start, settle } = startDelivery(receipt_root);
 
     const plan = start("stage_1_plan", "plan");
     settle(plan, { outcome: "direct" });
@@ -68,7 +85,7 @@ it("records direct zero-diff delivery after rework, replays without moving the r
     ]);
     expect(cli.status, cli.stderr).toBe(0);
     const record = JSON.parse(cli.stdout);
-    expect(record).toMatchObject({ next_stage: "stage_3_verify", no_change_base: baseline });
+    expect(record).toMatchObject({ next_stage: initialStage, no_change_base: baseline });
     const statePath = path.join(receipt_root, "state.json");
     const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
     expect(state.delivery_sequence).toMatchObject({
@@ -86,6 +103,15 @@ it("records direct zero-diff delivery after rework, replays without moving the r
     expect(() => resolveDecision({ receipt_root, decision: "finish", reason: "Finish" }))
       .toThrow(/root-level acceptance evidence/);
 
+    if (initialStage === "stage_4_refactor_audit") {
+      expect(() => start("stage_3_verify", "premature-verify")).toThrow(/selected next_stage 'stage_4_refactor_audit'/);
+      const audit = start(initialStage, "audit");
+      settle(audit, { outcome: "no_change" });
+      resolveDecision({
+        receipt_root, decision: "continue", next_stage: "stage_3_verify",
+        reason: "Pipeline audit found no applicable changes.",
+      });
+    }
     const verify = start("stage_3_verify", "verify");
     const beforeReplay = fs.readFileSync(statePath, "utf8");
     expect(resolveDecision(accept)).toEqual(record);
@@ -126,6 +152,49 @@ it("records direct zero-diff delivery after rework, replays without moving the r
     expect(stale.finish_check.reasons).toEqual([
       expect.stringContaining("repeat verification is required"),
     ]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+it("routes a mixed delivery sequence from its final landing to the root audit", () => {
+  const env = createTestDir("pc-delivery-audit-");
+  const receipt_root = env.dir;
+  try {
+    initWorkflow({ receipt_root, root_issue: "100" });
+    const { start, settle } = startDelivery(receipt_root);
+    const plan = start("stage_1_plan", "plan");
+    settle(plan, {
+      outcome: "decomposed",
+      plan: { tasks: [{ number: 101, blockedBy: [] }, { number: 102, blockedBy: [101] }] },
+    });
+    resolveDecision({
+      receipt_root, decision: "continue", reason: "Accepted child sequence",
+      plan_dispatch_id: plan.dispatch_id, next_stage: "stage_2_work",
+    });
+
+    const zeroDiffWork = start("stage_2_work", "first-child-work");
+    settle(zeroDiffWork, { ...workResult, no_change_base: baseline });
+    expect(resolveDecision({
+      receipt_root, decision: "continue", reason: "The first child is satisfied on the baseline.",
+      no_change_dispatch_id: zeroDiffWork.dispatch_id,
+    })).toMatchObject({ current_issue: "102", next_stage: "stage_2_work" });
+
+    const work = start("stage_2_work", "second-child-work");
+    settle(work, workResult);
+    const land = start("stage_2_land", "second-child-land");
+    settle(land, { outcome: "landed", merged: true, mergedCommit: "c".repeat(40) });
+    const cli = runLifecycleKernelCli([
+      "resolve", "--receipt-root", receipt_root, "--decision", "continue",
+      "--mark-landed", "102", "--landing-dispatch-id", land.dispatch_id,
+      "--complete-sequence", "--reason", "Both children have accepted delivery evidence.",
+    ]);
+    expect(cli.status, cli.stderr).toBe(0);
+    expect(JSON.parse(cli.stdout)).toMatchObject({
+      complete_sequence: true, next_stage: "stage_4_refactor_audit",
+    });
+    const audit = start("stage_4_refactor_audit", "audit");
+    expect(loadEnvelope(audit.envelope_path).task.current_issue_id).toBe("100");
   } finally {
     env.cleanup();
   }

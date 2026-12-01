@@ -691,6 +691,7 @@ export function applyDeliveryDecision(
     const next = structuredClone(deliveryState);
     const issueId = next.currentIssueId;
     const sequence = next.sequence;
+    const rework = Boolean(sequence?.active_rework_issue_id);
     const item = sequence?.items.find((entry) => String(entry.issue_id) === issueId);
     if (!sequence || (sequence.active_rework_issue_id
       ? sequence.active_rework_issue_id !== issueId
@@ -722,13 +723,16 @@ export function applyDeliveryDecision(
 
     if (sequence.active_rework_issue_id) sequence.active_rework_issue_id = null;
     const nextItem = sequence.items.find((entry) => !entry.landed && !entry.no_change_evidence);
+    const verifyOnCompletion = rework || !workflow.delivery_complete_stage;
     return applyDeliveryDecision({
       ...params,
       deliveryState: next,
       decision: {
         kind: "update_delivery",
         currentIssueId: nextItem?.issue_id ?? next.rootIssueId,
-        nextStage: nextItem ? "issue_work" : "issue_verify",
+        nextStage: nextItem ? "issue_work"
+          : verifyOnCompletion ? "issue_verify"
+          : undefined,
         completeSequence: !nextItem,
       },
     });
@@ -741,6 +745,7 @@ export function applyDeliveryDecision(
     ).trim();
     const nextDeliveryState: DeliveryState = structuredClone(deliveryState);
     const sequence = nextDeliveryState.sequence;
+    let nextStage = decision.nextStage;
 
     // 1. Validate sequence cursor if sequence exists and is unfinished (F18)
     if (sequence && !sequence.completed) {
@@ -893,13 +898,16 @@ export function applyDeliveryDecision(
         validateItemDelivery(workflow, completedStages, item);
       }
 
+      if (!sequence.completed && !deliveryState.sequence?.active_rework_issue_id) {
+        nextStage ??= workflow.delivery_complete_stage;
+      }
       sequence.completed = true;
       currentIssueId = rootIssueId;
     }
 
     // 5. Next stage resolution
-    const resolvedNextStage = decision.nextStage
-      ? resolveCanonicalStage(workflow, decision.nextStage).id
+    const resolvedNextStage = nextStage
+      ? resolveCanonicalStage(workflow, nextStage).id
       : undefined;
 
     nextDeliveryState.currentIssueId = currentIssueId;

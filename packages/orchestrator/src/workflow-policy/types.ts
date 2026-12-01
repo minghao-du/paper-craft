@@ -39,6 +39,7 @@ export interface WorkflowDefinition {
   version?: string;
   initial_stage?: string;
   completion_policy: CompletionPolicy;
+  delivery_complete_stage?: string;
   target?: string;
   description?: string;
   stages: WorkflowStage[];

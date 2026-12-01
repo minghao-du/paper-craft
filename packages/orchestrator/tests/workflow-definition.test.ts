@@ -112,7 +112,7 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
     const stages = parseWorkflowStages(defaultWorkflowJsonPath);
 
     expect(manifest.name).toBe('default');
-    expect(manifest.version).toBe('1.0.0');
+    expect(manifest.version).toBe('1.1.0');
     expect(manifest.initial_stage).toBe('stage_1_plan');
     expect(manifest.stages.length).toBeGreaterThanOrEqual(12);
     expect(stages.length).toBe(manifest.stages.length);

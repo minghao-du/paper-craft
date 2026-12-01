@@ -28,13 +28,15 @@ For the supplied target and scope, apply these constraints.
 - **Professional conclusions:**
   - `completed`: Pipeline files reorganized and paths synced with verification evidence (`changedFiles`, `verificationEvidence`).
   - `plan_ready`: Audit completed and migration ledger generated for caller/human review (`ledgerPath` defaulting to `<repo-root>/_ignore/migration-ledger.md`, `proposedChanges`, `summary`). No files moved or modified.
-  - `no_change`: Layout already conforms; no modifications necessary (`verificationEvidence`).
+  - `no_change`: The supplied scope contains no pipeline work or its layout already conforms. Record the evidence for that finding in `verificationEvidence`.
   - `out_of_scope`: Computational or scientific logic changes required. Identify affected objectives, rationale, changes already made, current consistency, and remaining recovery work.
   - `blocked`: Environment, dependency, or permissions barrier.
 
 ## Task Inputs
 
-Before beginning refactoring, ensure the following inputs are available:
+For an orchestrated audit, start with the accepted delivery receipts and integrated HEAD to establish which pipeline paths are in scope. If the evidence establishes an empty pipeline scope, report `no_change` with that evidence and finish the audit.
+
+When the scope contains pipeline work, ensure the following inputs are available:
 1. **Target pipeline & repository path:** Directory root of the target workflow (e.g. `workflow/`, `Snakefile`, `config/`).
 2. **Refactoring brief & scope:** Specific stages, rules, scripts, or structural debt targeted for migration.
 3. **Approved migration ledger (optional for execution pass):** Pre-approved migration ledger path (defaults to `<repo-root>/_ignore/migration-ledger.md`, with fallback to legacy `<repo-root>/migration-ledger.md` if present) or predecessor receipt when executing a previously confirmed plan.
@@ -81,6 +83,7 @@ Audit for common structural debt:
 
 **Completion Criterion**:
 Every structural debt item across all tiers (`data/`, `processed/`, `results/`, `logs/`, `workflow/`, and cluster submission scripts) is cataloged with exact file paths.
+If an audit finds that the reviewed layout conforms, return `no_change` with the audit evidence. Continue to Phase 2 when the audit identifies structural changes to propose.
 
 ---
 
@@ -99,7 +102,7 @@ The ledger must specify:
 
 **Completion Criterion**:
 The migration ledger is reviewed and confirmed with the user or caller.
-When invoked in planning mode or as an audit step, ensure directory `_ignore/` is created, record the migration ledger at `_ignore/migration-ledger.md` (or custom path), return conclusion `plan_ready` with the ledger path and summary, and halt before any filesystem modification.
+When invoked for audit, return `plan_ready` with the ledger path and summary, then stop before applying the migration.
 When invoked with an approved ledger (resolving from custom path, `<repo-root>/_ignore/migration-ledger.md`, or falling back to `<repo-root>/migration-ledger.md`) or when confirmed by the interactive caller, proceed to Phase 3.
 No file is moved, converted, or deleted until the ledger is settled.
 
