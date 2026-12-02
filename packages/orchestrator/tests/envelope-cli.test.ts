@@ -38,11 +38,11 @@ describe('Task Input Envelope Core Features', () => {
     ]);
 
     const result = runDispatchTaskCli(testEnv.dir, {
-      stage: 'workspace_prepare',
+      stage: 'stage_2_work',
       objective: 'Prepare feature worktree for issue 42',
       provider: {
         type: 'skill',
-        target: 'pc-workspace',
+        target: 'pc-issue-work',
       },
       workdir: testEnv.dir,
       branch: 'issue-42',
@@ -63,12 +63,12 @@ describe('Task Input Envelope Core Features', () => {
     );
 
     expect(savedContent.schema_version).toBe('1.0');
-    expect(savedContent.task.logical_stage).toBe('workspace_prepare');
+    expect(savedContent.task.logical_stage).toBe('stage_2_work');
     expect(savedContent.task.step_index).toBe(1);
     expect(savedContent.task.root_issue_id).toBe('42');
     expect(savedContent.task.current_issue_id).toBe('42');
     expect(savedContent.provider.type).toBe('skill');
-    expect(savedContent.provider.target).toBe('pc-workspace');
+    expect(savedContent.provider.target).toBe('pc-issue-work');
     expect(savedContent.environment.working_directory).toBe(
       path.resolve(testEnv.dir),
     );
@@ -327,11 +327,11 @@ describe('Stage-Provider Decoupling Core Features', () => {
       '--root-issue', '50',
     ]);
     const result = runDispatchTaskCli(testEnv.dir, {
-      stage: 'workspace_prepare',
-      objective: 'Prepare workspace via skill',
+      stage: 'stage_2_work',
+      objective: 'Implement issue via skill',
       provider: {
         type: 'skill',
-        target: 'pc-workspace',
+        target: 'pc-issue-work',
       },
       workdir: testEnv.dir,
     });
@@ -340,7 +340,7 @@ describe('Stage-Provider Decoupling Core Features', () => {
     const envelopePath = JSON.parse(result.stdout).envelope_path;
     const env: TaskInputEnvelope = JSON.parse(fs.readFileSync(envelopePath, 'utf-8'));
     expect(env.provider.type).toBe('skill');
-    expect(env.provider.target).toBe('pc-workspace');
+    expect(env.provider.target).toBe('pc-issue-work');
     expect(env.provider.args).toEqual([]);
   });
 
@@ -594,11 +594,11 @@ describe('Envelope Boundary & Corner Cases (B2.1-B2.8)', () => {
     const criteria2 = '输出回执符合 { execution_status, result, receipt_path, summary }';
 
     const result = runDispatchTaskCli(rootB26, {
-      stage: 'workspace_prepare',
+      stage: 'stage_1_plan',
       objective: complexObjective,
       provider: {
         type: 'skill',
-        target: 'pc-workspace',
+        target: 'pc-issue-plan',
       },
       workdir: testEnv.dir,
       scope: complexScope,

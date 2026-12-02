@@ -95,6 +95,17 @@ const COMPLETE_OPTIONS: Record<string, ArgOption> = {
   "receipt-root": { type: "string", valueLabel: "directory", required: true },
   "dispatch-id": { type: "string", valueLabel: "id" },
   report: { type: "string", valueLabel: "inline-json|file-path", required: true },
+  decision: { type: "string", valueLabel: VALID_DECISIONS.join("|") },
+  reason: { type: "string", valueLabel: "text" },
+  "next-stage": { type: "string", valueLabel: "stage" },
+  "plan-dispatch-id": { type: "string", valueLabel: "id" },
+  "no-change-dispatch-id": { type: "string", valueLabel: "id" },
+  "current-issue": { type: "string", valueLabel: "issue-id" },
+  "mark-landed": { type: "string", valueLabel: "issue-id" },
+  "landing-dispatch-id": { type: "string", valueLabel: "id" },
+  "complete-sequence": { type: "boolean" },
+  "skip-stage": { type: "string", valueLabel: "stage", multiple: true },
+  option: { type: "string", valueLabel: "text", multiple: true },
   json: { type: "boolean" },
 };
 
@@ -113,6 +124,7 @@ const RESOLVE_OPTIONS: Record<string, ArgOption> = {
   "mark-landed": { type: "string", valueLabel: "issue-id" },
   "landing-dispatch-id": { type: "string", valueLabel: "id" },
   "complete-sequence": { type: "boolean" },
+  "skip-stage": { type: "string", valueLabel: "stage", multiple: true },
   option: { type: "string", valueLabel: "text", multiple: true },
   json: { type: "boolean" },
 };
@@ -196,7 +208,7 @@ export async function main(
     for (const [key, value] of Object.entries(values)) {
       o[key.replaceAll("-", "_")] = value;
     }
-    if (command === "resolve") {
+    if (command === "resolve" || command === "complete") {
       o.options = o.option;
     }
     for (const key of ["delivery_attempts_max", "replans_max"]) {
@@ -267,10 +279,51 @@ export async function main(
     } else if (command === "complete") {
       if (!o.report) throw new Error("--report is required");
       const reportText = readReportText(String(o.report));
+      const hasInlineResolveFlags =
+        o.decision !== undefined ||
+        o.reason !== undefined ||
+        o.next_stage !== undefined ||
+        o.plan_dispatch_id !== undefined ||
+        o.no_change_dispatch_id !== undefined ||
+        o.current_issue !== undefined ||
+        o.mark_landed !== undefined ||
+        o.landing_dispatch_id !== undefined ||
+        o.complete_sequence !== undefined ||
+        o.skip_stage !== undefined ||
+        o.options !== undefined;
+
+      let inlineResolve: Omit<ResolveOptions, "receipt_root"> | undefined;
+      if (hasInlineResolveFlags) {
+        if (!o.decision || !o.reason) {
+          throw new Error(
+            "--decision and --reason are required when inline resolve flags are supplied",
+          );
+        }
+        if (!VALID_DECISIONS.includes(o.decision)) {
+          throw new Error(
+            `Invalid decision '${o.decision}'. Must strictly be one of 'wait_user' | 'continue' | 'halt' | 'finish'.`,
+          );
+        }
+        inlineResolve = {
+          decision: o.decision as "wait_user" | "continue" | "halt" | "finish",
+          reason: o.reason,
+          options: o.options,
+          next_stage: o.next_stage ?? null,
+          plan_dispatch_id: o.plan_dispatch_id,
+          no_change_dispatch_id: o.no_change_dispatch_id,
+          current_issue: o.current_issue,
+          mark_landed: o.mark_landed,
+          landing_dispatch_id: o.landing_dispatch_id,
+          complete_sequence: o.complete_sequence,
+          ...(o.skip_stage ? { skip_stages: o.skip_stage } : {}),
+        };
+      }
+
       result = completeDispatch({
         receipt_root: o.receipt_root,
         dispatch_id: o.dispatch_id,
         report: reportText,
+        ...(inlineResolve ? { inline_resolve: inlineResolve } : {}),
       });
     } else if (command === "resolve") {
       if (!o.decision || !o.reason) {
@@ -293,6 +346,7 @@ export async function main(
         mark_landed: o.mark_landed,
         landing_dispatch_id: o.landing_dispatch_id,
         complete_sequence: o.complete_sequence,
+        ...(o.skip_stage ? { skip_stages: o.skip_stage } : {}),
       } as ResolveOptions);
     } else if (command === "inspect") {
       result = inspectState({

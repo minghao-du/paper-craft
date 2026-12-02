@@ -151,6 +151,7 @@ function buildRunInspection(state: RuntimeState): RunInspection {
       workflow: state.workflow_snapshot,
       deliveryState: toDeliveryState(state),
       completedStages: completed,
+      skippedStages: state.skipped_stages ?? [],
     });
   } catch (err: unknown) {
     if (
@@ -216,6 +217,13 @@ function buildRunInspection(state: RuntimeState): RunInspection {
     ...(deliveryInspection?.cleanup
       ? { cleanup: deliveryInspection.cleanup }
       : {}),
+    ...(deliveryInspection?.gateDispositions
+      ? { gate_dispositions: deliveryInspection.gateDispositions }
+      : {}),
+    ...(deliveryInspection?.deliveryFacts
+      ? { delivery_facts: deliveryInspection.deliveryFacts }
+      : {}),
+    ...(state.finalization ? { finalization: state.finalization } : {}),
     last_updated: state.last_updated,
     ...(state.delivery_sequence
       ? { delivery_sequence: state.delivery_sequence }

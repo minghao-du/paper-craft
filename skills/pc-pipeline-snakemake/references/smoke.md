@@ -2,6 +2,16 @@
 
 A smoke run verifies DAG wiring, environment resolution, and contract schemas using small deterministic fixtures through the production workflow. It checks integration, not production runtime, memory sizing, or scientific accuracy.
 
+## Change-Surface Verification Tiers (L1 / L2 / L3)
+
+Select the verification tier matching the change surface. **Escalate upward whenever uncertain** and record the chosen tier (`L1`, `L2`, or `L3`) and rationale in the receipt or verification report:
+
+| Tier | Change Surface | Required Verification Gates |
+| --- | --- | --- |
+| **L1** | Script-internal changes (`workflow/scripts/**/*.py` or `src/<pkg>/**/*.py`) with zero changes to rule CLI flags, `_contracts.smk`, rules, config schema, or Conda/container environments. | Relevant `pytest` unit tests + static lint/typecheck (`uv run ruff check`, `pyright`/`mypy`). |
+| **L2** | Rule, config, or path rewiring (`workflow/rules/**/*.smk`, `Snakefile`, `config/*.yaml`) without `_contracts.smk` schema changes or Conda/container environment changes. | `check_pipeline_layout.py`, `uv run snakefmt --check workflow/`, `uv run snakemake --lint`, and `uv run snakemake -n --configfile config/test.yaml <target>`. Add `isolated_stage` smoke execution only if rule CLI/shell wiring changed. |
+| **L3** | New pipeline or stage/substage, `_contracts.smk` contract schema change, `config/schema.json` change, or Conda/container environment change (`workflow/envs/*.yaml`). | All L1/L2 checks plus full-chain or affected-subgraph `config/test.yaml` smoke execution and output artifact schema/content checks below. |
+
 ## Fixture Layout and Size Limits
 
 Keep small, deterministic fixtures under `tests/data/smoke/` with provenance or generation commands documented in `tests/AGENTS.md` or an adjacent manifest:

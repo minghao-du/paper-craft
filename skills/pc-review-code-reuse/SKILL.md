@@ -16,43 +16,29 @@ Review whether new code adheres to the patterns, conventions, and prior art that
 
 2. **Identify materially-changed files:** any file with >40 lines changed, any new file, any file touching an interface/abstract class, and dependency manifests (`package.json`, `tsconfig.json`, …) if touched.
 
-3. **Read each materially-changed file end-to-end.** For each file, produce this exact report — fill in every section even if empty:
-
-   > **1. Module-level constants** (every `^[A-Z_][A-Z_0-9]* *=` at column 0, with line number and value):
-   > **2. Module-level functions/classes** (name, line, one-sentence purpose):
-   > **3. Inline imports** (every dynamic `import(...)` or `require(...)` appearing inside a function/method body — give the package name, the line, and the containing function):
-   > **4. Hardcoded paths / magic strings** (any string literal that looks like a path, URL, filesystem mount, or magic config token):
-   > **5. Function-pair overlap audit**: for every pair of non-trivial functions in this file, list the pair as `(funcA, funcB)` and answer in one line: *do they operate on overlapping inputs through overlapping pipelines (melt/filter/groupby/stats; load/eval/wrap/catch; etc.)?* Be explicit even when the answer is "no overlap." Skip pairs only if one of the functions is a trivial getter/property.
-   > **6. Interface / abstract class declarations** (any `interface Foo` or `abstract class Foo`, with line and method signatures):
-   >
-   > Output the file's "shape" and the structured audit fields — not opinions. Don't review; just describe what's there. Hit every field.
+3. **Read each materially-changed file end-to-end.** Internally inspect its structure before judging the diff (do NOT emit these intermediate per-file inventories in your final output):
+   - Module-level constants (`^[A-Z_][A-Z_0-9]* *=`)
+   - Module-level functions and classes
+   - Inline/dynamic `import(...)` or `require(...)` calls inside functions/methods
+   - Hardcoded paths, URLs, or magic config tokens
+   - Function-pair overlap (non-trivial functions operating on overlapping inputs through overlapping pipelines)
+   - Interface / abstract class declarations
 
    When possible, read multiple files in parallel.
 
-4. **Cross-reference the reports.** Run each pass explicitly:
+4. **Cross-reference internally.** Run each pass explicitly in your analysis, keeping only flagged items for the final report:
 
    **4a. Constants.** For each new constant or set literal in the diff, grep the codebase for the same values. Flag it if a module-level constant already encodes them, including a function-local `_SOME_SET = {...}` in a file that already has module-level frozensets of the same kind.
 
    **4b. Helpers.** For each new helper or result-building loop, grep for similarly-purposed functions by name keyword or by the verbs in its body (`melt`, `groupby`, `evaluate`, …), especially pipeline-shaped names (`run_*`, `evaluate_*`, `process_*`, `*_pipeline`, `*_safe`).
 
-   **4c. Inline imports.** Classify every inline import from section 3 against `package.json` as **core dep (`dependencies`) / dev-only (`devDependencies`) / optional (`optionalDependencies`) / not declared**, one row each:
+   **4c. Inline imports.** Classify every inline import against `package.json` as **core dep (`dependencies`) / dev-only (`devDependencies`) / optional (`optionalDependencies`) / not declared**. Flag dev-only imports in production-callable modules, undeclared imports, and unguarded core-dep inline imports lacking a startup-cost justification.
 
-   | File:line | Package | Containing function | Classification | Verdict |
-   |---|---|---|---|---|
-   | ... | vitest | testHelper | dev-only | **FLAG** — module callable in production installs |
-   | ... | canvas | renderChart | optional (`optionalDependencies`) | OK — guarded with try/catch + helpful error |
-   | ... | yaml | parseConfig | core dep | FLAG unless startup-cost justification documented |
+   **4d. Function-pair overlap.** For every pair of non-trivial functions with overlapping inputs/pipelines, decide whether it is a DRY violation (one could call the other or share an intermediate) or independent work. A test asserting that two functions agree on a derived value usually indicates a DRY violation.
 
-   **4d. Function-pair overlap.** For every pair section 5 marked as overlapping, decide whether it is a DRY violation (one could call the other or share an intermediate) or independent work. A test asserting that two functions agree on a derived value usually indicates a DRY violation.
+   **4e. Interfaces / abstract classes.** For each interface or abstract class touched or added, grep (i) for every concrete implementation and check signature, optionality, and default value mismatches; and (ii) for other interfaces or abstract classes with the same name or method signatures in other modules, even when the diff shows only one.
 
-   **4e. Interfaces / abstract classes.** For each interface or abstract class in the reports, grep (i) for every concrete implementation and tabulate signature, optionality, and default value mismatches; and (ii) for other interfaces or abstract classes with the same name or method signatures in other modules, even when the diff shows only one.
-
-   **4f. Magic strings and paths.** Pool section 4 from every report into one table:
-
-   | Literal | Occurrences (file:line) | Count | Looks like (path / model name / env key / format token / API version / other) | Verdict |
-   |---|---|---|---|---|
-
-   FLAG any literal that appears ≥3 times across the diff, or ≥2 times with at least one production and one test occurrence, and ask whether it deserves a module-level name following the codebase's constants idiom. Every literal gets a row. For a path, grep for an existing configuration class (Zod schema, `*Config` interface/type, YAML/JSON loader, or config helper) and say whether one exists without prescribing it; if none does, the verdict is "FLAG — hardcoded path, no obvious config plumbing to plug into."
+   **4f. Magic strings and paths.** Check repeated magic strings or hardcoded paths across the diff: flag any literal appearing ≥3 times across the diff, or ≥2 times with at least one production and one test occurrence, that lacks a module-level constant or existing config schema/helper wiring.
 
 5. **Audit the diff hunk by hunk.** Before judging a new file, read at least two of its siblings (same directory, same suffix pattern — `*Command.ts`, `*Handler.ts`, `*Service.ts`) end-to-end and compare error handling, argument parsing, logging, and entry/exit conventions. For each non-trivial addition, ask:
    - Is there an existing constant, enum, or type it should reference? Raw strings passed where a parameter is typed as an enum or `Literal` are stringly typed even if the runtime coerces them; so are raw dict-key lookups (`heads["FooHead"]`) where a canonical accessor exists (`require_head(HeadType.FOO_HEAD)`).
@@ -64,28 +50,21 @@ Review whether new code adheres to the patterns, conventions, and prior art that
 
 ## Output Format
 
-**Survey summary** (3–8 bullets): the patterns, constants, helpers, and conventions that bear on this diff.
+**Strictly forbid verbose empty output:** Do NOT emit full constant/function inventories, $O(N^2)$ non-overlapping `(funcA, funcB)` pair lists, unflagged literal tables, empty audit tables, or `Strengths` prose.
 
-**Fan-out coverage** (one line per file): the files read end-to-end.
-
-**Inline-import audit table** (4c): every inline import, or "none".
-
-**Function-pair overlap audit** (4d): every overlapping pair with its verdict, or "none".
-
-**Magic-string / path frequency rollup** (4f): the full table, or "none".
-
-**Issues** (numbered), each with:
-- **File:line** of the new code
-- **Prior art** it should have reused or followed (file:line)
-- **Why it matters**: what breaks or rots (typo escapes type checking, a future change needs two edits, install-profile mismatch, …)
-- **Suggested fix**: a concrete code edit
-
-**Smaller observations** (non-blocking): reuse and consistency nits.
+- **When clean (no reuse or consistency defects):** Output `<= 5` lines listing the reviewed files and `pass`:
+  ```text
+  Reviewed: <comma-separated file paths>
+  Verdict: pass — aligned with codebase prior art
+  ```
+- **When defects exist:** Output only concrete findings (and any flagged inline imports / overlapping DRY pairs / repeated magic literals that directly support them):
+  - **File:line** of the new code
+  - **Prior art** it should have reused or followed (`file:line` or `file:function`)
+  - **Why it matters**: what breaks or rots
+  - **Suggested fix**: a concrete code edit
 
 ## Out of Scope
 
 - Naming, function size, single responsibility, and general clean-code principles, unless they intersect a reuse or consistency issue.
 - Missing error handling, missing tests, or correctness bugs, unless they follow from a pattern violation.
-- New abstractions the codebase has never used. If one seems warranted, mention it under "Smaller observations" rather than blocking on it.
-
-If the diff is well-aligned with prior art, say so and stop.
+- New abstractions the codebase has never used. If one seems warranted, mention it briefly as a non-blocking observation only when defects or concrete opportunities exist.

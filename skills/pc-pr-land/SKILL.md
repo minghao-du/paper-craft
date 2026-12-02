@@ -6,17 +6,17 @@ allowed-tools: Bash, Read, Edit, Write, Glob, Grep, Task
 
 # /pc-pr-land
 
-Authoritative instructions for managing pull request delivery: creating or updating the PR, invoking `pc-pr-review`, verifying target HEAD commit, and executing guarded squash merge.
+Authoritative instructions for managing pull request delivery: creating or updating the PR, enforcing PR hygiene and pre-merge checks (invoking `pc-pr-review` for manual/unreviewed branches), verifying target HEAD commit, and executing guarded squash merge.
 This skill can be invoked directly by a human or agent with an ordinary task prompt.
 
 ## Task Responsibilities
 
 `pc-pr-land` is responsible for:
-1. Creating or updating the PR on GitHub for the designated feature branch.
-2. Invoking `pc-pr-review` to evaluate the PR head commit.
-3. If review findings indicate defects or require changes, returning structured review findings without taking over implementation.
-4. If review passes, verifying the live PR head against the evaluated commit SHA and landing a guarded squash merge.
-5. Note: `pc-pr-land` does NOT reclaim or delete worktrees; workspace lifecycle is managed through [pc-workspace](../pc-workspace/SKILL.md).
+1. Creating or updating the PR on GitHub for the designated feature branch with a clean squashed title (`<= 72` chars, non-WIP) and body (`## Summary`, `## Test plan`, `Refs #<issue>` without auto-closing keywords).
+2. For orchestrated `pc-issue-work` or `pc-pipeline-refactor` branches (already self-reviewed and gated): running `packages/pr-evidence/src/cli.ts` `capture` + `land --enforce-hygiene` directly without invoking `pc-pr-review`.
+3. For manual or unreviewed branches: invoking `pc-pr-review` to evaluate the PR head commit before landing.
+4. If hygiene checks, merge gates, or review findings indicate defects or require changes, returning structured `rework_needed` findings without taking over implementation.
+5. Note: `pc-pr-land` does NOT reclaim or delete worktrees; workspace lifecycle is managed by the orchestrator kernel on `finish` or manually via [pc-workspace](../pc-workspace/SKILL.md).
 
 ## Task Inputs
 
@@ -58,52 +58,56 @@ git push --set-upstream "<push remote>" "<branch>"
 ```
 
 If publishing fails, preserve the checkout and report the conflict. Any history rewrite requires
-explicit task authorization and `--force-with-lease`. If no PR exists, prepare a body file outside
-the checkout with real newlines, a summary, a test plan, and `Refs #<issue>`. Create the PR with
-the destination repository, explicit base, and head branch. For a fork, qualify the head with the
-fork owner.
+explicit task authorization and `--force-with-lease`. Prepare a clean squashed PR title
+(`<= 72` chars, descriptive, no `WIP`) and body file outside the checkout with real newlines:
+- `## Summary` (1–3 concise bullets explaining *what* and *why*)
+- `## Test plan` (concrete verification gates/commands run)
+- `Refs #<issue>` (without auto-closing keywords such as `Closes`/`Fixes`, because acceptance verification owns issue closure)
+
+If no PR exists, create it with the destination repository, explicit base, and head branch (qualifying the head with fork owner when applicable):
 
 ```bash
 gh pr create --repo "<repository>" --base "<baseBranch>" --head "<branch or owner:branch>" \
-  --title "<concise title>" --body-file "<absolute PR body file>"
+  --title "<concise title <= 72 chars>" --body-file "<absolute PR body file>"
 ```
 
-Use `Refs #<issue>` in the PR and merge body for assigned issues. Replace any auto-closing
-keywords for those issues before review because acceptance verification owns issue closure.
+If an open PR already exists, update its title/body (`gh pr edit`) when needed so it stays clean and squashed.
 
-### Step 2: Invoke pre-merge review
+### Step 2: Pre-merge gate (Orchestrated vs Manual/Unreviewed)
 
-Invoke `pc-pr-review` with execution bound to the same absolute `working_directory` / `worktree`, supplying the repository, base remote, base branch, numbered PR, head repository, branch, and
-delivered commit as the expected evaluated SHA.
-- Inspect PR title, squashed body format, clean working tree, test quality, and static analysis results.
-- Require a `pass` verdict and its `prEvidence` JSON to proceed. Save the original evidence to an absolute file outside the checkout for verification and readback. Reuse a supplied passing review only when it includes that evidence.
+- **Orchestrated `pc-issue-work` or `pc-pipeline-refactor` branch** (predecessor receipt shows completed self-review and quality gates):
+  Do **not** invoke `pc-pr-review`. Run [`capture` from the pull request evidence helper](../pc-pr-review/references/pr-evidence.md) to save the capture JSON outside the checkout, then proceed directly to Step 3 with `land --enforce-hygiene`.
+- **Manual or unreviewed branch** (no completed `pc-issue-work` / `pc-pipeline-refactor` review gate):
+  Invoke `pc-pr-review` with execution bound to the same absolute `working_directory` / `worktree`, supplying the repository, base remote, base branch, numbered PR, head repository, branch, and delivered commit as the expected evaluated SHA.
+  - Require a `pass` verdict and its `prEvidence` JSON to proceed. Save the original evidence to an absolute file outside the checkout for verification and readback. Reuse a supplied passing review only when it includes that evidence.
 
-#### Handling review findings
-- If review verdict is **`rework`**:
+#### Handling review or hygiene findings
+- If `pc-pr-review` verdict is **`rework`** or `land --enforce-hygiene` returns **`rework_needed`**:
   - **Do NOT attempt to implement code fixes.**
-  - Extract the review findings, defect list, and evaluated commit SHA.
+  - Extract the review/hygiene findings, defect list, and evaluated commit SHA.
   - Return outcome `rework_needed` with:
     - `merged: false`
-    - `findings`: structured review findings and defect items
+    - `findings`: structured review/hygiene findings and defect items
     - `evaluatedCommit`: evaluated HEAD commit SHA
     - `prNumber` and `prUrl`
-- If review verdict is **`blocked`**:
+- If review verdict or helper outcome is **`blocked`**:
   - Return outcome `blocked` with blocker explanation and `merged: false`.
 
-### Step 3: Land the reviewed version
+### Step 3: Land the verified PR
 
-With a passing review, run the [landing command](../pc-pr-review/references/pr-evidence.md)
-in the assigned checkout with the original capture, destination repository, numbered PR,
-assigned identity flags, and `--issue <number>` for an assigned issue. Use its JSON result even
-on a nonzero exit. Report `landed` only with the observed merge commit, request fresh review on
-`rework_needed`, and report the reason on `blocked`. An open or queued PR remains pending.
-If readback is unavailable after a merge attempt, resume with read-only `readback` first.
-Each subsequent authorized landing attempt revalidates the review and required checks.
+Run the [landing command](../pc-pr-review/references/pr-evidence.md) in the assigned checkout with
+the capture/review JSON, destination repository, numbered PR, assigned identity flags, `--issue <number>`
+for an assigned issue, and `--enforce-hygiene` (for orchestrated branches, enforcing PR title,
+squashed body, clean worktree, and absence of transient cruft/oversized blobs at merge time). Use its
+JSON result even on a nonzero exit. Report `landed` only with the observed merge commit, return
+`rework_needed` on hygiene/check defects, and report the reason on `blocked`. An open or queued PR
+remains pending. If readback is unavailable after a merge attempt, resume with read-only `readback` first.
+Each subsequent authorized landing attempt revalidates the required checks and hygiene gate.
 
 ## Quality Requirements & Completion Criteria
 
 1. **When landed:**
-   - Review verdict was `pass`.
+   - Pre-merge gate passed (`land --enforce-hygiene` on orchestrated branches, or `pc-pr-review` `pass` on manual/unreviewed branches).
    - Real-time PR HEAD matched evaluated commit SHA.
    - Guarded squash merge succeeded on GitHub with verified `mergedCommit` SHA.
    - `merged` is `true`.

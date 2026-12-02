@@ -1,7 +1,8 @@
 /**
  * Workflow policy types and interfaces.
  * This module owns workflow definition, validation, canonical stage resolution,
- * delivery sequences, attempts/replan budgets, and completion policy verification.
+ * delivery sequences, attempts/replan budgets, environment intents, gate dispositions,
+ * and completion policy verification.
  */
 
 export type CompletionPolicy = "issue_delivery" | "basic";
@@ -111,6 +112,95 @@ export interface TaskBudgetView {
   replans_by_stage?: Record<string, number>;
 }
 
+export type EnvironmentIntent =
+  | { kind: "primary_checkout" }
+  | { kind: "fresh_feature_branch"; issueId: string; branch: string }
+  | {
+      kind: "reuse_unmerged_feature";
+      issueId: string;
+      branch: string;
+      expectedHead?: string;
+    }
+  | { kind: "detached_commit"; commit: string; worktree?: string };
+
+export interface GateDisposition {
+  status: "mandatory" | "discretionary";
+  reason: string;
+  resolved: boolean;
+  via?: "completed" | "skipped";
+}
+
+export interface GateDispositionsView {
+  refactor_audit: GateDisposition;
+  issue_verify: GateDisposition;
+  research_record: GateDisposition;
+}
+
+export interface SkippedStageRecord {
+  stage: string;
+  logical_task: string;
+  reason: string;
+  after_step_index: number;
+  timestamp: string;
+}
+
+export interface PreparedWorkspaceRecord {
+  step_index: number;
+  stage: string;
+  issue_id: string;
+  kind: EnvironmentIntent["kind"];
+  worktree: string;
+  branch: string | null;
+  commit: string;
+  created: boolean;
+}
+
+export interface FinalizationClosureIssue {
+  repository: string;
+  number: number;
+  state: "closed";
+  reason: "completed";
+  url: string;
+  receipt: string;
+}
+
+export interface FinalizationState {
+  closure?: {
+    status: "closed";
+    verified_closed: FinalizationClosureIssue[];
+    completed_at: string;
+  };
+  cleanup?: {
+    status: "cleaned" | "incomplete";
+    removed_paths?: string[];
+    retained_paths?: Array<{ path: string; reason: string }>;
+    removed_branches?: Array<{
+      branch: string | null;
+      scope: "local" | "remote";
+      remote?: string;
+      already_absent?: boolean;
+    }>;
+    retained_branches?: Array<{ branch: string | null; reason: string }>;
+    unresolved?: string[];
+    completed_at: string;
+  };
+}
+
+export interface DeliveryFacts {
+  decomposed: boolean;
+  pipeline_paths_changed: boolean;
+  changed_pipeline_paths: string[];
+  refactor_landed: boolean;
+  no_change_delivery: boolean;
+  external_compute_used: boolean;
+  artifacts_delivered: boolean;
+  research_state_impact_required: boolean;
+}
+
+export interface ObservedCompletionFields {
+  observed_changed_paths?: string[];
+}
+
 export interface EvaluatedTask {
   stage: string; // canonical ID
   logicalTask: string;
@@ -125,6 +215,7 @@ export interface EvaluatedTask {
   scope: string;
   parameters: Record<string, unknown>;
   budgets: TaskBudgetView;
+  environmentIntent: EnvironmentIntent;
 }
 
 export interface DispatchEvaluation {
@@ -132,7 +223,7 @@ export interface DispatchEvaluation {
   nextDeliveryState: DeliveryState;
 }
 
-export interface CompletionRecordView {
+export interface CompletionRecordView extends ObservedCompletionFields {
   dispatch_id?: string;
   step_index?: number;
   stage?: string;
@@ -160,6 +251,8 @@ export interface EvaluateDispatchParams {
     attempt_intent?: "same" | "new";
     rework_issue?: string | null;
     originating_stage?: string;
+    branch?: string | null;
+    commit?: string | null;
   };
   environmentDefaults?: {
     delivery_target?: string;
@@ -168,6 +261,12 @@ export interface EvaluateDispatchParams {
     worktree_container?: string;
   };
   completedStages?: readonly CompletionRecordView[];
+  preparedWorkspaces?: readonly PreparedWorkspaceRecord[];
+  context?: {
+    branch?: string | null;
+    commit?: string | null;
+    worktree?: string;
+  };
 }
 
 export type DeliveryDecision =
@@ -187,6 +286,7 @@ export type DeliveryDecision =
       currentIssueId?: string;
       landing?: { issueId: string; dispatchId: string };
       completeSequence?: boolean;
+      skipStages?: string[];
     };
 
 export interface ApplyDeliveryDecisionParams {
@@ -194,6 +294,7 @@ export interface ApplyDeliveryDecisionParams {
   deliveryState: DeliveryState;
   decision: DeliveryDecision;
   completedStages: readonly CompletionRecordView[];
+  skippedStages?: readonly SkippedStageRecord[];
 }
 
 export interface DeliveryDecisionResult {
@@ -207,12 +308,14 @@ export interface AssertCanFinishParams {
   workflow: WorkflowDefinition;
   deliveryState: DeliveryState;
   completedStages: readonly CompletionRecordView[];
+  skippedStages?: readonly SkippedStageRecord[];
 }
 
 export interface InspectDeliveryParams {
   workflow: WorkflowDefinition;
   deliveryState: DeliveryState;
   completedStages?: readonly CompletionRecordView[];
+  skippedStages?: readonly SkippedStageRecord[];
 }
 
 export type CleanupTarget =
@@ -241,6 +344,8 @@ export interface DeliveryInspection {
   sequenceCompleted: boolean;
   canFinish: boolean;
   cleanup?: CleanupInspection;
+  gateDispositions?: GateDispositionsView;
+  deliveryFacts?: DeliveryFacts;
 }
 
 export class WorkflowIntegrityError extends Error {

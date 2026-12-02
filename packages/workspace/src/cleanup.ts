@@ -27,6 +27,7 @@ import {
   updateRefDelete,
   type WorktreeEntry,
 } from './git.js';
+import { parseRepoFromUrl } from '../../workspace-config/src/index.js';
 import { loadIgnoredCleanupPolicy } from './ignored-policy.js';
 import {
   boundedCleanupReason,
@@ -50,6 +51,7 @@ import {
   type ResourceDisposition,
   type TaskBranchCleanupCandidate,
   type VenvConfirmation,
+  type VerifiedMergeEvidence,
   WorkspaceError,
 } from './types.js';
 
@@ -84,6 +86,85 @@ function defaultGhRunner(args: string[], cwd: string): string {
   return result.stdout.trim();
 }
 
+function isHostedGitUrl(url: string): boolean {
+  if (/^(?:https?|ssh|git):\/\//i.test(url)) return true;
+  return !url.startsWith('/') && !url.startsWith('.') && /^[^/\\]+:[^/\\]/.test(url);
+}
+
+function normalizeRepoSlug(repoName: string): string {
+  const parts = repoName.trim().toLowerCase().split('/').filter(Boolean);
+  return parts.length >= 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : repoName.trim().toLowerCase();
+}
+
+function readRemoteHeadBranch(directory: string, remote: string): string | undefined {
+  const { code, stdout } = runGit(directory, 'symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`);
+  const prefix = `refs/remotes/${remote}/`;
+  if (code === 0 && stdout.startsWith(prefix)) {
+    const branchName = stdout.slice(prefix.length).trim();
+    return branchName || undefined;
+  }
+  return undefined;
+}
+
+export function validateVerifiedMerge(value: unknown, idx: number): VerifiedMergeEvidence | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new WorkspaceError(
+      'INVALID_INPUT',
+      `Candidate at index ${idx} 'verifiedMerge' must be an object if provided.`,
+    );
+  }
+  const vm = value as Record<string, unknown>;
+  if (
+    vm.mergedCommit !== undefined &&
+    vm.merged_commit !== undefined &&
+    vm.mergedCommit !== vm.merged_commit
+  ) {
+    throw new WorkspaceError(
+      'INVALID_INPUT',
+      `Candidate at index ${idx} has conflicting values for mergedCommit and merged_commit.`,
+    );
+  }
+  const rawMergedCommit = vm.mergedCommit ?? vm.merged_commit;
+  if (typeof rawMergedCommit !== 'string' || !isValidCommitSha(rawMergedCommit.trim())) {
+    throw new WorkspaceError(
+      'INVALID_INPUT',
+      `Candidate at index ${idx} 'verifiedMerge.mergedCommit' must be a valid full commit SHA.`,
+    );
+  }
+  if (
+    vm.headRepository !== undefined &&
+    vm.head_repository !== undefined &&
+    vm.headRepository !== vm.head_repository
+  ) {
+    throw new WorkspaceError(
+      'INVALID_INPUT',
+      `Candidate at index ${idx} has conflicting values for headRepository and head_repository.`,
+    );
+  }
+  const rawHeadRepository = vm.headRepository ?? vm.head_repository;
+  if (rawHeadRepository !== undefined && typeof rawHeadRepository !== 'string') {
+    throw new WorkspaceError(
+      'INVALID_INPUT',
+      `Candidate at index ${idx} 'verifiedMerge.headRepository' must be a string if provided.`,
+    );
+  }
+  const headRepository =
+    typeof rawHeadRepository === 'string' && rawHeadRepository.trim()
+      ? rawHeadRepository.trim()
+      : undefined;
+  return {
+    mergedCommit: rawMergedCommit.trim(),
+    ...(headRepository ? { headRepository } : {}),
+  };
+}
+
+function resolveVerifiedMerge(candidate: Record<string, unknown>): VerifiedMergeEvidence | undefined {
+  const raw = candidate.verifiedMerge ?? candidate.verified_merge;
+  if (raw === undefined) return undefined;
+  return validateVerifiedMerge(raw, 0);
+}
+
 function branchDeliveryProof(
   source: string,
   task: TaskBranchCleanupCandidate,
@@ -92,6 +173,14 @@ function branchDeliveryProof(
   commit: string,
   ghRunner: NonNullable<CleanupOptions['ghRunner']>,
 ): { integratedCommit: string; headRepository?: string } {
+  const verifiedMerge = resolveVerifiedMerge(task as unknown as Record<string, unknown>);
+  if (verifiedMerge) {
+    return {
+      integratedCommit: verifiedMerge.mergedCommit,
+      headRepository: verifiedMerge.headRepository,
+    };
+  }
+
   if (task.noChangeBase) {
     const comparison = runGit(
       source, 'diff', '--quiet', '--no-ext-diff', '--ignore-submodules=none', `${task.noChangeBase}...${commit}`, '--',
@@ -272,8 +361,16 @@ export function validateCleanupCandidate(
     }
   }
 
+  if (c.verifiedMerge !== undefined && c.verified_merge !== undefined) {
+    throw new WorkspaceError('INVALID_INPUT', `Candidate at index ${idx} specifies verifiedMerge twice.`);
+  }
+  const verifiedMerge = validateVerifiedMerge(
+    c.verified_merge === undefined ? c.verifiedMerge : c.verified_merge,
+    idx,
+  );
+
   if (c.noChangeBase !== undefined &&
-      (c.kind !== 'task_branch' || typeof c.noChangeBase !== 'string' || !isValidCommitSha(c.noChangeBase) || c.pr != null)) {
+      (c.kind !== 'task_branch' || typeof c.noChangeBase !== 'string' || !isValidCommitSha(c.noChangeBase) || c.pr != null || verifiedMerge !== undefined)) {
     throw new WorkspaceError('INVALID_INPUT', `Candidate at index ${idx} requires an exclusive full no-change base SHA on a task branch.`);
   }
 
@@ -332,6 +429,12 @@ export function validateCleanupCandidate(
     throw new WorkspaceError(
       'INVALID_INPUT',
       `Candidate at index ${idx} with kind 'detached' cannot specify 'pr'.`,
+    );
+  }
+  if (verifiedMerge !== undefined) {
+    throw new WorkspaceError(
+      'INVALID_INPUT',
+      `Candidate at index ${idx} with kind 'detached' cannot specify 'verifiedMerge'.`,
     );
   }
 
@@ -899,26 +1002,40 @@ function executeCleanup(
           throw new Error('Branch is checked out in another worktree.');
         }
 
+        const verifiedMerge = resolveVerifiedMerge(candAny);
         const deliveryTarget =
           taskCand.deliveryTarget ?? (candAny.delivery_target as string);
-        if (!deliveryTarget) {
+        if (!deliveryTarget && !verifiedMerge) {
           throw new Error('Candidate requires deliveryTarget for branch verification.');
         }
 
         const baseRemote = taskCand.baseRemote ?? (candAny.base_remote as string) ?? 'origin';
         const baseUrl = getRemoteUrl(source, baseRemote);
+        const defaultBranches = new Set<string>();
 
-        const baseRepoRaw = ghRunner(
-          ['repo', 'view', baseUrl, '--json', 'nameWithOwner,defaultBranchRef'],
-          source,
-        );
-        const baseRepo: RepoViewPayload = JSON.parse(baseRepoRaw);
+        if (verifiedMerge) {
+          if (deliveryTarget && isHostedGitUrl(baseUrl)) {
+            const parsedBaseRepo = parseRepoFromUrl(baseUrl);
+            if (!parsedBaseRepo || parsedBaseRepo.toLowerCase() !== normalizeRepoSlug(deliveryTarget)) {
+              throw new Error('Base remote differs from the delivery repository.');
+            }
+          }
+          const baseRemoteDefault = readRemoteHeadBranch(source, baseRemote);
+          if (baseRemoteDefault) defaultBranches.add(baseRemoteDefault);
+        } else {
+          const baseRepoRaw = ghRunner(
+            ['repo', 'view', baseUrl, '--json', 'nameWithOwner,defaultBranchRef'],
+            source,
+          );
+          const baseRepo: RepoViewPayload = JSON.parse(baseRepoRaw);
 
-        if (
-          !baseRepo.nameWithOwner ||
-          baseRepo.nameWithOwner.toLowerCase() !== deliveryTarget.toLowerCase()
-        ) {
-          throw new Error('Base remote differs from the delivery repository.');
+          if (
+            !baseRepo.nameWithOwner ||
+            baseRepo.nameWithOwner.toLowerCase() !== deliveryTarget.toLowerCase()
+          ) {
+            throw new Error('Base remote differs from the delivery repository.');
+          }
+          if (baseRepo.defaultBranchRef?.name) defaultBranches.add(baseRepo.defaultBranchRef.name);
         }
 
         // Fetch latest base branch ref and verify merge commit is an ancestor
@@ -928,7 +1045,7 @@ function executeCleanup(
           `+refs/heads/${baseBranch}:refs/remotes/${baseRemote}/${baseBranch}`,
         );
 
-        const proof = branchDeliveryProof(source, taskCand, deliveryTarget, baseBranch, commit, ghRunner);
+        const proof = branchDeliveryProof(source, taskCand, deliveryTarget ?? '', baseBranch, commit, ghRunner);
         if (!isAncestor(source, proof.integratedCommit, `refs/remotes/${baseRemote}/${baseBranch}`)) {
           throw new Error('Recorded delivery is not on the fetched base branch.');
         }
@@ -940,25 +1057,45 @@ function executeCleanup(
         }
         const remoteUrl = pushUrls.stdout;
 
-        const remoteRepoRaw = ghRunner(
-          ['repo', 'view', remoteUrl, '--json', 'nameWithOwner,defaultBranchRef'],
-          source,
-        );
-        const remoteRepo: RepoViewPayload = JSON.parse(remoteRepoRaw);
+        if (verifiedMerge) {
+          const pushRemoteDefault = readRemoteHeadBranch(source, pushRemote);
+          if (pushRemoteDefault) defaultBranches.add(pushRemoteDefault);
+          if (defaultBranches.has(branch)) {
+            throw new Error('Default branch must be retained.');
+          }
+          if (proof.headRepository) {
+            if (isHostedGitUrl(remoteUrl)) {
+              const parsedPushRepo = parseRepoFromUrl(remoteUrl);
+              if (!parsedPushRepo || parsedPushRepo.toLowerCase() !== normalizeRepoSlug(proof.headRepository)) {
+                throw new Error('Push remote differs from the evidenced head repository.');
+              }
+            } else if (
+              remoteUrl === baseUrl &&
+              deliveryTarget &&
+              normalizeRepoSlug(proof.headRepository) !== normalizeRepoSlug(deliveryTarget)
+            ) {
+              throw new Error('Push remote differs from the evidenced head repository.');
+            }
+          }
+        } else {
+          const remoteRepoRaw = ghRunner(
+            ['repo', 'view', remoteUrl, '--json', 'nameWithOwner,defaultBranchRef'],
+            source,
+          );
+          const remoteRepo: RepoViewPayload = JSON.parse(remoteRepoRaw);
 
-        const defaultBranches = new Set<string>();
-        if (baseRepo.defaultBranchRef?.name) defaultBranches.add(baseRepo.defaultBranchRef.name);
-        if (remoteRepo.defaultBranchRef?.name) defaultBranches.add(remoteRepo.defaultBranchRef.name);
+          if (remoteRepo.defaultBranchRef?.name) defaultBranches.add(remoteRepo.defaultBranchRef.name);
 
-        if (defaultBranches.has(branch)) {
-          throw new Error('Default branch must be retained.');
-        }
+          if (defaultBranches.has(branch)) {
+            throw new Error('Default branch must be retained.');
+          }
 
-        if (
-          !remoteRepo.nameWithOwner ||
-          (proof.headRepository && remoteRepo.nameWithOwner.toLowerCase() !== proof.headRepository.toLowerCase())
-        ) {
-          throw new Error('Push remote differs from the evidenced head repository.');
+          if (
+            !remoteRepo.nameWithOwner ||
+            (proof.headRepository && remoteRepo.nameWithOwner.toLowerCase() !== proof.headRepository.toLowerCase())
+          ) {
+            throw new Error('Push remote differs from the evidenced head repository.');
+          }
         }
 
         // Check remote branch existence via ls-remote

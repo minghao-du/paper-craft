@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   applyDeliveryDecision,
   assertCanFinish,
+  calculateDeliveryDispatch,
   inspectDelivery,
   WorkflowIntegrityError,
 } from "../src/workflow-policy/index.js";
-import { calculateDeliveryDispatch } from "../src/workflow-policy/delivery.js";
 import type {
   ApplyDeliveryDecisionParams,
   CompletionRecordView,

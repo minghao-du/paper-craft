@@ -47,16 +47,16 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
 
       const dispatched = dispatchTask({
         receipt_root: env.dir,
-        request_id: 'initial-workspace',
-        stage: 'workspace_prepare',
-        objective: 'Prepare initial workspace',
-        provider: { type: 'skill', target: 'pc-workspace' },
+        request_id: 'initial-plan',
+        stage: 'stage_1_plan',
+        objective: 'Plan initial issue',
+        provider: { type: 'skill', target: 'pc-issue-plan' },
         workdir: env.dir,
       });
       expect(dispatched).toMatchObject({
         launch_granted: true,
         status: 'handed_off',
-        provider: { type: 'skill', target: 'pc-workspace' },
+        provider: { type: 'skill', target: 'pc-issue-plan' },
       });
       const envelopeJson = JSON.parse(
         fs.readFileSync(dispatched.envelope_path, 'utf8'),
@@ -68,16 +68,16 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       });
 
       // Write valid receipt to disk
-      fs.writeFileSync(dispatched.receipt_path, '# Workspace Receipt\nOutcome: prepared\n');
+      fs.writeFileSync(dispatched.receipt_path, '# Plan Receipt\nOutcome: direct\n');
 
       const completed = completeDispatch({
         receipt_root: env.dir,
         dispatch_id: dispatched.dispatch_id,
         report: {
           execution_status: 'succeeded',
-          result: { outcome: 'prepared' },
+          result: { outcome: 'direct' },
           receipt_path: dispatched.receipt_path,
-          summary: 'Workspace prepared successfully.',
+          summary: 'Planning completed successfully.',
         },
       });
       expect(completed.execution_status).toBe('succeeded');
@@ -86,7 +86,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       expect(inspected.active_dispatch).toBeNull();
       expect(inspected.completed_stages_count).toBe(1);
       // Verify stage did not auto-advance before resolve
-      expect(inspected.current_stage).toBe('workspace_prepare');
+      expect(inspected.current_stage).toBe('stage_1_plan');
     } finally {
       env.cleanup();
     }
@@ -520,7 +520,22 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
   it('V6: auxiliary completion preserves pending-stage constraint (W09)', () => {
     const env = createTestDir('pc-v6-');
     try {
-      runLifecycleKernelCli(['init', '--receipt-root', env.dir, '--root-issue', '106']);
+      const auxWfPath = path.join(env.dir, 'aux-workflow.json');
+      fs.writeFileSync(
+        auxWfPath,
+        JSON.stringify({
+          name: 'aux-test',
+          completion_policy: 'issue_delivery',
+          initial_stage: 'stage_1_plan',
+          stages: [
+            { id: 'workspace_prepare', logical_task: 'workspace_prepare', auxiliary: true, provider: { type: 'skill', target: 'pc-workspace', args: [] } },
+            { id: 'stage_1_plan', logical_task: 'issue_plan', provider: { type: 'skill', target: 'pc-issue-plan', args: [] } },
+            { id: 'stage_2_work', logical_task: 'issue_work', provider: { type: 'skill', target: 'pc-issue-work', args: [] } },
+            { id: 'stage_3_verify', logical_task: 'issue_verify', provider: { type: 'skill', target: 'pc-issue-verify', args: [] } },
+          ],
+        }),
+      );
+      runLifecycleKernelCli(['init', '--receipt-root', env.dir, '--root-issue', '106', '--workflow', auxWfPath]);
 
       // 1. Resolve sets next_stage to stage_2_work
       const resolveRes = runLifecycleKernelCli([

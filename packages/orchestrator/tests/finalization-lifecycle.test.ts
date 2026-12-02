@@ -8,13 +8,37 @@ import {
   inspectState,
   resolveDecision,
 } from "../src/run-operations/index.js";
+import { loadAndValidateWorkflow } from "../src/workflow-policy/index.js";
 import { createTestDir, runLifecycleKernelCli } from "./helpers.js";
 
 it("keeps a defective tree finalization open until the same worker supplies evidence for cleanup", () => {
   const env = createTestDir("pc-finalization-");
   const receipt_root = env.dir;
   try {
-    initWorkflow({ receipt_root, root_issue: "100" });
+    const baseWorkflow = loadAndValidateWorkflow();
+    const legacyWorkflowPath = path.join(receipt_root, "legacy-workflow.json");
+    fs.writeFileSync(
+      legacyWorkflowPath,
+      JSON.stringify({
+        ...baseWorkflow,
+        version: "1.1.0",
+        stages: [
+          ...baseWorkflow.stages,
+          {
+            id: "issue_finalize",
+            logical_task: "issue_finalize",
+            provider: { type: "skill", target: "pc-issue-finalize", args: [] },
+          },
+          {
+            id: "workspace_cleanup",
+            logical_task: "workspace_cleanup",
+            auxiliary: true,
+            provider: { type: "skill", target: "pc-workspace", args: ["--cleanup"] },
+          },
+        ],
+      }),
+    );
+    initWorkflow({ receipt_root, root_issue: "100", workflow: legacyWorkflowPath });
 
     function dispatch(stage: string, scope?: string) {
       return dispatchTask({

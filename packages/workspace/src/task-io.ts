@@ -22,7 +22,7 @@ import {
   WorkspaceOverrides,
 } from './types.js';
 import { resolvePath } from './git.js';
-import { validateCleanupCandidate, validateVenvConfirmation } from './cleanup.js';
+import { validateCleanupCandidate, validateVenvConfirmation, validateVerifiedMerge } from './cleanup.js';
 import { boundedCleanupReason } from './preservation.js';
 import {
   parseTaskInputEnvelope,
@@ -718,6 +718,16 @@ function normalizeTransportCandidate(
     c.venv_confirmation === undefined ? c.venvConfirmation : c.venv_confirmation,
     idx,
   );
+  if (c.verified_merge !== undefined && c.verifiedMerge !== undefined) {
+    throw new WorkspaceError('INVALID_INPUT', `Candidate at index ${idx} specifies verifiedMerge twice.`);
+  }
+  const verifiedMerge = validateVerifiedMerge(
+    c.verified_merge === undefined ? c.verifiedMerge : c.verified_merge,
+    idx,
+  );
+  if (verifiedMerge !== undefined && kind !== 'task_branch') {
+    throw new WorkspaceError('INVALID_INPUT', `Candidate at index ${idx} with kind 'detached' cannot specify 'verifiedMerge'.`);
+  }
   const noChangeBase = c.no_change_base ?? c.noChangeBase;
   if (noChangeBase !== undefined && (kind !== 'task_branch' || typeof noChangeBase !== 'string')) {
     throw new WorkspaceError('INVALID_INPUT', `Candidate at index ${idx} requires a task branch and full SHA for no_change_base.`);
@@ -748,6 +758,7 @@ function normalizeTransportCandidate(
       baseRemote,
       pushRemote,
       pr,
+      ...(verifiedMerge ? { verifiedMerge } : {}),
       ...(noChangeBase === undefined ? {} : { noChangeBase }),
       created,
       ownershipEvidence,

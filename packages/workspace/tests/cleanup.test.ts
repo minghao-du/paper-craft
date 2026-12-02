@@ -1311,4 +1311,77 @@ fi
       expect(run().candidates[0].worktree?.reason).toContain(path.join(ctx.tempDir, stage!));
     });
   });
+
+  it('cleans up a merged branch with verifiedMerge via pure Git even when ghRunner throws, and rejects invalid mergedCommit SHAs', () => {
+    runGit(ctx.repoDir, 'checkout', '-b', 'issue-201');
+    fs.writeFileSync(path.join(ctx.repoDir, 'issue-201.txt'), 'content 201\n', 'utf-8');
+    runGit(ctx.repoDir, 'add', 'issue-201.txt');
+    runGit(ctx.repoDir, 'commit', '-m', 'Task 201 commit');
+    const taskCommit = runGit(ctx.repoDir, 'rev-parse', 'HEAD');
+    runGit(ctx.repoDir, 'push', '-u', 'origin', 'issue-201');
+
+    const worktreeDir = path.join(ctx.tempDir, 'worktrees', 'issue-201');
+    runGit(ctx.repoDir, 'checkout', 'main');
+    runGit(ctx.repoDir, 'worktree', 'add', worktreeDir, 'issue-201');
+
+    runGit(ctx.repoDir, 'merge', '--squash', 'issue-201');
+    runGit(ctx.repoDir, 'commit', '-m', 'Squash merge PR #201');
+    const mergeCommit = runGit(ctx.repoDir, 'rev-parse', 'HEAD');
+    runGit(ctx.repoDir, 'push', 'origin', 'main');
+
+    expect(() =>
+      mapToCleanupRequest({
+        task: { root_issue_id: '201' },
+        inputs: {
+          parameters: {
+            candidates: [{
+              kind: 'task_branch',
+              branch: 'issue-201',
+              commit: taskCommit,
+              verified_merge: { merged_commit: 'not-a-sha' },
+              created: true,
+              consumers_finished: true,
+            }],
+          },
+        },
+      }, { repoDir: ctx.repoDir }),
+    ).toThrow(/valid full commit SHA/i);
+
+    const { request } = mapToCleanupRequest({
+      task: { root_issue_id: '201' },
+      inputs: {
+        parameters: {
+          candidates: [{
+            kind: 'task_branch',
+            worktree: worktreeDir,
+            branch: 'issue-201',
+            commit: taskCommit,
+            base_branch: 'main',
+            delivery_target: 'owner/test-repo',
+            base_remote: 'origin',
+            push_remote: 'origin',
+            verified_merge: {
+              merged_commit: mergeCommit,
+              head_repository: 'owner/test-repo',
+            },
+            created: true,
+            consumers_finished: true,
+          }],
+        },
+      },
+    }, { repoDir: ctx.repoDir });
+
+    const result = cleanup(request, {
+      ghRunner: (args) => {
+        throw new Error(`ghRunner must not be invoked when verifiedMerge is supplied: ${args.join(' ')}`);
+      },
+    });
+
+    expect(result.outcome).toBe('cleaned');
+    expect(result.candidates[0].worktree?.status).toBe('removed');
+    expect(result.candidates[0].remoteBranch?.status).toBe('removed');
+    expect(result.candidates[0].localBranch?.status).toBe('removed');
+    expect(fs.existsSync(worktreeDir)).toBe(false);
+    expect(runGit(ctx.repoDir, 'ls-remote', '--refs', 'origin', 'refs/heads/issue-201')).toBe('');
+  });
 });

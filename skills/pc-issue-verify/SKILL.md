@@ -6,14 +6,12 @@ allowed-tools: Bash, Read, Glob, Grep
 
 # /pc-issue-verify
 
-Authoritative instructions for evaluating the integrated delivery of an issue: verifying combined delivery evidence, scientific research artifacts, and the integrated Git HEAD against the original parent objectives and falsifiable acceptance criteria.
-
-When assigned acceptance-backed issue closure or final reconciliation, follow [the closure contract](references/closure.md) in the retained checkout and return its result instead of rerunning the verification protocol below.
+Authoritative read-only instructions for evaluating the integrated delivery of an issue: verifying combined delivery evidence, scientific research artifacts, and the integrated Git HEAD against the original parent objectives and falsifiable acceptance criteria.
 
 This skill is invoked directly by a human or agent with an issue reference or explicit verification parameters.
 
 > [!IMPORTANT]
-> **Crucial Boundary**: During verification, the verifier evaluates and reports findings. Explicit closure assignments may update issue state and parent tasklists after acceptance. It does NOT schedule repairs, edit code, or dispatch rework tasks itself; all findings return directly to the caller.
+> **Crucial Boundary**: Verification is 100% read-only. The verifier evaluates and reports findings; it does NOT close or reopen issues, modify repository code, schedule repairs, or dispatch rework tasks itself. Issue-tree closure is handled separately by the orchestrator kernel on `finish` or manually via `packages/issues/src/cli.ts`. All findings return directly to the caller.
 
 ## Working directory
 

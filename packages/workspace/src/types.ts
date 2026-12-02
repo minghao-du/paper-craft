@@ -95,6 +95,11 @@ export interface VenvConfirmation {
   source: string;
 }
 
+export interface VerifiedMergeEvidence {
+  mergedCommit: string;
+  headRepository?: string;
+}
+
 export interface TaskBranchCleanupCandidate {
   kind: 'task_branch';
   worktree?: string;
@@ -105,6 +110,7 @@ export interface TaskBranchCleanupCandidate {
   baseRemote?: string;
   pushRemote?: string;
   pr?: number | string | PrDeliveryEvidence;
+  verifiedMerge?: VerifiedMergeEvidence;
   noChangeBase?: string;
   created?: boolean;
   ownershipEvidence?: OwnershipEvidence;

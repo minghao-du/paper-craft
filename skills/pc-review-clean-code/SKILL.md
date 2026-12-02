@@ -41,24 +41,17 @@ Flag these with high priority:
 
 ## Output Format
 
-### Strengths
-Acknowledge well-written code and good practices (comprehensive testing, performance optimizations, clean abstractions).
-
-### Critical Issues
-Major problems impacting functionality or maintainability. Each with:
-- Location (file:line)
-- What's wrong and why it matters
-- Concrete fix or code example
-
-### Improvements
-Specific suggestions for better adherence to clean code principles. Explain the *why* behind each recommendation.
-
-### Refactoring Opportunities
-Concrete before/after examples showing how to improve problematic code.
+Keep output strictly focused on actionable defects:
+- **Do NOT emit `Strengths` prose, empty section headers, or unflagged file/function inventories.**
+- **When clean (zero defects):** Output `<= 5` lines listing the reviewed files and `pass`:
+  ```text
+  Reviewed: <comma-separated file paths>
+  Verdict: pass
+  ```
+- **When defects exist:** Output only concrete findings with exact `file:line` locations, severity (`Critical` or `Improvement`), what is wrong and why it matters, and a concrete fix or before/after snippet.
 
 ## Completion Criteria
 
 - [ ] Every hunk in the diff evaluated against the review criteria above
 - [ ] Test antipattern table checked against all test files in the diff
-- [ ] Each finding includes location, rationale, and actionable fix
-- [ ] Strengths section acknowledges good practices (not empty unless the code has none)
+- [ ] Every finding includes `file:line`, rationale, and concrete fix (and zero `Strengths` prose or empty sections are emitted)

@@ -24,19 +24,19 @@
     "zh": "b62f0dc4a8f5b112"
   },
   "/paper-craft-design-decisions/deterministic-steps-within-skills": {
-    "en": "1110fb2d3d40b59a",
-    "zh": "0c4a5bb13e83b215"
+    "en": "134568e1483c3197",
+    "zh": "6e5bacefc0299f4d"
   },
   "/paper-craft-design-decisions/unified-receipt-contract": {
-    "en": "3ee0f01a3865655a",
-    "zh": "94dae34b6473fd7e"
+    "en": "e455a8edf9e2fb3f",
+    "zh": "508c32a2dfbc02a8"
   },
   "/paper-craft-design-decisions/workspace-ownership": {
-    "en": "e0b8817a51a58656",
-    "zh": "c01ce6e70a8440b6"
+    "en": "8b883608da06da02",
+    "zh": "5aea48417f9239b6"
   },
   "/paper-craft-design-decisions/workflow-decoupling": {
-    "en": "5fad8dbf2f6e1b4a",
-    "zh": "0673f4af76598fd4"
+    "en": "f7e0f942da0df41a",
+    "zh": "4dd1e7d330dfa254"
   }
 }

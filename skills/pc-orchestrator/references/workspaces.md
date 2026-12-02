@@ -1,9 +1,12 @@
 # Workspace lifecycle and dispatch
 
 Apply this contract to every workflow, including custom stages, replanning, repairs, and nested agents.
-Each stage in the workflow defines an abstract logical stage (e.g., `workspace_prepare`, `issue_plan`,
-`issue_work`, `issue_verify`, `pipeline_refactor`, `workspace_cleanup`), completely decoupled from its
-execution provider (`type: "skill"`).
+Each stage in the workflow defines a cognitive logical stage (e.g., `issue_plan`, `issue_work`,
+`issue_land`, `pipeline_refactor_audit`, `pipeline_refactor_execute`, `pipeline_refactor_redeliver`,
+`issue_verify`, `research_record`, `scope_replan`), decoupled from its execution provider (`type: "skill"`).
+Environment preparation (`EnvironmentIntent`) and terminal issue-tree closure + cleanup (`finish`) are
+executed deterministically by the lifecycle kernel rather than as separate LLM workflow stages.
+
 Every stage's execution context is explicitly materialized as a Task Input Envelope file
 (`<receipt_root>/<step_index>-input.json`) before dispatch, and every provider adheres to the unified
 Receipt Contract (`{ execution_status, result, receipt_path, summary }` + Markdown receipt).
@@ -33,9 +36,9 @@ and durable execution receipts:
 └── .paper-craft/receipts/issue-<root_issue_id>/  # <receipt_root> (DURABLE)
     ├── state.json                      # Authoritative state machine snapshot
     ├── 01-input.json                   # Step 1 Task Input Envelope
-    ├── 01-workspace-prepare-receipt.md # Step 1 Receipt
+    ├── 01-stage_1_plan-issue-1-try-1.md # Step 1 Receipt
     ├── 02-input.json                   # Step 2 Task Input Envelope
-    ├── 02-issue-plan-receipt.md        # Step 2 Receipt
+    ├── 02-stage_2_work-issue-1-try-1.md # Step 2 Receipt
     └── ...
 ```
 
@@ -53,48 +56,24 @@ and durable execution receipts:
 
 ---
 
-## Preparation (`workspace_prepare`)
+## Kernel-Owned Environment Preparation (`EnvironmentIntent`)
 
-Before executing any professional stage that requires codebase access, execute the `workspace_prepare` stage
-in the supplied source checkout to validate the source and prepare the target environment.
+During `dispatch`, `workflow-policy` derives an `EnvironmentIntent` from the target stage and current
+delivery state, and `run-operations` executes `packages/workspace` preparation/validation deterministically
+before writing `<step_index>-input.json` and granting launch:
 
-### Execution Provider Resolution
-The `workspace_prepare` stage is executed via a specialized skill subagent:
-- **Skill Provider**:
-  ```json
-  {
-    "provider": {
-      "type": "skill",
-      "target": "pc-workspace",
-      "args": []
-    }
-  }
-  ```
-  The Orchestrator uses the [dispatch and launch step](../SKILL.md#3-execution-loop) to start `pc-workspace`. The subagent validates source checkout, creates or reuses the target
-  worktree, writes the receipt, and returns the compact JSON report.
+| `EnvironmentIntent` | Target Stages | Kernel Behaviour |
+| --- | --- | --- |
+| `primary_checkout` | `issue_plan`, `pipeline_refactor_audit`, `research_record`, root `scope_replan` | Validates persistent primary checkout against base remote/branch without creating a disposable worktree. |
+| `fresh_feature_branch` | Initial `issue_work`, post-merge `issue_work` rework, `pipeline_refactor_execute` | Creates/resets an isolated feature worktree and branch from the current integrated base, linking configured `shared_paths`. |
+| `reuse_unmerged_feature` | `issue_land`, `pipeline_refactor_redeliver`, pre-merge `issue_work` retry/rework, item-scoped `scope_replan` | Reuses and validates the active unmerged feature worktree, branch, and latest delivered SHA. |
+| `detached_commit` | `issue_verify` | Prepares an isolated detached worktree (`branch: null`) pinned to the integrated base commit SHA. |
 
-### Acceptance Gate & Explicit Environment Passing
-Accept preparation only when:
-1. `execution_status` is `"succeeded"`.
-2. `result` contains verified environment properties matching the assigned task:
-   - `worktree` / `working_directory`: Absolute path to the prepared environment.
-   - `repository`: Verified repository identifier.
-   - `branch`: Feature branch name, or `null` for detached environments.
-   - `baseBranch`: Integrated base branch (e.g. `main`).
-   - `commit`: Verified commit SHA.
-   - `outcome`: `prepared` (newly created) or `reused` (compatible existing environment).
-3. The physical receipt exists at `contract.receipt_path` and is non-empty.
-
-The preparation receipt records its source execution directory separately from the target environment in `result`. Record whether the target was created or reused. Request/envelope and completion records preserve explicit environment assignments and preparation evidence (there is no `context.workspaces` registry): callers pass the chosen `workdir`/`branch`/`commit` explicitly on each dispatch and link relevant preparation receipts via `predecessor_receipts`. Resolve uncertain creation ownership after an interruption before allowing cleanup. Professional tasks proceed only after accepted preparation.
-
-### Environment Reuse Rules
-- **Compatible Stages**: Reuse accepted feature environments across compatible sequential stages (e.g., `issue_work`
-  and implementation self-review), forwarding their environment receipt and latest verified SHA.
-- **Repairs & Rework**: After code repairs, update the recorded SHA to the new verified commit.
-- **Integrated Base / Detached Verification**: For integrated acceptance (`issue_verify`), prepare a fresh detached
-  worktree pinned to the integrated base commit (`branch: null`). Feature-branch receipts provide historical delivery evidence.
-- **New Features or Refactors**: Prepare a fresh worktree from the requested current base rather than mutating an
-  existing environment assigned to another task.
+### Environment Invariants
+- **No Separate `workspace_prepare` Stage**: Specialists launched from a kernel-prepared Task Input Envelope receive an already-validated `environment` block and skip redundant `packages/workspace/src/cli.ts verify` calls.
+- **Explicit Context Preservation**: Request/envelope and completion records preserve `working_directory`, optional `primary_checkout`, `repository`, `base_branch`, `branch`, and `commit` so retries and resumptions restore the exact directory binding without a separate `context.workspaces` registry.
+- **Precondition Failures**: If automatic preparation detects dirty tracked/untracked conflicts, missing base commits, or branch collisions, `dispatch` fails fast before launch so the Orchestrator can halt to the Decision Board.
+- **Manual Fallback**: Direct human or standalone skill invocations outside an orchestrated envelope still use [pc-workspace](../../pc-workspace/SKILL.md) `prepare` and `verify` directly.
 
 ---
 
@@ -107,7 +86,7 @@ The [lifecycle dispatch operation](../SKILL.md#lifecycle-operations) writes the 
 The envelope encapsulates 7 mandatory sections:
 1. `task`: `{ logical_stage, step_index, attempt, root_issue_id, current_issue_id }`
 2. `provider`: `{ type: "skill", target, args }`
-3. `environment`: `{ working_directory, repository, base_branch, branch, commit }`
+3. `environment`: `{ working_directory, primary_checkout?, repository, base_branch, branch, commit }`
 4. `inputs`: `{ objective, scope, acceptance_criteria, predecessor_receipts, parameters }`
 5. `contract`: `{ receipt_path, receipt_template }`
 6. `budgets`: `{ delivery_attempts_used, delivery_attempts_max, replans_used, replans_max }`
@@ -124,7 +103,7 @@ The envelope encapsulates 7 mandatory sections:
   1. Read the Task Input Envelope at the path above to obtain your full task context, inputs, predecessor receipts, environment, and contract requirements.
   2. Bind your execution to `environment.working_directory` (using `environment.primary_checkout` when referencing unlinked primary-repo assets), read `AGENTS.md` (or `CLAUDE.md` if absent) there plus any project/compute policies it references before running domain commands or editing repository files, and follow the specialized instructions in the installed `<skill_name>` skill’s `SKILL.md`. Project language rules do not override deterministic CLI-generated mechanical receipts.
   3. Complete the assigned objective adhering to `inputs.acceptance_criteria`.
-  4. Ensure a durable Markdown receipt exists at `contract.receipt_path` matching `contract.receipt_template` — if the skill's CLI kernel already wrote it (e.g. `pc-workspace`), preserve that file verbatim without translating, enriching, or rewriting it.
+  4. Ensure a durable Markdown receipt exists at `contract.receipt_path` matching `contract.receipt_template` — if a deterministic skill CLI already wrote it, preserve that file verbatim without translating, enriching, or rewriting it.
   5. Return ONLY the standard compact JSON execution report:
   ```json
   {
@@ -141,8 +120,8 @@ Supply `environment.working_directory` as an explicit absolute directory. Bind t
 supported by the platform adapter. If the platform exposes only a prompt, require explicit command working directories
 or `cd "<absolute-directory>" && ...` for each command, plus absolute file paths.
 Inject [the environment contract](../../pc-workspace/references/environment.md) into every dispatch.
-Require entry validation and the same binding for every nested agent, including read-only reviewers.
-A request for another environment returns to the orchestrator for preparation. Missing or conflicting environment
+Require entry validation (skipping redundant `packages/workspace` `verify` only when launched from a kernel-prepared envelope) and the same binding for every nested agent, including read-only reviewers.
+A request for another environment returns to the orchestrator. Missing or conflicting environment
 state blocks professional execution and follows the fail-fast halt protocol.
 
 ---
@@ -173,28 +152,31 @@ Return only this compact JSON object on standard output:
 - `failed`: An execution error or unrecoverable defect prevents a reliable result.
 
 ### Physical Markdown Receipt
-The provider must ensure a complete Markdown receipt exists at `contract.receipt_path` conforming to `contract.receipt_template`.
-When a deterministic skill CLI (such as `pc-workspace`) writes `contract.receipt_path` directly, keep that CLI-generated receipt verbatim without manual rewriting or translation. Otherwise, the specialist subagent writes the receipt capturing full execution logs, git status, environment verification, artifacts created, and verification evidence.
+The provider must ensure a complete Markdown receipt exists at `contract.receipt_path` conforming to `subagent-receipt.template.md`.
+Receipts record only incremental evidence produced by the dispatch (`## Summary & Decisions`, `## Verification Evidence`, `## Artifacts & Findings`) without duplicating `state.json` metadata headers or compact report JSON.
 
 ### Protocol Verification Gate
 The Orchestrator checks all 4 report fields (`execution_status`, `result`, `receipt_path`, `summary`) and verifies the
 physical presence of the receipt file. If the report is unparseable, missing, or contradictory, the Orchestrator
-immediately records the defect via the lifecycle kernel helper (`packages/orchestrator/src/cli.ts complete`) and halts to the Blocker Decision Board without guessing missing conclusions.
+immediately records the defect via `packages/orchestrator/src/cli.ts complete` and halts to the Blocker Decision Board without guessing missing conclusions.
 
 ---
 
-## Completion, cleanup, and recovery (`workspace_cleanup`)
+## Checkpointed Closure & Cleanup (`finish`)
 
-After required delivery, acceptance, and research recording succeed, execute the `workspace_cleanup` stage.
+After all required cognitive stages (and any approved discretionary skips) satisfy `inspect.finish_check`,
+`resolve --decision finish --reason "<reason>"` executes issue-tree closure (`closeTree` from `packages/issues`)
+and workspace cleanup (`cleanup` from `packages/workspace`) deterministically inside the kernel.
 
 ### Cleanup Resolution
-- **Skill Provider**: `provider: { type: "skill", target: "pc-workspace", args: ["--cleanup"] }`
-
-1. Run `inspect` (or `inspect --field cleanup --json` for a compact slice when full output would be large) after tree `issue_finalize`. If `cleanup` is absent or `cleanup.status` is `refinalization_required` or `inventory_unavailable`, obtain valid, current tree finalization evidence. For `first_attempt`, pass `cleanup.parameters` (e.g. queried via `inspect --field cleanup.parameters --json` in the request JSON serializer without manual transcription) as the cleanup dispatch `parameters`. The first attempt includes the full inventory, including already-absent candidates.
-2. Run `complete` with the verbatim `pc-workspace` compact report to preserve all removed and retained path and branch evidence, including retention reasons. Check `execution_status` before interpreting `result`. Route `blocked` or `failed` to [Halt & Escalation](../SKILL.md#halt--escalation-protocol). Failed or interrupted workflows retain their environments for diagnosis.
-3. On `succeeded`, run `inspect` (or `inspect --field cleanup --json`) to check `cleanup.status` and `cleanup.missing_evidence`. When `cleanup.status` is `retry`, use `cleanup.missing_evidence` and the cleanup receipt to identify remaining resources and blockers. Retry only when the blocker has cleared within the existing cleanup authority. If ownership or disposition requires user judgment, pause with `resolve --decision wait_user` and present the specific resource, why it was retained, and the decision needed. Unresolved inventory items keep cleanup incomplete.
-4. To retry, run `resolve --decision continue --next-stage workspace_cleanup` (or use the configured stage ID) and dispatch the configured `pc-workspace` skill with a new `request_id` and the updated `cleanup.parameters` object from `inspect` (e.g. `inspect --field cleanup.parameters --json`). The helper preserves candidate metadata and returns the full inventory when the reports do not support a reliable subset. Live eligibility checks remain part of the [workspace cleanup contract](../../pc-workspace/SKILL.md#5-cleanup-protocol).
-5. After `complete`, require `inspect` (or `inspect --field finish_check --json`) to return `finish_check.status: ready` before `resolve --decision finish`.
+1. **Preflight Check**: Verify `inspect --field finish_check --json` (and `gate_dispositions` if any optional gate remains open) before invoking `resolve --decision finish`.
+2. **Deterministic Closure & Preservation**: The kernel closes accepted issues bottom-up with their verified acceptance receipts, preserves durable `processed/`, `results/`, `logs/`, `research-state/`, and configured `preserve_paths` under the primary checkout, and removes eligible worktrees plus merged/zero-diff local and remote task branches belonging to the root issue tree.
+3. **Checkpointed Recovery on `blocked` or `incomplete`**:
+   - Each closed issue and removed worktree/branch is checkpointed in kernel state so retries never repeat completed operations.
+   - If `finish` reports `blocked` or `incomplete` (e.g., dirty/unmerged worktree, destination file conflict, real `.venv` awaiting primary verification, unresolved resource ownership, or GitHub API failure), the kernel preserves diagnostics and retained resource reasons.
+   - Present the retained resources and reasons via the [Decision Board](../SKILL.md#halt--escalation-protocol). Once resolved, re-run `resolve --decision finish --reason "<reason>"` from the saved checkpoint. Failed or interrupted workflows retain their environments for diagnosis.
 
 ### Completion Records & Resumption Evidence
-Request/envelope files, completion records, and runtime `context` preserve explicit environment assignments, preparation receipts, and cleanup results across restarts. Resume by inspecting state (`cli.ts inspect`) and recorded preparation/cleanup receipts, supply explicit `workdir`, `branch`, and `commit` fields on subsequent dispatches, and validate live workspace state before further professional work. Historical receipts retain removed paths as audit history and point to durable evidence for subsequent use.
+Request/envelope files, completion records, and checkpointed `finish` state preserve explicit environment assignments,
+closure status, and cleanup results across restarts. Resume by inspecting state (`cli.ts inspect`) and recorded receipts.
+Historical receipts retain removed paths as audit history and point to durable evidence for subsequent use.

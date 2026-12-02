@@ -23,9 +23,11 @@ Before starting work, ensure the following inputs are available:
 ### Step 0: Validate the assigned environment
 
 Follow [the environment contract](../pc-workspace/references/environment.md).
-Require a prepared feature worktree before implementation. For manual use, prepare it first with
-[pc-workspace](../pc-workspace/SKILL.md). Validate the assigned repository, branch, expected HEAD,
-and clean working tree. Preserve conflicts and return expected and observed values to the caller.
+Require a prepared feature worktree before implementation.
+- **Orchestrated Task Input Envelope:** When launched from a kernel-prepared Task Input Envelope, the lifecycle kernel has already resolved `EnvironmentIntent` and validated the workspace; skip redundant `packages/workspace/src/cli.ts verify` calls and bind directly to `environment.working_directory`.
+- **Manual / direct invocation:** Prepare the worktree first with [pc-workspace](../pc-workspace/SKILL.md) and run `packages/workspace/src/cli.ts verify` to validate the assigned repository, branch, expected HEAD, and clean working tree.
+
+Preserve conflicts and return expected and observed values to the caller.
 Keep the worktree for review and rework, and record the validated environment before editing.
 
 ### Step 1: Input and prerequisite verification
@@ -75,7 +77,7 @@ Record a user's mid-implementation clarification in the receipt (for the PR body
   - Static type checks (e.g. `npm run typecheck`, `pyright`, `mypy`)
   - Linting and formatting (e.g. `npm run lint`, `ruff check`, `cargo clippy`)
   - Automated test suite (e.g. `npm test`, `pytest`, `cargo test`)
-- When Snakemake workflows are involved, follow incremental recovery before rerunning.
+- When pipeline or Snakemake files (`workflow/`, `Snakefile`, `*.smk`, `config/*.yaml`, `config/schema.json`, `config/profiles/`) are touched, apply the L1 / L2 / L3 change-surface verification tiers in [Snakemake smoke validation](../pc-pipeline-snakemake/references/smoke.md#change-surface-verification-tiers-l1--l2--l3) (escalating upward whenever uncertain, and recording the chosen tier + rationale) and follow incremental recovery before rerunning failed DAGs.
 
 ### Step 3: In-flight execution and passive-first waiting
 
@@ -107,22 +109,26 @@ Apply these universal principles to all local and remote computation, training, 
 
 After implementation and verification finish, complete self-review before the final commit and delivery.
 
-1. Fix the review scope to the issue's full changes from the merge-base with `origin/<baseBranch>`, including committed, staged, unstaged, and new issue files. Give each reviewer the same absolute working directory, repository, branch, base SHA, current HEAD, changed-file list, issue requirements, and verification evidence. Bind its execution to that directory under the environment contract. Keep the reviewed files unchanged while reviewers run.
-2. Use the [current session's native subagent tools](../lib/agent-platform.md) to launch one read-only subagent instructed to read and follow [pc-review-clean-code](../pc-review-clean-code/SKILL.md) and then [pc-review-code-reuse](../pc-review-code-reuse/SKILL.md), returning findings and evidence separately for each skill. Resolve skill paths relative to this skill's real installation directory and pass their absolute paths.
-   When the task produces or relies on computational research conclusions, launch a separate read-only subagent in parallel to follow [pc-skeptic](../pc-skeptic/SKILL.md), with the exact claims and supporting artifacts or logs. Otherwise skip this subagent and record that no computational research conclusion requires audit.
-   Require each subagent to cover the supplied working-tree scope, including uncommitted and new files, and return findings and evidence for every assigned skill. The implementation agent owns all repairs.
-3. Wait for every required review. Resolve missing review evidence with the original reviewer and release completed reviewers when their results have been consumed. Reconcile findings against the issue scope and repository guidance, fix confirmed defects, and record a reason for dismissed findings or optional suggestions. Re-run configured quality gates after repairs.
-4. Reassess which reviews the repairs affect, including shared dependencies and changed claims or evidence. Use one fresh read-only subagent for affected clean-code and code-reuse reviews against the updated changes, running only the affected skills. Use a separate fresh subagent for an affected skeptic review. Retain unaffected review results with a reason. Repeat repair and affected re-review until every required review is complete and all confirmed defects and unresolved skeptic concerns are resolved.
-5. If a required subagent cannot run, fails, or lacks necessary evidence, preserve completed work and report a blocked outcome with the missing review or evidence and recovery action. Resume the outstanding reviews before declaring completion.
+1. Fix the review scope to the issue's full changes from the merge-base with `origin/<baseBranch>`, including committed, staged, unstaged, and new issue files.
+2. **Code, workflow, schema, or test changes (subagent review required):** Whenever ANY executable code, workflow rule, schema, or test file changes:
+   - Give each reviewer the same absolute working directory, repository, branch, base SHA, current HEAD, changed-file list, issue requirements, and verification evidence. Bind its execution to that directory under the environment contract and keep the reviewed files unchanged while reviewers run.
+   - Use the [current session's native subagent tools](../lib/agent-platform.md) to launch **1 independent read-only review subagent** instructed to read and follow [pc-review-clean-code](../pc-review-clean-code/SKILL.md) and then [pc-review-code-reuse](../pc-review-code-reuse/SKILL.md), returning findings and evidence separately for each skill. Resolve skill paths relative to this skill's real installation directory and pass their absolute paths.
+   - When the task produces or relies on computational research conclusions, launch a separate read-only subagent in parallel to follow [pc-skeptic](../pc-skeptic/SKILL.md), with the exact claims and supporting artifacts or logs. Otherwise skip `pc-skeptic` and record that no computational research conclusion requires audit.
+   - Require each subagent to cover the supplied working-tree scope, including uncommitted and new files, and return findings and evidence for every assigned skill. The implementation agent owns all repairs.
+   - Record `self_review: "completed"` in compact `result` once required reviews and repairs pass.
+3. **Pure documentation/static-text changes (`inline_docs_only`):** Strictly ONLY when 100% of changed files are pure documentation, comments, or static text (zero executable code, workflow rules, schemas, or test files), you may perform an inline self-review instead of launching a review subagent, verify doc/lint gates (e.g. `pnpm docs:check`), and report `self_review: "inline_docs_only"` with the explicit scope rationale in the receipt.
+4. Wait for every required review. Resolve missing review evidence with the original reviewer and release completed reviewers when their results have been consumed. Reconcile findings against the issue scope and repository guidance, fix confirmed defects, and record a reason for dismissed findings or optional suggestions. Re-run configured quality gates after repairs.
+5. **Post-repair re-review rule:** After fixes, launch a fresh read-only subagent for affected skills (`pc-review-clean-code`, `pc-review-code-reuse`, or separate `pc-skeptic`) whenever logic, control-flow, or contracts changed. Mechanical naming or constant tweaks with green quality gates may be cleared directly by the worker with explicit rationale in the receipt. Retain unaffected review results with a reason.
+6. If a required subagent cannot run, fails, or lacks necessary evidence, preserve completed work and report a blocked outcome with the missing review or evidence and recovery action. Resume the outstanding reviews before declaring completion.
 
 ### Step 5: Pre-commit quality gates, workspace check, and commit
 
 Before creating the final delivery commit, pass all applicable project quality gates and maintain zero transient artifacts in git history:
 1. **Pre-commit quality gates:** Inspect `PRE-MERGE-CHECKLIST.md` in the repo root, or the `Pre-PR Quality Checklist` / `Pre-Merge Checklist` section in `AGENTS.md` / `CLAUDE.md`, together with `.paper-craft/compute.md` when present. For each required check, reuse its latest passing result from Step 2 or Step 4 when its inputs, command, and required execution environment still match. Run checks with missing, failed, or stale results using the project's declared toolchain in the environment required by `.paper-craft/compute.md` when present. Resolve every failure in scope before staging.
 2. **Workspace check:** Complete the [workspace check](../pc-workspace/references/environment.md#workspace-check) before staging. Apply it before reporting a failed or blocked execution as well.
-3. **Selective staging:** Stage modified or new source and test files individually using per-file commands:
+3. **Selective staging:** Stage modified or new source, test, and doc files explicitly using single-file or multi-file explicit paths:
    ```bash
-   git add <file>
+   git add -- <file1> <file2> ...
    ```
    Never use indiscriminate staging commands (`git add .`, `git add -A`, or `git commit -a`).
 4. **Pre-commit cached diff audit:** Before creating any commit, audit the staged cache:
@@ -147,7 +153,13 @@ A task is complete only when all criteria are met:
 ## Task Outputs
 
 1. **Git delivery:** Report the full verified feature HEAD. When the acceptance criteria are met using existing code, preserve that HEAD. For a zero-diff handoff, refresh the assigned base from its verified remote, resolve its full commit SHA, confirm a clean worktree (including untracked files), and compare the two pinned revisions with `git diff --quiet --no-ext-diff --ignore-submodules=none <base-sha>...<work-sha> --`. Record `no_change_base: "<base-sha>"` in the compact result only on a successful empty comparison. Include the repository, branch, comparison, and the evidence satisfying each acceptance criterion in the receipt. Exit status 1 indicates changes for PR delivery. Diagnose any other nonzero status before reporting the result.
-2. **Verification evidence:** For a successful implementation delivery, report the full verified Git SHA in `commit`, `self_review: "completed"` after Step 4, and `quality_gates: "passed"` (or a summary object with `status: "passed"`). Use `external_compute: "none"` for local work. For remote work, supply one job object or a nonempty list covering every required job. Each object carries `status: "completed"`, a string `job_id`, a successful `exit_code` (0, "0", or "0:0"), and a nonempty list of absolute durable paths on that host in `checked_artifacts`, and `artifact_delivery` from [remote artifact delivery](../pc-workspace/references/remote-delivery.md). Add `provenance` to that object describing how the named job produced the outputs or verified permitted reuse against prior evidence. Keep the supporting gate outputs, reviews, repairs, finding dispositions, and any skeptic skip reason in the receipt. Report actual blockers or scope decisions through their normal outcomes.
+2. **Verification evidence:** For a successful implementation delivery, report:
+   - Full verified Git SHA in `commit`
+   - `self_review`: `"completed"` (when any code/workflow/schema/test file changed) or `"inline_docs_only"` (strictly for 100% pure documentation/comment/static-text changes)
+   - `quality_gates`: `"passed"` (or a summary object with `status: "passed"`)
+   - `research_state_impact`: `"required"` | `"none"` and `research_impact_reason` (explaining whether new scientific findings, experimental outcomes, or research decisions require updating `research-state/`)
+   - `external_compute`: `"none"` for local work, or one job object / nonempty list covering every required job (carrying `status: "completed"`, string `job_id`, successful `exit_code` `0`/`"0"`/`"0:0"`, nonempty list of absolute durable paths in `checked_artifacts`, `artifact_delivery` from [remote artifact delivery](../pc-workspace/references/remote-delivery.md), and `provenance`).
+   Do NOT hand-list `changed_paths` in compact `result` JSON — the kernel collects touched Git paths deterministically from Git. Keep supporting gate outputs (including pipeline verification tier L1/L2/L3 when applicable), reviews, repairs, finding dispositions, and any skeptic skip reason in the receipt. Report actual blockers or scope decisions through their normal outcomes.
 3. **Summary:** Concise report of implementation details and verification evidence.
 4. **Environment:** `repository` (`owner/repo`), absolute `working_directory` / `worktree`, `branch`, `baseBranch`, and final verified `commit` SHA. Refresh `commit` after implementation so the next worker can validate the delivered HEAD. Include this context in any assigned result file, including blocked or rework results when available.
 5. **Deliverable locations:** Complete [worker delivery](../pc-workspace/references/environment.md#worker-delivery) for required non-Git deliverables and report `artifact_locations` with verification evidence.

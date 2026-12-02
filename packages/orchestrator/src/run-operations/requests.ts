@@ -379,6 +379,8 @@ const FORBIDDEN_PLAN_ACCEPTANCE_KEYS = [
   "landing-dispatch-id",
   "complete_sequence",
   "complete-sequence",
+  "skip_stages",
+  "skip-stage",
   "options",
   "option",
   "plan",
@@ -406,6 +408,8 @@ const RESOLVE_ALLOWED_FIELDS = [
   "landing-dispatch-id",
   "complete_sequence",
   "complete-sequence",
+  "skip_stages",
+  "skip-stage",
 ];
 
 export function parseResolveOptions(
@@ -520,13 +524,29 @@ export function parseResolveOptions(
 
   const currentIssue = raw.current_issue ?? raw["current-issue"];
   const noChangeId = raw.no_change_dispatch_id ?? raw["no-change-dispatch-id"];
+  const rawSkipStages = raw.skip_stages ?? raw["skip-stage"];
+  let skipStages: string[] | undefined = undefined;
+  if (rawSkipStages !== undefined) {
+    if (
+      !Array.isArray(rawSkipStages) ||
+      rawSkipStages.some((s) => typeof s !== "string" || !s.trim())
+    ) {
+      throw new Error("Field 'skip_stages' must be an array of non-empty strings.");
+    }
+    skipStages = rawSkipStages.map((s) => s.trim());
+    if (skipStages.length > 0 && decision !== "continue" && decision !== "finish") {
+      throw new Error(
+        `Field 'skip_stages' is only allowed with decision 'continue' or 'finish', got '${decision}'.`,
+      );
+    }
+  }
   if (noChangeId !== undefined) {
     if (typeof noChangeId !== "string" || !noChangeId.trim()) {
       throw new Error("Field 'no_change_dispatch_id' must be a non-empty string.");
     }
     if (decision !== "continue" || planDispatchId || raw.next_stage != null ||
         currentIssue != null || markLanded != null || landingDispatchId != null ||
-        completeSequence || raw.options !== undefined) {
+        completeSequence || (skipStages && skipStages.length > 0) || raw.options !== undefined) {
       throw new Error("No-change acceptance requires 'continue', a reason, and no other steering options.");
     }
   }
@@ -553,6 +573,9 @@ export function parseResolveOptions(
       : {}),
     ...(typeof completeSequence === "boolean"
       ? { complete_sequence: completeSequence }
+      : {}),
+    ...(skipStages && skipStages.length > 0
+      ? { skip_stages: skipStages }
       : {}),
   };
 }

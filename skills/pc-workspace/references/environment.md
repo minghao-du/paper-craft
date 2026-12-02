@@ -7,16 +7,16 @@ Before running any project command or modifying files, read `AGENTS.md` (or `CLA
 in the assigned checkout together with any project or compute policy documents it references,
 and strictly follow their execution boundaries and environment rules.
 
-Run the workspace helper's read-only verification before work. Use `clean` when the task requires a
-clean checkout and `allow-dirty` when its scope includes uncommitted or new files.
+**When to run `packages/workspace/src/cli.ts verify`:**
+- **Orchestrated Task Input Envelope:** When launched from a kernel-prepared Task Input Envelope, `dispatch` has already resolved `EnvironmentIntent` and prepared/validated `environment.working_directory`; skip redundant `verify` calls and bind directly to the envelope's `environment`.
+- **Manual / direct invocation (or recovery without an envelope):** Run the workspace helper's read-only verification before work. Use `clean` when the task requires a clean checkout and `allow-dirty` when its scope includes uncommitted or new files.
 
 ```bash
-node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/cli.ts verify --input-envelope "<envelope-path>" --cleanliness clean
+node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/cli.ts verify --repo-dir "<absolute-checkout-root>" --cleanliness clean
 ```
 
-For direct invocation, replace `--input-envelope` with `--repo-dir "<absolute-checkout-root>"`.
 Add `--repository <owner/repo>`, `--base-remote <remote>`, `--branch <name>` or `--detached`,
-and `--commit <full-sha>` when assigned. The helper checks the checkout root, base remote identity,
+and `--commit <full-sha>` when assigned (or pass `--input-envelope "<envelope-path>"` during manual envelope recovery). The helper checks the checkout root, base remote identity,
 branch or detached HEAD, and any expected full SHA. It uses the assigned or configured base remote
 when available, then prefers `upstream` in fork checkouts, `origin`, or the sole configured remote.
 Record the returned checkout, repository, branch, and commit. On failure, return the expected and

@@ -7,16 +7,20 @@ allowed-tools: Bash, Read, Write, Glob, Grep
 # /pc-workspace
 
 Manage Git working directories for implementation, review, integrated verification, and manual use.
-`pc-workspace` follows the **Kernel-Wrapper Pattern**: deterministic workspace operations are implemented in `packages/workspace` (`packages/workspace/src/cli.ts`, requiring Node.js >= 22), while this document serves as the cognitive wrapper guiding subagents through envelope execution, fallback recovery, and cleanup.
+`pc-workspace` follows the **Kernel-Wrapper Pattern**: deterministic workspace operations are implemented in `packages/workspace` (`packages/workspace/src/cli.ts`, requiring Node.js >= 22), while this document serves as the cognitive wrapper for manual/standalone CLI invocations, constrained-environment fallbacks, and recovery.
+
+**Orchestrated vs Manual Boundary:**
+- **Orchestrated workflow runs (`pc-orchestrator` v2.0.0):** The lifecycle kernel automatically resolves each cognitive stage's `EnvironmentIntent` inside `dispatch` (calling `packages/workspace` preparation/validation directly before launch) and executes checkpointed `cleanup` inside `resolve --decision finish`. Separate `workspace_prepare` and `workspace_cleanup` LLM stages are not dispatched, and specialists launched from a kernel-prepared Task Input Envelope skip redundant `verify` calls.
+- **Manual / standalone / fallback use:** Invoke `pc-workspace` (`prepare`, `verify`, `cleanup`) directly when working outside an orchestrated workflow, debugging/recovering retained resources, or running in a constrained environment.
 
 Prepared means that Git repository identity, absolute path, branch, revision, and required cleanliness are verified. Project dependency installation, compute connections, and data checks belong to the consuming task.
 To check an existing assignment, use [read-only verification](references/environment.md).
 
 ---
 
-## 1. Kernel-Wrapper Execution Standard
+## 1. Envelope & Programmatic Invocation
 
-Specialist subagents dispatched for workspace preparation execute the deterministic TypeScript CLI driven by the Task Input Envelope file (`<receipt_root>/<step>-input.json`).
+When `packages/workspace/src/cli.ts` is invoked with a Task Input Envelope file (`<receipt_root>/<step>-input.json`) for manual envelope preparation or cleanup recovery:
 
 ### Standard Envelope Invocation
 Run the CLI helper with the assigned input envelope:
@@ -26,7 +30,7 @@ node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-r
 ```
 
 ### Automated Kernel Actions
-Cleanup envelopes (`task.logical_stage: workspace_cleanup`) route to §5 before preparation.
+Cleanup envelopes (`cleanup --input-envelope`) route to §5 before preparation.
 
 When invoked with `--input-envelope`, the CLI automatically:
 1. Loads and parses the input envelope (`schema_version: "1.0"`).
@@ -70,8 +74,8 @@ The kernel emits a machine-parseable JSON object:
 - **`failed`**: Unrecoverable Git or environment error (corrupted envelope, invalid repository remote).
 
 ### Markdown Receipt (`contract.receipt_path`)
-The receipt file written by the kernel contains:
-- Metadata header: `root_issue_id`, `current_issue_id`, `task_type: workspace_prepare`, `execution_status`.
+When `--receipt-path` or `--input-envelope` writes a receipt file, the kernel writes:
+- Metadata header: `root_issue_id`, `current_issue_id`, `task_type` (`prepare` or `cleanup`), `execution_status`.
 - `## Compact Report`: JSON report block.
 - `## Artifacts`: `working_directory`, `repository`, `worktree`, `baseBranch`, `branch`, `commit`.
 - `## Verification`: Creation/reuse status, Git status checks, and repository identity verification.
@@ -170,7 +174,7 @@ For task branches, use the final delivered HEAD and PR identity for merged work.
 }
 ```
 
-For every detached verification worktree, including one created in the current run, omit `branch`, `created`, and `pr`. Verify that `root_issue_id` matches the cleanup root and that `issue` belongs to that tree. Use a successful `workspace_prepare` receipt recording creation, or a corresponding acceptance receipt that establishes ownership, as `source`. For a reused worktree, trace its ownership to one of these sources. Check that the source ties the in-scope issue to this repository, absolute worktree path, and pinned full SHA. Set `verification_completed: true` only after checking successful verification for that worktree and SHA.
+For every detached verification worktree, including one created in the current run, omit `branch`, `created`, and `pr`. Verify that `root_issue_id` matches the cleanup root and that `issue` belongs to that tree. Use a successful preparation/dispatch record recording creation, or a corresponding acceptance receipt that establishes ownership, as `source`. For a reused worktree, trace its ownership to one of these sources. Check that the source ties the in-scope issue to this repository, absolute worktree path, and pinned full SHA. Set `verification_completed: true` only after checking successful verification for that worktree and SHA.
 
 ```json
 {
@@ -180,7 +184,7 @@ For every detached verification worktree, including one created in the current r
   "ownership_evidence": {
     "root_issue_id": 12,
     "issue": 12,
-    "source": "/absolute/path/to/workspace_prepare-receipt.md"
+    "source": "/absolute/path/to/preparation-or-acceptance-receipt.md"
   },
   "consumers_finished": true,
   "verification_completed": true

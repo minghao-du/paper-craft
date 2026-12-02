@@ -51,6 +51,19 @@ it.each([
       const workflow = loadAndValidateWorkflow();
       delete workflow.delivery_complete_stage;
       workflow.version = "1.0.0";
+      workflow.stages.push(
+        {
+          id: "issue_finalize",
+          logical_task: "issue_finalize",
+          provider: { type: "skill", target: "pc-issue-finalize", args: [] },
+        },
+        {
+          id: "workspace_cleanup",
+          logical_task: "workspace_cleanup",
+          auxiliary: true,
+          provider: { type: "skill", target: "pc-workspace", args: ["--cleanup"] },
+        },
+      );
       workflowPath = path.join(receipt_root, "legacy-workflow.json");
       fs.writeFileSync(workflowPath, JSON.stringify(workflow));
     }
@@ -118,8 +131,13 @@ it.each([
     expect(fs.readFileSync(statePath, "utf8")).toBe(beforeReplay);
     expect(() => resolveDecision({ ...accept, reason: "Conflicting rationale" })).toThrow(/Conflicting/);
     settle(verify, { outcome: "verified", evaluatedHead: baseline });
-    expect(() => resolveDecision({ receipt_root, decision: "finish", reason: "Finish" }))
-      .toThrow(/issue-tree closure evidence/);
+    if (initialStage === "stage_3_verify") {
+      expect(() => resolveDecision({ receipt_root, decision: "finish", reason: "Finish" }))
+        .toThrow(/issue-tree closure evidence/);
+    } else {
+      expect(() => resolveDecision({ receipt_root, decision: "finish", reason: "Finish" }))
+        .toThrow(/research recording/);
+    }
 
     const retry = dispatchTask({
       receipt_root, request_id: "targeted-rework", stage: "stage_2_work",
@@ -134,24 +152,26 @@ it.each([
     expect(() => resolveDecision({ receipt_root, decision: "finish", reason: "Finish" }))
       .toThrow(/repeat verification is required/);
 
-    resolveDecision({
-      receipt_root, decision: "continue", next_stage: "issue_finalize",
-      reason: "Exercise a finalization report submitted after delivery changed.",
-    });
-    const finalize = start("issue_finalize", "finalize-with-stale-verification");
-    settle(finalize, {
-      outcome: "finalized", root_issue_id: "100", scope: "tree", candidates: [], unresolved: [],
-      issues: [{
-        repository: "OWNER/REPO", number: 100, state: "CLOSED",
-        acceptance_receipt: verify.receipt_path + "; previous research receipt",
-      }],
-    });
-    const stale = inspectState({ receipt_root });
-    expect(stale.active_dispatch).toBeNull();
-    expect(stale.cleanup).toBeUndefined();
-    expect(stale.finish_check.reasons).toEqual([
-      expect.stringContaining("repeat verification is required"),
-    ]);
+    if (initialStage === "stage_3_verify") {
+      resolveDecision({
+        receipt_root, decision: "continue", next_stage: "issue_finalize",
+        reason: "Exercise a finalization report submitted after delivery changed.",
+      });
+      const finalize = start("issue_finalize", "finalize-with-stale-verification");
+      settle(finalize, {
+        outcome: "finalized", root_issue_id: "100", scope: "tree", candidates: [], unresolved: [],
+        issues: [{
+          repository: "OWNER/REPO", number: 100, state: "CLOSED",
+          acceptance_receipt: verify.receipt_path + "; previous research receipt",
+        }],
+      });
+      const stale = inspectState({ receipt_root });
+      expect(stale.active_dispatch).toBeNull();
+      expect(stale.cleanup).toBeUndefined();
+      expect(stale.finish_check.reasons).toEqual([
+        expect.stringContaining("repeat verification is required"),
+      ]);
+    }
   } finally {
     env.cleanup();
   }

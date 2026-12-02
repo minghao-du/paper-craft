@@ -68,23 +68,24 @@ Orchestrator 根据当前 Codex 或 Antigravity 会话选择适配器。生命�
 技能指令指导 agent 进行判断、路由和恢复。固定辅助代码执行机械操作，并在运行时校验外部 JSON；TypeScript 类型本身不能校验文件或 agent 输出。
 
 - **Orchestrator 辅助代码（`packages/orchestrator/`）**：由四个高内聚核心模块及轻量 CLI 入口构成：
-  - **`run-operations`** 负责派发身份、授权语义、报告关联、信封协议、幂等性，以及 `init`、`dispatch`、`complete`、`resolve` 和 `inspect` 五个生命周期操作的组织协调。`init` 严格收窄为创建或恢复运行并移除快捷计划输入；`resolve` 通过 `plan_dispatch_id` 引用已记录的规划完成结果来接受规划，负责请求身份、新鲜度校验与幂等重放。
-  - **`workflow-policy`** 负责交付序列构造、阶段定义加载与校验、完成策略（completion policies）、重试/重规划预算以及验收证据检查。在接受规划时，内部校验依赖顺序并构造单根或拆分子任务交付序列，相关辅助函数保持为内部实现不对外导出，且不原地修改调用方输入。
+  - **`run-operations`** 负责有副作用的生命周期编排，覆盖 `init`（含集成 `--require-config` 配置校验）、`dispatch`（在授予启动许可前自动执行基于 `EnvironmentIntent` 的工作空间准备与校验）、`complete`（支持内联传入 `resolve` 标志实现单步结算与路由）、`resolve`（含 `--skip-stage` 检查与 `finish` 时基于检查点执行的 `closeTree` + `cleanup`）以及 `inspect`。
+  - **`workflow-policy`** 保持严格纯函数语义（零文件系统、Git 或 GitHub I/O），负责交付序列构造、阶段定义校验、`EnvironmentIntent` 推导、`GateDisposition`（`mandatory` 与 `discretionary`）求值、完成策略、重试/重规划预算及验收证据检查。
   - **Protocol**：负责信封与报告的结构定义、模式版本、纯结构校验与传输解析，不包含文件系统访问。
   - **RunStore**：负责运行目录文件布局、原子提交（状态与信封）及通过 pending commit 记录进行中断恢复。
   - **CLI（`cli.ts`、`envelope-cli.ts`）**：负责参数解析、输入媒介处理与终端输出格式化，不承载交付规则，不直接修改底层文件。
 - **配置辅助代码（`packages/workspace-config/`）**：TypeScript 模块解析并校验 orchestrator 使用的项目配置。
+- **Issue 与 PR 证据辅助代码（`packages/issues/`、`packages/pr-evidence/`）**：`packages/issues` 负责原样草稿发布、受管理任务清单及自底向上的 `closeTree`/`reopenIssue` 操作。`packages/pr-evidence` 正交依赖 `packages/workspace` 的 Git/远端辅助能力，不与 `orchestrator` 或审查技能耦合，提供 `capture`、`verify`、`readback`、`hygiene` 与 `land --enforce-hygiene` 以执行带保护的压缩合并。
 - **专业辅助脚本（`skills/<skill>/scripts/`）**：现有专业任务辅助代码可以继续与技能放在一起，包括 Python 脚本。迁移 orchestrator 代码不要求改写所有技能。
 
-生命周期内核在结束一次实现任务的派发前，由工作流策略核验交付证据。尚未完成的工作保留在当前派发中。编排器负责后续路由。
+工作流策略在生命周期内核结算实现交付前核验交付证据，而 `run-operations` 直接从 Git 确定性地采集实际变更路径，不再信任 LLM 手工列出的路径。尚未完成的工作保留在当前派发中。编排器负责后续路由。
 
 Issue 发布负责原样提交草稿，并在创建成功后归档。规划和验收共用原生 Issue 关系及受管理任务清单的规则。整篇更新正文时必须保留该清单，发生冲突则向调用方报告。专家决定预期范围以及每个 Issue 是否通过验收。
 
-工作环境核验将技能收到的环境约定与实际检出目录进行比对。PR 审查与合并共享只读证据，将审查过的提交绑定到对应的 PR 和目标分支。合并技能依据该证据执行带提交保护的合并，并通过回读远端状态确认结果。清理时，工作流策略将待清理资源与已记录的处置结果对账，从同一结果得出完成状态和重试范围。工作空间清理在实际执行时核实每项资源能否安全移除。
+工作环境核验将约定与实际检出目录进行比对。PR 证据（`packages/pr-evidence`，正交依赖 `packages/workspace`）将审查过或经自审的提交绑定到对应 PR 和目标分支，在由编排器驱动的 `pc-issue-work` / `pc-pipeline-refactor` 分支上于 `land` 阶段直接强制执行 PR 卫生检查（`--enforce-hygiene`，将 `pc-pr-review` 保留给独立或未经自审的 PR），并通过回读远端状态确认合并结果。执行 `resolve --decision finish` 时，`run-operations` 以检查点机制运行 `closeTree` + `cleanup`，保留已完成进度并将 `blocked` 或 `incomplete` 结果升级至决策看板。
 
-新的 `dispatch` 将输入信封、尝试次数与 `handed_off` 状态一并提交，授予技能一次在平台上启动 agent 的权限。调用方须串行执行同一次运行内的操作。每个 JSON 请求的 `request_id` 在同一次运行内唯一。`init --force` 仅用于替换尚无派发产物的未使用运行目录（含初始化阶段损坏的状态）；一旦已经派发过任务，新的运行必须使用新的 receipt root。显式指定 receipt root 的 `init` 直接基于已保存的快照与 `workflow_locator` 恢复，不再重新读取外部工作流文件或当前项目配置。内核在准许新工作前检查请求历史。重放原始请求内容会返回已有派发或其完成记录（即使后续派发已处于活动状态），且不会再次授予启动权限。内核拒绝使用同一 ID 提交不同内容。暂停会阻止授予新的启动权限，已有授权与完成记录仍然有效。`inspect` 在业务路由上保持只读观察语义，但可完成未结束的存储 pending commit 恢复。
+新的 `dispatch` 推导 `EnvironmentIntent`、准备/核验目标环境，并将输入信封、尝试次数与 `handed_off` 状态一并提交，授予技能一次在平台上启动 agent 的权限。调用方须串行执行同一次运行内的操作。每个 JSON 请求的 `request_id` 在同一次运行内唯一。`init --force` 仅用于替换尚无派发产物的未使用运行目录（含初始化阶段损坏的状态）；一旦已经派发过任务，新的运行必须使用新的 receipt root。显式指定 receipt root 的 `init` 直接基于已保存的快照与 `workflow_locator` 恢复，不再重新读取外部工作流文件或当前项目配置。内核在准许新工作前检查请求历史。重放原始请求内容会返回已有派发或其完成记录（即使后续派发已处于活动状态），且不会再次授予启动权限。内核拒绝使用同一 ID 提交不同内容。暂停会阻止授予新的启动权限，已有授权与完成记录仍然有效。`inspect` 在业务路由上保持只读观察语义，同时完成未结束的存储 pending commit 恢复并暴露 `gate_dispositions`。
 
-技能负责对外履行阶段输入与回执契约。辅助模块实现确定性操作，不选择下一个专业阶段；Orchestrator 通过 `resolve` 显式作出该决策。`init` 严格负责创建或恢复运行，明确拒绝快捷计划输入。规划接受统一通过 `resolve` 传入 `plan_dispatch_id` 进行路由。`run-operations` 负责请求身份、新鲜度校验与幂等重放（重放返回历史决策记录，不改变控制状态、不倒退阶段），`workflow-policy` 在内部校验依赖顺序并构造单根或拆分序列，相关辅助函数保持为内部实现不对外导出。更换实现时须保留生命周期操作语义、持久化 JSON 格式、中断恢复和回执校验行为。
+技能负责对外履行阶段输入与回执契约。辅助模块实现确定性操作，不选择下一个专业阶段；Orchestrator 通过 `complete` + `resolve` 显式作出该决策。`init` 严格负责创建或恢复运行，明确拒绝快捷计划输入。规划接受统一通过 `plan_dispatch_id` 进行路由。`run-operations` 负责请求身份、新鲜度校验与幂等重放（重放返回历史决策记录，不改变控制状态、不倒退阶段），`workflow-policy` 在内部校验依赖顺序并构造单根或拆分序列，相关辅助函数保持为内部实现不对外导出。更换实现时须保留生命周期操作语义、持久化 JSON 格式、中断恢复和回执校验行为。
 
 ## 统一回执协议
 
@@ -101,8 +102,8 @@ Issue 发布负责原样提交草稿，并在创建成功后归档。规划和�
 
 该协议强制实行双重报告机制：
 
-- **紧凑执行报告**：机器可解析的 JSON 对象，由 skill 的 agent 返回。`execution_status` 严格限定为 `"succeeded"`、`"blocked"` 或 `"failed"`。有效的专业结论（包括返工结论或 `out_of_scope`）均上报 `"succeeded"`，`"blocked"` 仅用于未满足的前置条件，`"failed"` 用于无法恢复的崩溃。`result` 对象包含领域特定的路由结果。
-- **持久磁盘回执（Markdown）**：写入 `contract.receipt_path` 并符合 `subagent-receipt.template.md` 规范的完整 Markdown 审计记录。它在可丢弃的检出目录外部记录完整的验证日志、Git 版本、修改产物和前序回执链接。
+- **紧凑执行报告**：机器可解析的 JSON 对象，由 skill 的 agent 返回。`execution_status` 严格限定为 `"succeeded"`、`"blocked"` 或 `"failed"`。有效的专业结论（包括返工结论或 `out_of_scope`）均上报 `"succeeded"`，`"blocked"` 仅用于未满足的前置条件，`"failed"` 用于无法恢复的崩溃。`result` 对象包含领域特定的路由结果（包括实现/验证/重构结果中的 `research_state_impact`）。
+- **持久磁盘回执（Markdown）**：写入 `contract.receipt_path` 并符合 `subagent-receipt.template.md` 精简模板（`Summary & Decisions`、`Verification Evidence`、`Artifacts & Findings`）的增量审计记录。它仅记录本次派发产生的增量决策、验证日志、Git 版本、修改产物和按需筛选的前序引用，不重复复制 `state.json` 元数据头或紧凑报告 JSON。
 
 Orchestrator 校验全部四个报告字段并核验回执文件的物理存在。任何协议违背、无法解析的输出或缺失的回执都会触发快速失败，立即暂停并呈现决策看板，杜绝推测性修复。
 
@@ -110,14 +111,14 @@ Orchestrator 校验全部四个报告字段并核验回执文件的物理存在�
 
 ## 工作空间归属
 
-Orchestrator 分配环境，决定准备、复用和清理的时机。`packages/workspace` 提供核心 TypeScript 实现（`prepare`、`cleanup`）与 CLI，而 `packages/workspace-config` 提供统一的配置解析与校验。`pc-workspace` 专业技能作为认知封装层，在专业任务开始前准备并验证 Git 检出目录，而其他专业技能继续保留各自专注的辅助工具（包括适当时使用 Python）。每次派发，包括内部子 agent，都提供绝对工作目录（锚定主仓库时可附带 `primary_checkout`）及相关仓库、分支和版本信息。平台支持时绑定启动目录。仅支持提示词的适配器要求每条命令显式绑定目录，在执行命令前读取仓库 `AGENTS.md`（或 `CLAUDE.md`）及其引用的策略文档，并在入口核验环境。专业技能使用已准备的工作空间（含配置的 `shared_paths` 软链接），负责项目依赖、计算环境和数据检查。
+Orchestrator 负责阶段推进，而 `dispatch` 自动推导状态驱动的 `EnvironmentIntent`（`primary_checkout`、`fresh_feature_branch`、`reuse_unmerged_feature`、`detached_commit`），并在启动认知专家前调用 `packages/workspace`（`prepare`）完成准备与校验。`packages/workspace` 提供核心 TypeScript 实现（`prepare`、`verify`、`cleanup`）与 CLI，而 `packages/workspace-config` 提供统一的配置解析与校验。`pc-workspace` 专业技能作为面向手动 CLI 调用、受限环境回退与显式恢复的认知封装层，而其他专业技能继续保留各自专注的辅助工具（包括适当时使用 Python）。每次派发，包括内部子 agent，都提供绝对工作目录（锚定主仓库时可附带 `primary_checkout`）及相关仓库、分支和版本信息。平台支持时绑定启动目录。仅支持提示词的适配器要求每条命令显式绑定目录，在执行命令前读取仓库 `AGENTS.md`（或 `CLAUDE.md`）及其引用的策略文档，并且仅在从内核准备的信封启动时跳过冗余的 `workspace verify`。专业技能使用已准备的工作空间（含配置的 `shared_paths` 软链接），负责项目依赖、计算环境和数据检查。
 
-实现、审查和合并前返工共用对应的功能 worktree。集成验收使用固定到集成提交的独立检出目录。合并后修复和 pipeline 修改使用新的功能 worktree。研究状态和共享环境归主检出目录所有，项目策略指定需要持久保存的产物目录。执行者将产物按原相对路径归集到执行主机的项目主目录，并核实必需成果来自本次作业或经验证可复用的既有结果。HPC 保存完整成果，仅将选定的关键产物回传本地。遇到目标冲突或归属未知的暂存文件时，保留源文件等待处理。所有使用者结束且 Git 交付检查通过后，清理工具核验本地持久副本，再释放工作树及其中可清理的缓存。回执记录目标位置、数量及有长度上限的保留原因。中断或失败的任务保留环境。运行时状态保存环境分配、准备回执、归属和清理结果。
+实现、自审和合并前返工共用对应的功能 worktree（`fresh_feature_branch` / `reuse_unmerged_feature`）。集成验收使用固定到集成提交的独立分离检出目录（`detached_commit`）。合并后修复和 pipeline 重构执行使用新的功能 worktree（`fresh_feature_branch`）。研究状态以及规划与审计运行在持久的主检出目录（`primary_checkout`）上。项目策略指定需要持久保存的产物目录。执行者将产物按原相对路径归集到执行主机的项目主目录，并核实必需成果来自本次作业或经验证可复用的既有结果。HPC 保存完整成果，仅将选定的关键产物回传本地。遇到目标冲突或归属未知的暂存文件时，保留源文件等待处理。在执行 `resolve --decision finish` 期间，内核清理先核验本地持久副本再释放工作树与可清理缓存，按检查点持久化进度，并将保留冲突升级至决策看板。中断或失败的任务保留环境。运行时状态保存环境分配、归属和检查点清理结果。
 
 ## 工作流解耦
 
-具体的执行序列（如 Issue 交付、热修复或重构）以 JSON 工作流文件维护在 `skills/pc-orchestrator/workflows/` 下。Orchestrator 决定工作流如何推进。TypeScript 辅助代码实现固定的生命周期操作；工作流定义和回执模板仍是技能资源。资源路径应从已安装技能的真实检出目录解析，保证通过安装软链接以及在其他工作目录调用时仍能正常工作。
+具体的执行序列（如 Issue 交付、热修复或重构）以 JSON 工作流文件维护在 `skills/pc-orchestrator/workflows/` 下。默认工作流（`default.json` v2.0.0）仅保留 9 个纯认知技能阶段（`stage_1_plan`、`stage_2_work`、`stage_2_land`、`stage_4_refactor_audit`、`stage_4_refactor_execute`、`stage_5_redeliver`、`stage_3_verify`、`stage_6_research_record`、`scope_replan`），将环境准备与收尾/清理收归内核操作。Orchestrator 决定工作流如何推进。TypeScript 辅助代码实现固定的生命周期操作；工作流定义和回执模板仍是技能资源。资源路径应从已安装技能的真实检出目录解析，保证通过安装软链接以及在其他工作目录调用时仍能正常工作。
 
-运行状态（RuntimeState）采用模式版本 `1.1`。`run-operations` 协调执行授权、活动派发跟踪、报告关联与原子存储提交；`workflow-policy` 统一求值阶段语义、任务参数、按 Issue 隔离的交付与重规划预算、交付凭证有效性以及完成策略断言。早期 1.0 运行在 inspect 下保持只读，并拒绝写入与恢复。
+运行状态（RuntimeState）采用模式版本 `1.1`。`run-operations` 协调执行授权、自动环境准备、活动派发跟踪、内联 `complete`+`resolve` 结算、检查点式 `finish` 与原子存储提交；`workflow-policy` 纯函数式地求值阶段语义、`EnvironmentIntent`、`GateDisposition`（针对 `stage_4_refactor_audit`、`stage_3_verify` 和 `stage_6_research_record` 的 `mandatory` 与 `discretionary` 判定）、任务参数、按 Issue 隔离的交付与重规划预算、交付凭证有效性以及完成策略断言。早期 1.0 运行在 inspect 下保持只读，并拒绝写入与恢复。
 
-议题交付策略接受经核实的合并回执，或绑定当前成功工作派发的无变更决策。工作专家记录配置所指定的目标基线提交 SHA 和 PR 差异为空的证据。编排器据工作回执判断该基线是否满足议题验收条件，并通过 `resolve` 记录理由。内核校验议题与尝试标识，并以原子操作推进交付游标。无变更项跳过合并，仍须通过根议题集成验收、议题树收尾和工作空间清理。
+议题交付策略接受经核实的合并回执，或绑定当前成功工作派发的无变更决策。工作专家记录配置所指定的目标基线提交 SHA 和 PR 差异为空的证据。编排器据工作回执判断该基线是否满足议题验收条件，并通过 `resolve`（或内联 `complete`）记录理由。内核校验议题与尝试标识，并以原子操作推进交付游标。无变更项跳过合并，并将 `stage_3_verify` 标记为 `mandatory`。必选门禁拒绝 `--skip-stage`；可选门禁遵循正确性高于省 token 原则，随后由 `resolve --decision finish` 执行检查点式议题树关闭与工作空间清理。

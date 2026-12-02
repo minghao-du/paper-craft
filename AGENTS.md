@@ -14,7 +14,9 @@ Provide a skill entry point for every user-facing task. Users may also run CLI c
 ## Code layout
 
 - `docs/design/DESIGN.md` and `DESIGN.zh.md`: paired architecture decisions; `DESIGN.i18n.json` records reviewed section hashes.
-- `packages/orchestrator/src/` contains thin CLI entry points (`cli.ts`, `envelope-cli.ts`), lifecycle operations and task input envelopes in `run-operations/`, and delivery rules in `workflow-policy/`. Tests live in `packages/orchestrator/tests/`.
+- `packages/orchestrator/src/`: thin CLI entry points (`cli.ts`, `envelope-cli.ts`), stateful lifecycle orchestration with automatic `EnvironmentIntent` preparation, inline `complete`+`resolve`, and checkpointed `finish` closure/cleanup in `run-operations/`, pure domain rules (`GateDisposition`, `EnvironmentIntent`, delivery sequences, budgets) in `workflow-policy/`, structural schemas in `protocol/`, and atomic persistence in `run-store/`. Tests live in `packages/orchestrator/tests/`.
+- `packages/issues/src/`: GitHub issue publishing, tasklist sync, and issue-tree lifecycle helpers (`cli.ts`, `tree.ts`, `publish.ts`, `github.ts`, `tasklist.ts`). Tests in `packages/issues/tests/`.
+- `packages/pr-evidence/src/`: PR capture, verification, remote readback, hygiene enforcement, and guarded squash landing (`cli.ts`, `evidence.ts`, `landing.ts`), orthogonally consuming `packages/workspace` helpers. Tests in `packages/pr-evidence/tests/`.
 - `packages/papers/src/`: Zotero-backed `refs.jsonl` store, Markdown retrieval, BibTeX export, and read-only ASTA queries, accessible through `cli.ts`. Tests in `packages/papers/tests/`.
 - `packages/workspace/src/`: workspace creation, reuse, isolation, and task IO helpers (`cli.ts`). Tests in `packages/workspace/tests/`.
 - `packages/workspace-config/src/`: configuration resolution, initialization, and validation for orchestrator helpers (`cli.ts`). Tests in `packages/workspace-config/tests/`.

@@ -404,24 +404,30 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
         }),
       ).toThrow(/not found in completed stages/);
 
-      // 2. Non-planning stage (workspace_prepare)
+      // 2. Non-planning stage (stage_2_work)
       const prepAux = dispatchTask({
         receipt_root: env.dir,
         request_id: "aux-req",
-        stage: "workspace_prepare",
-        objective: "Prepare workspace",
-        provider: { type: "skill", target: "pc-workspace" },
+        stage: "stage_2_work",
+        objective: "Implement issue",
+        provider: { type: "skill", target: "pc-issue-work" },
         workdir: env.dir,
       });
-      fs.writeFileSync(prepAux.receipt_path, "# Aux Receipt");
+      fs.writeFileSync(prepAux.receipt_path, "# Work Receipt");
       completeDispatch({
         receipt_root: env.dir,
         dispatch_id: prepAux.dispatch_id,
         report: {
           execution_status: "succeeded",
-          result: { outcome: "prepared" },
+          result: {
+            outcome: "completed",
+            commit: "a".repeat(40),
+            quality_gates: "passed",
+            self_review: "completed",
+            external_compute: "none",
+          },
           receipt_path: prepAux.receipt_path,
-          summary: "Workspace prepared",
+          summary: "Work completed",
         },
       });
 

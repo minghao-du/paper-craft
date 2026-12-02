@@ -163,11 +163,12 @@ No orphan files, dangling directories, or broken symlinks remain.
 Verify the changed paths and dependencies through the execution environment and platform procedures defined in `.paper-craft/compute.md`.
 
 Verification steps:
-1. **Layout & Small-Data Tests**:
-   - Run `python3 <skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py --repo-dir <repo-root>` and confirm zero structural violations.
-   - Use `config/test.yaml` and representative fixtures in `tests/data/smoke/` to dry-run and execute affected targets. Cover changed imports (`src/<pkg>/`), `_contracts.smk` includes, input/output paths, and dependency edges.
-   - Run relevant unit and smoke tests; follow [Snakemake smoke validation](../pc-pipeline-snakemake/references/smoke.md) for fixtures, execution, and artifact checks.
-   - Verify cluster DAG resolution via `uv run snakemake --profile config/profiles/slurm -n` and confirm zero standalone step `.sbatch` scripts remain.
+1. **Tiered Layout & Smoke Verification (L1 / L2 / L3):**
+   - Apply the **L1 / L2 / L3 Change-Surface Verification Tiers** in [Snakemake smoke validation](../pc-pipeline-snakemake/references/smoke.md#change-surface-verification-tiers-l1--l2--l3) (escalate upward whenever uncertain and record the tier + rationale in `verificationEvidence`):
+     - Run `python3 <skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py --repo-dir <repo-root>` and confirm zero structural violations.
+     - Run `uv run snakefmt --check workflow/`, `uv run snakemake --lint`, and `uv run snakemake -n --configfile config/test.yaml` (L2 for pure rule/config/path rewiring; add `isolated_stage` smoke if rule CLI/shell wiring changed; escalate to L3 full/subgraph `config/test.yaml` smoke + artifact checks if `_contracts.smk` schema or `workflow/envs/*.yaml` changed).
+     - Run relevant `pytest` unit tests for moved/rewired `src/<pkg>/` or script modules.
+     - Verify cluster DAG resolution via `uv run snakemake --profile config/profiles/slurm -n` and confirm zero standalone step `.sbatch` scripts remain.
 2. **Production Path & Cutover Checks**:
    - Verify the ledger's actual local and remote path mappings and input locations; confirm legacy paths are absent on both local and remote filesystems and active code/config contain only canonical targets with zero stale references or `cutover` shims.
 3. **Risk-Based Expansion**:

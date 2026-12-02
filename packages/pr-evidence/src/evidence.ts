@@ -1,6 +1,5 @@
 import { runGitHub } from './github-command.js';
-import { getRemoteUrl, isValidCommitSha } from '../../workspace/src/git.js';
-import { verifyAssignedEnvironment } from '../../workspace/src/index.js';
+import { getRemoteUrl, isValidCommitSha, verifyAssignedEnvironment } from '../../workspace/src/index.js';
 
 type Fields = Record<string, unknown>;
 
@@ -20,6 +19,8 @@ interface PullRequest {
   draft: boolean;
   mergedAt: unknown;
   mergedCommit: unknown;
+  title?: string;
+  body?: string;
 }
 
 export interface CaptureOptions {
@@ -117,6 +118,8 @@ function pullRequest(cwd: string, repository: string, number: number): PullReque
     draft: data.draft,
     mergedAt: data.merged_at,
     mergedCommit: data.merge_commit_sha,
+    ...(typeof data.title === 'string' ? { title: data.title } : {}),
+    ...(typeof data.body === 'string' ? { body: data.body } : {}),
   };
 }
 
@@ -223,8 +226,17 @@ function captureCurrent(options: CaptureOptions) {
   });
   if (pr.state !== 'open') throw new Error(`PR #${options.prNumber} is ${pr.state}`);
   const base = baseBranch(local.workingDirectory, pr.identity);
-  return { current: { ...pr.identity, prUrl: pr.prUrl, baseCommit: branchCommit(base) },
-    base, draft: pr.draft };
+  return {
+    current: {
+      ...pr.identity,
+      prUrl: pr.prUrl,
+      baseCommit: branchCommit(base),
+      ...(pr.title !== undefined ? { title: pr.title } : {}),
+      ...(pr.body !== undefined ? { body: pr.body } : {}),
+    },
+    base,
+    draft: pr.draft,
+  };
 }
 
 export function capture(options: CaptureOptions) {

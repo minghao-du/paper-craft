@@ -7,18 +7,40 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import {
+  closeTree,
+  ghAt,
+  GitHubIssues,
+  issueNumber,
+  repositoryName,
+  type Acceptance,
+} from "../../../issues/src/index.js";
+import {
+  cleanup,
+  type CleanupRequest,
+  type CleanupResult,
+} from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
 import {
   applyDeliveryDecision,
   assertCanFinish,
+  assertStageSkipAllowed,
+  deriveCleanupCandidates,
+  hasLegacyFinalizationWorkflow,
   resolveCanonicalStage,
+  tryResolveStage,
 } from "../workflow-policy/index.js";
+import type {
+  FinalizationClosureIssue,
+  SkippedStageRecord,
+} from "../workflow-policy/types.js";
 import { toDeliveryState, applyNextDeliveryState } from "./domain-state.js";
 import { assertNotPaused, isFinished } from "./control.js";
 import { parseResolveOptions } from "./requests.js";
 import type {
   Completion,
   DecisionRecord,
+  ResolveFinishHooks,
   ResolveOptions,
   RuntimeState,
 } from "./types.js";
@@ -98,8 +120,159 @@ function withRecoveredIssueIds(
   });
 }
 
+function isGitRepoDir(dir?: string): dir is string {
+  return Boolean(dir && fs.existsSync(dir) && fs.existsSync(path.join(dir, ".git")));
+}
+
+function buildAcceptedIssueList(
+  state: RuntimeState,
+  repository: string,
+): Array<{ repository: string; number: number; receipt: string }> {
+  const completed = state.completed_stages ?? [];
+  const rootId = String(state.root_issue_id).trim();
+  const rootNum = Number(rootId);
+  if (!Number.isSafeInteger(rootNum) || rootNum <= 0) {
+    throw new Error(`Invalid root_issue_id '${rootId}' for issue-tree closure.`);
+  }
+
+  const verifyRecord = completed.findLast((r) => {
+    const def = tryResolveStage(state.workflow_snapshot, r.stage);
+    return (
+      def?.logical_task === "issue_verify" &&
+      String(r.issue_id ?? rootId).trim() === rootId &&
+      r.execution_status === "succeeded" &&
+      r.result?.outcome === "verified" &&
+      Boolean(r.receipt_path)
+    );
+  });
+
+  const rootItem = state.delivery_sequence?.items.find(
+    (item) => String(item.issue_id).trim() === rootId,
+  );
+  const latestSucceededReceipt = (issueId: string): string | undefined =>
+    completed.findLast(
+      (r) =>
+        String(r.issue_id ?? rootId).trim() === issueId &&
+        r.execution_status === "succeeded" &&
+        Boolean(r.receipt_path),
+    )?.receipt_path;
+
+  const rootReceipt =
+    verifyRecord?.receipt_path ??
+    rootItem?.land_receipt_path ??
+    rootItem?.no_change_evidence?.receipt_path ??
+    state.root_landing_evidence?.receipt_path ??
+    state.root_no_change_evidence?.receipt_path ??
+    latestSucceededReceipt(rootId) ??
+    "orchestrator-accepted";
+
+  const accepted: Array<{ repository: string; number: number; receipt: string }> = [
+    { repository, number: rootNum, receipt: rootReceipt },
+  ];
+  const seen = new Set<string>([rootId]);
+
+  for (const item of state.delivery_sequence?.items ?? []) {
+    const id = String(item.issue_id).trim();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const num = Number(id);
+    if (!Number.isSafeInteger(num) || num <= 0) {
+      throw new Error(`Invalid planned issue_id '${id}' for issue-tree closure.`);
+    }
+    const receipt =
+      item.land_receipt_path ??
+      item.no_change_evidence?.receipt_path ??
+      latestSucceededReceipt(id) ??
+      rootReceipt;
+    accepted.push({ repository, number: num, receipt });
+  }
+
+  return accepted;
+}
+
+function summarizeCleanupResult(
+  result: CleanupResult,
+  defaultPushRemote: string,
+) {
+  const removed_paths: string[] = [];
+  const retained_paths: Array<{ path: string; reason: string }> = [];
+  const removed_branches: Array<{
+    branch: string | null;
+    scope: "local" | "remote";
+    remote?: string;
+    already_absent?: boolean;
+  }> = [];
+  const retained_branches: Array<{ branch: string | null; reason: string }> = [];
+
+  for (const entry of result.candidates) {
+    if (entry.candidate.worktree) {
+      if (
+        entry.worktree?.status === "removed" ||
+        entry.worktree?.status === "already_absent"
+      ) {
+        removed_paths.push(entry.candidate.worktree);
+      } else if (entry.worktree?.status === "retained") {
+        retained_paths.push({
+          path: entry.candidate.worktree,
+          reason: entry.worktree.reason ?? "Retained",
+        });
+      }
+    }
+    if (entry.candidate.kind === "task_branch" && entry.candidate.branch) {
+      const branch = entry.candidate.branch;
+      if (
+        entry.localBranch?.status === "removed" ||
+        entry.localBranch?.status === "already_absent"
+      ) {
+        removed_branches.push({
+          branch,
+          scope: "local",
+          ...(entry.localBranch.status === "already_absent"
+            ? { already_absent: true }
+            : {}),
+        });
+      } else if (entry.localBranch?.status === "retained") {
+        retained_branches.push({
+          branch,
+          reason: entry.localBranch.reason ?? "Retained",
+        });
+      }
+
+      if (
+        entry.remoteBranch?.status === "removed" ||
+        entry.remoteBranch?.status === "already_absent"
+      ) {
+        removed_branches.push({
+          branch,
+          scope: "remote",
+          remote: entry.candidate.pushRemote ?? defaultPushRemote,
+          ...(entry.remoteBranch.status === "already_absent"
+            ? { already_absent: true }
+            : {}),
+        });
+      } else if (entry.remoteBranch?.status === "retained") {
+        retained_branches.push({
+          branch,
+          reason: entry.remoteBranch.reason ?? "Retained",
+        });
+      }
+    }
+  }
+
+  return {
+    removed_paths,
+    retained_paths,
+    removed_branches,
+    retained_branches,
+  };
+}
+
 export function resolveDecision(o: ResolveOptions): DecisionRecord {
-  const options = parseResolveOptions(o as unknown as Record<string, unknown>);
+  const { hooks, ...rawWithoutHooks } = o as ResolveOptions &
+    Record<string, unknown>;
+  const options = parseResolveOptions(
+    rawWithoutHooks as Record<string, unknown>,
+  );
   const root = path.resolve(o.receipt_root);
   const state = loadRun<RuntimeState>(root);
   if (state.schema_version === "1.0") {
@@ -112,7 +285,7 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
       `Unsupported schema_version '${state.schema_version}'. This version only supports '1.1'.`,
     );
   }
-  const expectedPreviousState = JSON.parse(JSON.stringify(state));
+  const expectedPreviousState = JSON.parse(JSON.stringify(state)) as RuntimeState;
 
   if (options.no_change_dispatch_id) {
     const accepted = (state.decisions ?? []).find(
@@ -120,7 +293,9 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     );
     if (accepted) {
       if (accepted.reason !== options.reason) {
-        throw new Error(`Conflicting no-change acceptance retry for dispatch '${options.no_change_dispatch_id}'.`);
+        throw new Error(
+          `Conflicting no-change acceptance retry for dispatch '${options.no_change_dispatch_id}'.`,
+        );
       }
       return accepted;
     }
@@ -153,7 +328,6 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
       options.next_stage,
     ).id;
 
-    // 1. Look for existing acceptance record for this exact plan_dispatch_id
     const accepted = (state.decisions ?? []).find(
       (d) => d.plan_dispatch_id === targetPlanId,
     );
@@ -172,11 +346,9 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
           "Inconsistent state: plan acceptance record exists but delivery sequence is missing.",
         );
       }
-      // Return original record without modifying state or updating timestamps
       return accepted;
     }
 
-    // 2. Control guards
     if (state.active_dispatch) {
       throw new Error(
         `Cannot accept plan while dispatch '${state.active_dispatch.dispatch_id}' is active. Complete it first.`,
@@ -192,8 +364,8 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
         "Cannot accept plan: a delivery sequence already exists for this workflow run.",
       );
     }
-    const otherAccepted = (state.decisions ?? []).find(
-      (d) => Boolean(d.plan_dispatch_id),
+    const otherAccepted = (state.decisions ?? []).find((d) =>
+      Boolean(d.plan_dispatch_id),
     );
     if (otherAccepted) {
       throw new Error(
@@ -201,7 +373,6 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
       );
     }
 
-    // Physical receipt check in Lifecycle
     const source = (state.completed_stages ?? []).find(
       (c) => c.dispatch_id === targetPlanId,
     );
@@ -277,24 +448,6 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
   // --- Regular Resolve Branch ---
   assertResolveShape(options, state);
 
-  if (options.decision === "finish") {
-    if (state.active_dispatch) {
-      throw new Error(
-        `Cannot finish workflow: active dispatch '${state.active_dispatch.dispatch_id}' is still in flight.`,
-      );
-    }
-    if (state.protocol_error) {
-      throw new Error(
-        `Cannot finish workflow: active protocol error exists: ${state.protocol_error.message}`,
-      );
-    }
-    assertCanFinish({
-      workflow: state.workflow_snapshot,
-      deliveryState: toDeliveryState(state),
-      completedStages: state.completed_stages ?? [],
-    });
-  }
-
   const landingId =
     options.landing_dispatch_id != null
       ? String(options.landing_dispatch_id).trim()
@@ -305,6 +458,7 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     : undefined;
 
   let nextDeliveryState = toDeliveryState(state);
+  const completedStages = state.completed_stages ?? [];
   const hasDomainUpdates =
     canonicalNextStage !== undefined ||
     options.current_issue != null ||
@@ -314,21 +468,30 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
   let noChangeBase: string | undefined;
   if (options.no_change_dispatch_id) {
     if (state.active_dispatch || state.protocol_error) {
-      throw new Error("Cannot accept no-change delivery while a dispatch or protocol error is active.");
+      throw new Error(
+        "Cannot accept no-change delivery while a dispatch or protocol error is active.",
+      );
     }
     assertNotPaused(state, "accept no-change delivery");
     const workDispatchId = options.no_change_dispatch_id;
-    const completedStages = state.completed_stages ?? [];
     const deliveryResult = applyDeliveryDecision({
       workflow: state.workflow_snapshot,
       deliveryState: nextDeliveryState,
-      decision: { kind: "accept_no_change", workDispatchId, reason: options.reason },
+      decision: {
+        kind: "accept_no_change",
+        workDispatchId,
+        reason: options.reason,
+      },
       completedStages,
     });
-    const work = completedStages.find((entry) => entry.dispatch_id === workDispatchId)!;
+    const work = completedStages.find(
+      (entry) => entry.dispatch_id === workDispatchId,
+    )!;
     const receipt = fs.statSync(work.receipt_path, { throwIfNoEntry: false });
     if (!receipt?.isFile() || receipt.size === 0) {
-      throw new Error(`No-change work receipt '${work.receipt_path}' is missing or empty.`);
+      throw new Error(
+        `No-change work receipt '${work.receipt_path}' is missing or empty.`,
+      );
     }
     noChangeBase = String(work.result.no_change_base).toLowerCase();
     canonicalNextStage = deliveryResult.nextStage;
@@ -355,14 +518,313 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
         landing,
         completeSequence: options.complete_sequence,
       },
-      completedStages: withRecoveredIssueIds(
-        root,
-        state.completed_stages ?? [],
-        landingId,
-      ),
+      completedStages: withRecoveredIssueIds(root, completedStages, landingId),
+      skippedStages: state.skipped_stages ?? [],
     });
     canonicalNextStage = deliveryResult.nextStage;
     nextDeliveryState = deliveryResult.nextDeliveryState;
+  }
+
+  let accumulatedSkips = [...(state.skipped_stages ?? [])];
+  const newSkipRecords: SkippedStageRecord[] = [];
+  if (options.skip_stages?.length) {
+    const afterStepIndex = Math.max(
+      -1,
+      ...completedStages.map((entry) => entry.step_index ?? -1),
+    );
+    const skipNow = new Date().toISOString();
+    for (const stageRef of options.skip_stages) {
+      const validated = assertStageSkipAllowed(
+        state.workflow_snapshot,
+        nextDeliveryState,
+        completedStages,
+        stageRef,
+        options.reason,
+        accumulatedSkips,
+      );
+      const skipRecord: SkippedStageRecord = {
+        stage: validated.stage,
+        logical_task: validated.logical_task,
+        reason: options.reason,
+        after_step_index: afterStepIndex,
+        timestamp: skipNow,
+      };
+      newSkipRecords.push(skipRecord);
+      accumulatedSkips = [...accumulatedSkips, skipRecord];
+    }
+  }
+
+  if (options.decision === "finish") {
+    if (state.active_dispatch) {
+      throw new Error(
+        `Cannot finish workflow: active dispatch '${state.active_dispatch.dispatch_id}' is still in flight.`,
+      );
+    }
+    if (state.protocol_error) {
+      throw new Error(
+        `Cannot finish workflow: active protocol error exists: ${state.protocol_error.message}`,
+      );
+    }
+    assertCanFinish({
+      workflow: state.workflow_snapshot,
+      deliveryState: nextDeliveryState,
+      completedStages,
+      skippedStages: accumulatedSkips,
+    });
+
+    const isLegacy = hasLegacyFinalizationWorkflow(state.workflow_snapshot);
+    const finishHooks: ResolveFinishHooks | undefined = hooks;
+    const repoCheckoutRaw =
+      (state.config_snapshot?.repo_checkout as string | undefined) ||
+      (state.context?.repo_checkout as string | undefined) ||
+      (state.context?.primary_checkout as string | undefined);
+    const repoCheckout = repoCheckoutRaw?.trim()
+      ? path.resolve(repoCheckoutRaw.trim())
+      : undefined;
+    const deliveryTarget =
+      (state.config_snapshot?.delivery_target as string | undefined) ||
+      (state.context?.delivery_target as string | undefined) ||
+      (state.context?.repository as string | undefined) ||
+      "local/repo";
+    const baseBranch =
+      (state.config_snapshot?.base_branch as string | undefined) ||
+      (state.context?.base_branch as string | undefined) ||
+      "main";
+    const baseRemote =
+      (state.config_snapshot?.base_remote as string | undefined) ||
+      (state.context?.base_remote as string | undefined) ||
+      "origin";
+    const pushRemote =
+      (state.config_snapshot?.push_remote as string | undefined) ||
+      (state.context?.push_remote as string | undefined) ||
+      "origin";
+
+    const hasGitRepo = isGitRepoDir(repoCheckout);
+    const closureApplies =
+      state.workflow_snapshot.completion_policy === "issue_delivery" &&
+      (Boolean(finishHooks?.closeTree) ||
+        (!isLegacy &&
+          hasGitRepo &&
+          Boolean(deliveryTarget) &&
+          deliveryTarget !== "local/repo"));
+    const cleanupApplies =
+      Boolean(finishHooks?.cleanup) ||
+      (!isLegacy &&
+        (state.prepared_workspaces?.length ?? 0) > 0 &&
+        hasGitRepo);
+
+    let workingState: RuntimeState = {
+      ...state,
+      ...(newSkipRecords.length > 0 ? { skipped_stages: accumulatedSkips } : {}),
+    };
+    let committedExpected = expectedPreviousState;
+
+    // Checkpoint 1: Issue-tree closure
+    if (
+      closureApplies &&
+      workingState.finalization?.closure?.status !== "closed"
+    ) {
+      const accepted = buildAcceptedIssueList(workingState, deliveryTarget);
+      let verifiedClosed: FinalizationClosureIssue[];
+      try {
+        if (finishHooks?.closeTree) {
+          const closureRes = finishHooks.closeTree({
+            repoCheckout: repoCheckout || root,
+            repository: deliveryTarget,
+            rootIssueId: String(workingState.root_issue_id),
+            accepted,
+          });
+          verifiedClosed = closureRes.verifiedClosed;
+        } else {
+          const normalizedRepo = repositoryName(deliveryTarget);
+          const gh = new GitHubIssues(ghAt(repoCheckout!));
+          const normalizedAccepted: Acceptance[] = accepted.map((entry) => ({
+            repository: repositoryName(entry.repository),
+            number: entry.number,
+            receipt: entry.receipt,
+          }));
+          const closureRes = closeTree(
+            gh,
+            {
+              repository: normalizedRepo,
+              number: issueNumber(String(workingState.root_issue_id)),
+            },
+            normalizedAccepted,
+          );
+          verifiedClosed = closureRes.verifiedClosed.map((v) => ({
+            repository: v.repository,
+            number: v.number,
+            state: v.state,
+            reason: v.reason,
+            url: v.url,
+            receipt: v.receipt,
+          }));
+        }
+      } catch (error) {
+        const errNow = new Date().toISOString();
+        const blockedState: RuntimeState = {
+          ...workingState,
+          stage_status: "blocked",
+          last_updated: errNow,
+        };
+        commitRun(root, {
+          expected_previous_state: committedExpected,
+          target_state: blockedState,
+        });
+        throw error;
+      }
+
+      const closeNow = new Date().toISOString();
+      workingState = {
+        ...workingState,
+        finalization: {
+          ...workingState.finalization,
+          closure: {
+            status: "closed",
+            verified_closed: verifiedClosed,
+            completed_at: closeNow,
+          },
+        },
+        last_updated: closeNow,
+      };
+      commitRun(root, {
+        expected_previous_state: committedExpected,
+        target_state: workingState,
+      });
+      committedExpected = JSON.parse(
+        JSON.stringify(workingState),
+      ) as RuntimeState;
+    }
+
+    // Checkpoint 2: Workspace cleanup
+    if (
+      cleanupApplies &&
+      workingState.finalization?.cleanup?.status !== "cleaned"
+    ) {
+      const candidates = deriveCleanupCandidates({
+        workflow: state.workflow_snapshot,
+        deliveryState: nextDeliveryState,
+        preparedWorkspaces: workingState.prepared_workspaces ?? [],
+        completedStages,
+        config: {
+          deliveryTarget,
+          baseBranch,
+          baseRemote,
+          pushRemote,
+        },
+      });
+      const cleanupRequest: CleanupRequest = {
+        sourceCheckout: repoCheckout || root,
+        rootIssueId: String(workingState.root_issue_id),
+        candidates,
+        unresolved: [],
+        protectedPaths: [root],
+      };
+
+      let cleanupRes: CleanupResult;
+      try {
+        cleanupRes = finishHooks?.cleanup
+          ? finishHooks.cleanup(cleanupRequest)
+          : cleanup(cleanupRequest);
+      } catch (error) {
+        const errNow = new Date().toISOString();
+        const errMsg = error instanceof Error ? error.message : String(error);
+        const blockedState: RuntimeState = {
+          ...workingState,
+          stage_status: "blocked",
+          finalization: {
+            ...workingState.finalization,
+            cleanup: {
+              status: "incomplete",
+              retained_paths: [],
+              retained_branches: [],
+              unresolved: [errMsg],
+              completed_at: errNow,
+            },
+          },
+          last_updated: errNow,
+        };
+        commitRun(root, {
+          expected_previous_state: committedExpected,
+          target_state: blockedState,
+        });
+        throw error;
+      }
+
+      const cleanNow = new Date().toISOString();
+      const summary = summarizeCleanupResult(cleanupRes, pushRemote);
+      if (cleanupRes.outcome !== "cleaned") {
+        const incompleteState: RuntimeState = {
+          ...workingState,
+          stage_status: "blocked",
+          finalization: {
+            ...workingState.finalization,
+            cleanup: {
+              status: "incomplete",
+              ...summary,
+              unresolved: cleanupRes.unresolved,
+              completed_at: cleanNow,
+            },
+          },
+          last_updated: cleanNow,
+        };
+        commitRun(root, {
+          expected_previous_state: committedExpected,
+          target_state: incompleteState,
+        });
+        const details = [
+          ...summary.retained_paths.map((p) => `${p.path} (${p.reason})`),
+          ...summary.retained_branches.map((b) => `${b.branch} (${b.reason})`),
+          ...cleanupRes.unresolved,
+        ].join("; ");
+        throw new Error(
+          `Cannot finish workflow: workspace cleanup is incomplete${details ? ` (${details})` : ""}. Resolve retained resources and retry 'resolve --decision finish'.`,
+        );
+      }
+
+      workingState = {
+        ...workingState,
+        finalization: {
+          ...workingState.finalization,
+          cleanup: {
+            status: "cleaned",
+            ...summary,
+            unresolved: cleanupRes.unresolved,
+            completed_at: cleanNow,
+          },
+        },
+        last_updated: cleanNow,
+      };
+    }
+
+    const finishNow = new Date().toISOString();
+    const record: DecisionRecord = {
+      decision: "finish",
+      action: "finish",
+      reason: options.reason,
+      options: options.options ?? [],
+      timestamp: finishNow,
+      ...(newSkipRecords.length > 0
+        ? { skip_stages: newSkipRecords.map((s) => s.stage) }
+        : {}),
+    };
+
+    const terminalState: RuntimeState = {
+      ...workingState,
+      ...applyNextDeliveryState(workingState, nextDeliveryState),
+      current_stage: "completed",
+      stage_status: "succeeded",
+      decisions: [...(workingState.decisions ?? []), record],
+      orchestrator_decision: "finish",
+      last_updated: finishNow,
+    };
+
+    commitRun(root, {
+      expected_previous_state: committedExpected,
+      target_state: terminalState,
+    });
+
+    return record;
   }
 
   const now = new Date().toISOString();
@@ -389,6 +851,9 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     record.landing_dispatch_id = landingId;
   }
   if (options.complete_sequence) record.complete_sequence = true;
+  if (newSkipRecords.length > 0) {
+    record.skip_stages = newSkipRecords.map((s) => s.stage);
+  }
 
   const activeRunning = ["handed_off", "running"].includes(
     state.active_dispatch?.status ?? "",
@@ -400,9 +865,6 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     if (!activeRunning) stageStatus = "halted";
   } else if (options.decision === "wait_user") {
     if (!activeRunning) stageStatus = "blocked";
-  } else if (options.decision === "finish") {
-    stageStatus = "succeeded";
-    currentStage = "completed";
   } else {
     stageStatus = activeRunning ? "in_progress" : "pending";
   }
@@ -420,6 +882,7 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
   const nextState: RuntimeState = {
     ...state,
     ...applyNextDeliveryState(state, nextDeliveryState),
+    ...(newSkipRecords.length > 0 ? { skipped_stages: accumulatedSkips } : {}),
     current_stage: currentStage,
     stage_status: stageStatus,
     pending_stage_selection: nextPendingSelection,
