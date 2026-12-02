@@ -17,22 +17,27 @@ Standards for structuring, authoring, citing, and refactoring reusable research-
 
 ## 3. Minimum Sufficient Representation & Epistemic Status
 
-- Write self-contained English academic prose by default so each topic stands on its own without forcing readers into external files for basic interpretation.
-- Retain every condition governing validity: exact assumptions, variable definitions, units, asymptotic bounds, negative findings, counterexamples, simulator biases, and software-vs-model limits.
+- Write self-contained English academic prose so each topic stands completely on its own without forcing readers into any external file, paper, or textbook.
+- Internalize every prerequisite definition, mathematical formula, variable definition, unit, asymptotic bound, negative finding, counterexample, simulator bias, and software-vs-model limit directly inside the knowledge base (either in the current topic or in another topic within `~/knowledge` linked via relative Markdown link).
+- Never defer details to external locations (`see Sec. 5.5c`, `Eq. 6.55`, `Box 4.2`, `Fig. 3`, `Table 1`, or `(Author 2020)`). When a secondary claim cited inside a source lacks enough supporting conditions or derivations in the inspected text to stand on its own, omit it or record it as an open item under `## Knowledge gaps` rather than leaving an author citation.
 - Label epistemic status explicitly whenever a claim is not universally settled:
   - **Established**: proven theorem or independently replicated finding under stated assumptions.
   - **Supported**: empirically or analytically supported under stated conditions (record dataset, simulator, or benchmark regime).
-  - **Contested**: competing claims under comparable conditions; retain both sides together with their supporting conditions and provenance until resolved.
+  - **Contested**: competing claims under comparable conditions; retain both sides together with their supporting conditions until resolved, without author-year attributions inside the topic body.
   - **Hypothesis**: literature-sourced conjecture or proposed mechanism awaiting independent verification.
 
-## 4. Self-Contained Semantic Provenance
+## 4. Intra-Library Links Only & Metadata-Only Provenance
 
-- Cite canonical reusable identifiers (`doi:`, `arxiv:`, `isbn:`, `pmid:`, `zotero:`) or `@paper-id` paired with a canonical ID, together with stable structural locators (`Sec. 2`, `Eq. 4`, `Theorem 1`, `Table 1`, `Fig. 3`).
-- Rely on structural locators instead of fragile source line numbers or local filesystem paths.
-- Keep project-private paths (`research-state/`, `RESEARCH-STATE.local.md`, `_ignore/`) strictly out of `~/knowledge`. Insights from active research projects promote to global knowledge only through indexed publications or preprints, or through self-contained mathematical or versioned-public proofs.
+- Markdown files inside `~/knowledge/` MUST NOT contain any external references:
+  - No external URLs (`http://`, `https://`, `mailto:`, `doi:`),
+  - No canonical literature identifiers (`doi:`, `arxiv:`, `isbn:`, `pmid:`, `zotero:`) or `@paper-id` keys,
+  - No author-year or `et al.` citations, and no external section, equation, box, table, or figure pointers.
+- Only intra-library relative Markdown links (`topic.md`, `../<domain>/<topic>.md`, `#section`, `topic.md#section`) are permitted inside knowledge Markdown.
+- Keep project-private paths (`research-state/`, `RESEARCH-STATE.local.md`, `_ignore/`) strictly out of `~/knowledge`. Insights from active research projects promote to global knowledge only after verification against indexed publications, preprints, or self-contained mathematical proofs.
+- Record all source provenance (`source_key`, `paper_id`, `source_version`, `assessment`, `question`, `status`, `files`, `reason`, `processed_at`) exclusively in `<domain>/.meta/ingestion.jsonl` via `apply`, and query it read-only via `inspect --topic`.
 
 ## 5. In-Place Synthesis vs. Append-Only Notes
 
 - Rewrite topics in place to reflect current best understanding rather than keeping append-only reading logs or paper-by-paper summaries.
 - Replace superseded approximations only when new evidence addresses comparable conditions with stronger validity; retain superseded claims when their failure mode prevents repeating a non-obvious mistake.
-- Separate semantic knowledge updates from structure-only refactors (splitting, merging, deduplicating, or moving topics). Refactors must preserve every valid mathematical condition, negative result, counterexample, and provenance anchor while repairing all affected inbound links and `README.md` navigation entries atomically.
+- Separate semantic knowledge updates from structure-only refactors (splitting, merging, deduplicating, or moving topics). Refactors must preserve every valid mathematical condition, negative result, counterexample, and intra-library boundary while repairing all affected inbound links and `README.md` navigation entries atomically.

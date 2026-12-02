@@ -9,14 +9,16 @@ import {
   IntegrityIssue,
   IntegrityReport,
   KnowledgeError,
-  PaperCatalogSeam,
   TopicOverview,
 } from './types.js';
 
 const DOMAIN_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PRIVATE_REF_RE = /(?:research-state\/|RESEARCH-STATE\.local\.md|_ignore\/)/;
-const SELF_DESCRIBING_PROVENANCE_RE = /(?:doi|arxiv|zotero|isbn|pmid):[^\s);,\]]+/gi;
+const EXTERNAL_URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const BARE_HTTP_URL_RE = /\bhttps?:\/\/[^\s)>\]]+/gi;
+const EXTERNAL_PROVENANCE_ID_RE = /\b(?:doi|arxiv|zotero|isbn|pmid):[^\s);,\]]+/gi;
 const LOCAL_PAPER_REF_RE = /(?:^|[^a-zA-Z0-9._+-])@([a-zA-Z0-9][a-zA-Z0-9._:-]*)/g;
+const ET_AL_RE = /\bet\s+al\.(?![a-zA-Z0-9])/gi;
 const MARKDOWN_LINK_RE = /(?<!!)\[[^\]]*\]\(([^)]+)\)/g;
 
 export interface ScannedLine {
@@ -233,27 +235,46 @@ function extractLinkTargetsFromLine(strippedLine: string): string[] {
       target = wsIdx >= 0 ? inside.slice(0, wsIdx) : inside;
     }
     if (!target) continue;
-    if (/^(?:https?:|mailto:|doi:)/i.test(target)) continue;
     targets.push(target);
   }
   return targets;
 }
 
-function extractProvenanceFromLine(strippedLine: string): string[] {
-  const refs: string[] = [];
-  SELF_DESCRIBING_PROVENANCE_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = SELF_DESCRIBING_PROVENANCE_RE.exec(strippedLine)) !== null) {
-    const cleaned = match[0].replace(/[.,;:]+$/, '');
-    if (cleaned) refs.push(cleaned);
+function findExternalReferenceViolations(strippedLine: string): string[] {
+  const messages: string[] = [];
+  const lineWithoutLinkTargets = strippedLine.replace(MARKDOWN_LINK_RE, () => '[]()');
+
+  for (const target of extractLinkTargetsFromLine(strippedLine)) {
+    if (EXTERNAL_URI_SCHEME_RE.test(target)) {
+      messages.push(`External link target "${target}" is forbidden in knowledge files`);
+    }
+  }
+
+  for (const [pattern, label, stripTrailingDot] of [
+    [BARE_HTTP_URL_RE, 'External URL', true],
+    [EXTERNAL_PROVENANCE_ID_RE, 'External literature identifier', true],
+    [ET_AL_RE, 'External citation phrase', false],
+  ] as const) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(lineWithoutLinkTargets)) !== null) {
+      const token = stripTrailingDot ? match[0].replace(/[.,;:]+$/, '') : match[0];
+      if (token) {
+        messages.push(`${label} "${token}" is forbidden in knowledge files`);
+      }
+    }
   }
 
   LOCAL_PAPER_REF_RE.lastIndex = 0;
-  while ((match = LOCAL_PAPER_REF_RE.exec(strippedLine)) !== null) {
-    const id = match[1].replace(/[.,;:]+$/, '');
-    if (id) refs.push(`@${id}`);
+  let refMatch: RegExpExecArray | null;
+  while ((refMatch = LOCAL_PAPER_REF_RE.exec(lineWithoutLinkTargets)) !== null) {
+    const paperId = refMatch[1].replace(/[.,;:]+$/, '');
+    if (paperId) {
+      messages.push(`External paper citation "@${paperId}" is forbidden in knowledge files`);
+    }
   }
-  return refs;
+
+  return messages;
 }
 
 function extractSummary(scanned: readonly ScannedLine[]): string {
@@ -304,7 +325,6 @@ export function parseMarkdownTopic(domain: string, topicPath: string, content: s
   const totalLines = scanned.length;
   const headings: HeadingOutline[] = [];
   const linksSet = new Set<string>();
-  const provenanceSet = new Set<string>();
 
   for (const line of scanned) {
     if (line.isCodeOrComment) continue;
@@ -324,10 +344,9 @@ export function parseMarkdownTopic(domain: string, topicPath: string, content: s
     }
 
     for (const target of extractLinkTargetsFromLine(line.stripped)) {
-      linksSet.add(target);
-    }
-    for (const ref of extractProvenanceFromLine(line.stripped)) {
-      provenanceSet.add(ref);
+      if (!EXTERNAL_URI_SCHEME_RE.test(target)) {
+        linksSet.add(target);
+      }
     }
   }
 
@@ -353,7 +372,6 @@ export function parseMarkdownTopic(domain: string, topicPath: string, content: s
     summary: extractSummary(scanned),
     headings,
     links: [...linksSet],
-    provenanceRefs: [...provenanceSet],
     baselineDigest: computeDigest(content),
     lines: totalLines,
   };
@@ -460,7 +478,6 @@ function getPathDomain(relPath: string): string | null {
 export function validateVirtualSnapshot(
   files: ReadonlyMap<string, string>,
   domainsToCheck: readonly string[],
-  options?: { paperCatalog?: PaperCatalogSeam },
 ): IntegrityReport {
   const domainsChecked = [...new Set(domainsToCheck)].sort();
   const checkedDomainSet = new Set(domainsChecked);
@@ -545,25 +562,14 @@ export function validateVirtualSnapshot(
           });
         }
 
-        if (options?.paperCatalog) {
-          SELF_DESCRIBING_PROVENANCE_RE.lastIndex = 0;
-          const hasSelfDescribing = SELF_DESCRIBING_PROVENANCE_RE.test(line.stripped);
-          if (!hasSelfDescribing) {
-            LOCAL_PAPER_REF_RE.lastIndex = 0;
-            let refMatch: RegExpExecArray | null;
-            while ((refMatch = LOCAL_PAPER_REF_RE.exec(line.stripped)) !== null) {
-              const paperId = refMatch[1].replace(/[.,;:]+$/, '');
-              if (paperId && !options.paperCatalog.hasPaper(paperId)) {
-                issues.push({
-                  code: 'unresolved_local_paper',
-                  ...(pathDomain ? { domain: pathDomain } : {}),
-                  file: relPath,
-                  line: line.lineNumber,
-                  message: `Unresolved local paper citation "@${paperId}" without self-describing identifier in ${relPath}:${line.lineNumber}`,
-                });
-              }
-            }
-          }
+        for (const msg of findExternalReferenceViolations(line.stripped)) {
+          issues.push({
+            code: 'forbidden_external_reference',
+            ...(pathDomain ? { domain: pathDomain } : {}),
+            file: relPath,
+            line: line.lineNumber,
+            message: `${msg} in ${relPath}:${line.lineNumber}`,
+          });
         }
       }
     }
@@ -573,6 +579,9 @@ export function validateVirtualSnapshot(
     for (const line of parsed.scanned) {
       if (line.isCodeOrComment) continue;
       for (const rawTarget of extractLinkTargetsFromLine(line.stripped)) {
+        if (EXTERNAL_URI_SCHEME_RE.test(rawTarget)) {
+          continue;
+        }
         const hashIdx = rawTarget.indexOf('#');
         const filePart = hashIdx >= 0 ? rawTarget.slice(0, hashIdx) : rawTarget;
         const fragment = hashIdx >= 0 ? rawTarget.slice(hashIdx + 1) : '';

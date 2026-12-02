@@ -74,18 +74,21 @@ Scaled dot-product attention computes weighted value aggregations from query-key
 
 ## Core Mechanism
 
-Uses softmax over scaled dot products (doi:10.1093/example/123) and relates to [Scaling Laws](sub/scaling.md#compute-optimal).
+Uses softmax over scaled dot products and relates to [Scaling Laws](sub/scaling.md#compute-optimal).
 
 \`\`\`markdown
 # Fake Heading Inside Fence
 [broken-in-fence](does-not-exist.md)
+[external-in-fence](https://example.com/ignored)
 research-state/should-be-ignored.md
+@ignored2024 doi:10.1000/ignored
 \`\`\`
 
 <!--
 ## Fake Heading Inside Comment
 [broken-in-comment](also-missing.md)
 _ignore/should-be-ignored.md
+https://example.com/comment-ignored
 -->
 
 ## Limitations
@@ -99,7 +102,7 @@ Power-law relationships between compute, parameters, and dataset size.
 
 ## Compute Optimal
 
-Chinchilla scaling balances tokens and parameter count (@hoffmann2022, arxiv:2203.15556).
+Chinchilla scaling balances tokens and parameter count proportionally with compute budget.
 `;
 
     const applyResult = store.apply({
@@ -153,7 +156,9 @@ Chinchilla scaling balances tokens and parameter count (@hoffmann2022, arxiv:220
         'Limitations',
       ]);
       expect(topicOverview.links).toEqual(['sub/scaling.md#compute-optimal']);
-      expect(topicOverview.provenanceRefs).toEqual(['doi:10.1093/example/123']);
+      expect(topicOverview.sources).toHaveLength(1);
+      expect(topicOverview.sources[0].source_key).toBe('arxiv:1706.03762');
+      expect(topicOverview.sources[0].paper_id).toBe('vaswani2017');
     }
 
     const sectionRead = store.read('ml/attention.md', { section: '#core-mechanism' });
@@ -172,8 +177,7 @@ Chinchilla scaling balances tokens and parameter count (@hoffmann2022, arxiv:220
 
   it('rejects baseline conflicts and rolls back integrity failures with zero disk writes', () => {
     const libraryDir = makeTempDir('pc-know-rollback-');
-    const catalog = { hasPaper: (id: string) => id === 'known2024' };
-    const store = new KnowledgeStore({ libraryDir, paperCatalog: catalog });
+    const store = new KnowledgeStore({ libraryDir });
 
     const readme = validDomainReadme('Biology');
     store.apply({
@@ -208,7 +212,7 @@ Chinchilla scaling balances tokens and parameter count (@hoffmann2022, arxiv:220
       expect((err as KnowledgeError).code).toBe('baseline_conflict');
     }
 
-    // Integrity failure (broken link + unresolved local paper) must leave zero side effects
+    // Integrity failure (broken link + forbidden external references) must leave zero side effects
     const metaPath = join(libraryDir, 'bio', '.meta', 'ingestion.jsonl');
     try {
       store.apply({
@@ -218,7 +222,12 @@ Chinchilla scaling balances tokens and parameter count (@hoffmann2022, arxiv:220
           { path: 'bio/new-topic.md', digest: null },
         ],
         mutations: [
-          { op: 'upsert', path: 'bio/cell.md', content: '# Cell Biology\n\nSee [missing](missing.md) and @unknown2025.\n' },
+          {
+            op: 'upsert',
+            path: 'bio/cell.md',
+            content:
+              '# Cell Biology\n\nSee [missing](missing.md), [ext](https://example.org), @unknown2025, doi:10.1000/bad, https://bare.example.com, and Smith et al. 2020.\n',
+          },
           { op: 'upsert', path: 'bio/new-topic.md', content: '# New Topic\n\nShould never be written.\n' },
         ],
         assessment: {
@@ -233,10 +242,17 @@ Chinchilla scaling balances tokens and parameter count (@hoffmann2022, arxiv:220
     } catch (err) {
       const kErr = err as KnowledgeError;
       expect(kErr.code).toBe('integrity_failed');
-      const report = (kErr.details as { integrity: { issues: Array<{ code: string }> } }).integrity;
+      const report = (kErr.details as { integrity: { issues: Array<{ code: string; message: string }> } }).integrity;
       const codes = report.issues.map((i) => i.code);
       expect(codes).toContain('broken_relative_link');
-      expect(codes).toContain('unresolved_local_paper');
+      const extMessages = report.issues
+        .filter((i) => i.code === 'forbidden_external_reference')
+        .map((i) => i.message);
+      expect(extMessages.some((m) => m.includes('https://example.org'))).toBe(true);
+      expect(extMessages.some((m) => m.includes('@unknown2025'))).toBe(true);
+      expect(extMessages.some((m) => m.includes('doi:10.1000/bad'))).toBe(true);
+      expect(extMessages.some((m) => m.includes('https://bare.example.com'))).toBe(true);
+      expect(extMessages.some((m) => m.includes('et al.'))).toBe(true);
     }
 
     expect(existsSync(join(libraryDir, 'bio', 'new-topic.md'))).toBe(false);

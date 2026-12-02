@@ -30,9 +30,12 @@ export interface TopicOverview {
   summary: string;
   headings: HeadingOutline[];
   links: string[];
-  provenanceRefs: string[];
   baselineDigest: string;
   lines: number;
+}
+
+export interface TopicInspectResult extends TopicOverview {
+  sources: IngestionRecord[];
 }
 
 export interface DomainOverview {
@@ -135,9 +138,9 @@ export type IntegrityIssueCode =
   | 'broken_relative_link'
   | 'link_outside_root'
   | 'forbidden_private_reference'
+  | 'forbidden_external_reference'
   | 'invalid_topic_filename'
-  | 'malformed_ingestion_record'
-  | 'unresolved_local_paper';
+  | 'malformed_ingestion_record';
 
 export interface IntegrityIssue {
   code: IntegrityIssueCode;

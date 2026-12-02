@@ -42,7 +42,7 @@ import {
   ProjectKnowledgeCheckResult,
   ReadTopicResult,
   SearchKnowledgeResult,
-  TopicOverview,
+  TopicInspectResult,
 } from './types.js';
 
 export class KnowledgeStore {
@@ -306,7 +306,7 @@ export class KnowledgeStore {
     };
   }
 
-  inspect(options: { domains?: string[]; topic?: string } = {}): InspectLibraryResult | TopicOverview {
+  inspect(options: { domains?: string[]; topic?: string } = {}): InspectLibraryResult | TopicInspectResult {
     if (options.topic !== undefined) {
       const validated = validateKnowledgeRelPath(options.topic);
       if (validated.domain === null) {
@@ -324,7 +324,17 @@ export class KnowledgeStore {
       if (content === null) {
         throw new KnowledgeError('topic_not_found', `Topic not found: ${validated.relPath}`);
       }
-      return parseMarkdownTopic(validated.domain, validated.subPath, content);
+      const overview = parseMarkdownTopic(validated.domain, validated.subPath, content);
+      const { records, errors } = this.readDomainIngestionRecords(canonicalRoot, validated.domain);
+      if (errors.length > 0) {
+        throw new KnowledgeError(
+          'malformed_ingestion_record',
+          `Malformed ingestion record in ${validated.domain}/.meta/ingestion.jsonl at line ${errors[0].line}: ${errors[0].message}`,
+          { domain: validated.domain, errors },
+        );
+      }
+      const sources = records.filter((r) => r.status === 'updated' && r.files.includes(validated.subPath));
+      return { ...overview, sources };
     }
 
     const canonicalRoot = this.ensureLibraryDirOrNull();
@@ -596,9 +606,7 @@ export class KnowledgeStore {
       domainsToCheck = [...domainSet].sort();
     }
 
-    const report = validateVirtualSnapshot(loaded.files, domainsToCheck, {
-      paperCatalog: this.paperCatalog,
-    });
+    const report = validateVirtualSnapshot(loaded.files, domainsToCheck);
     issues.push(...report.issues);
 
     const canonicalRoot = this.ensureLibraryDirOrNull();
@@ -865,9 +873,7 @@ export class KnowledgeStore {
         }
       }
 
-      const integrity = validateVirtualSnapshot(nextFiles, [...affectedDomains], {
-        paperCatalog: this.paperCatalog,
-      });
+      const integrity = validateVirtualSnapshot(nextFiles, [...affectedDomains]);
       if (!integrity.valid) {
         throw new KnowledgeError(
           'integrity_failed',

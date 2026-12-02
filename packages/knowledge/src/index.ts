@@ -40,5 +40,6 @@ export type {
   ReadTopicResult,
   SearchHit,
   SearchKnowledgeResult,
+  TopicInspectResult,
   TopicOverview,
 } from './types.js';
