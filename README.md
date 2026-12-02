@@ -4,7 +4,7 @@
 
 Manuscript-driven agent development platform, rewritten in TypeScript.
 
-paper-craft connects research ideas and implementation: manuscript sessions turn findings into scoped issues, and autonomous workers implement and test them. Humans steer research and review changes.
+paper-craft connects research ideas and implementation: manuscript sessions turn findings into scoped issues, and autonomous workers implement, test, and review them, keeping human involvement as small as possible.
 
 The ideas, workflow design and orchestration patterns originate from Erick Matsen's [bipartite](https://github.com/matsen/bipartite) (MIT). Paper-craft delivers these capabilities as agent skills rather than a CLI tool; TypeScript brings shared types, testable skill modules and access to the JavaScript ecosystem.
 

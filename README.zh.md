@@ -4,7 +4,7 @@
 
 以论文手稿驱动的智能体开发平台，使用 TypeScript 重写。
 
-paper-craft 将研究想法与实现连接起来：手稿会话将发现转化为范围明确的 issue，自主工作智能体负责实现和测试。人类把握研究方向并审查变更。
+paper-craft 将研究想法与实现连接起来：手稿会话将发现转化为范围明确的 issue，自主工作智能体负责实现、测试和审查，尽可能减少人类参与。
 
 本项目的思想、工作流设计和编排模式源自 Erick Matsen 的 [bipartite](https://github.com/matsen/bipartite)（MIT）。paper-craft 以智能体技能（skills）的形式交付这些能力而非命令行工具；TypeScript 带来了共享类型、可测试的技能模块，以及 JavaScript 生态的丰富资源。
 
