@@ -29,7 +29,7 @@ A file is used instead of a CLI string to avoid shell-quoting hazards when the d
 Before executing, verify the following inputs:
 1. **Source reference:** Optional PR reference (URL or `#NNN`), `--focus-file <path>`, or recent conversation context.
 2. **Repository context:** Current repository root and remote configuration (`gh repo view --json nameWithOwner`).
-3. **Project conventions:** Documentation and guidelines (`CONSTITUTION.md`, `DESIGN.md`, `PROSE-DISCIPLINE.md`, `EVIDENCE-DISCIPLINE.md`).
+3. **Project conventions:** Repository guidelines (`CONSTITUTION.md`, `DESIGN.md`) and the [issue brief](../lib/issue-brief.md).
 
 ## Drafting Procedure
 
@@ -86,41 +86,20 @@ Keep the authored-file changes consistent with **Files to modify**, and distingu
 
 **Completion criterion**: Every in-scope file change, `<stage>[/<substage>]` boundary, axis order, `_contracts.smk` export, and stage output pattern has a settled path and defined responsibility.
 
+### Step 3c: Build the discussion ledger
+
+The implementer will see only the issue, so harvest the source before drafting. List every decision, constraint or preference, rejected alternative with its reason, assumption, and open question from the conversation, the PR thread, or the focus file. Assign each entry to a section of the [issue brief](../lib/issue-brief.md), or mark it irrelevant to this issue with a one-line reason.
+
+Collect open questions and unconfirmed assumptions that would change the design or acceptance into one Decision Board with a recommended answer for each. Ask the user before Step 4 and record the answers as **Decisions**; when the caller is another skill or agent, write a pending draft in Step 4 and return the board to the caller. Keep reversible or empirical assumptions in **Assumptions**.
+
+**Completion criterion**: Every ledger entry has a section or an irrelevance reason, and every design-changing question has an answer or keeps the draft pending.
+
 ### Step 4: Draft the issue file
 
 Write `ISSUE-<slug>.md` in the current working directory.
 The slug should be a short kebab-case summary (e.g., `ISSUE-quartet-timing-instrumentation.md`).
 
-**The issue MUST follow matsengrp standards:**
-- **Title** (H1): concise, imperative mood (e.g., "Add timing instrumentation for quartet NNI").
-- **🤖** robot emoji as the first character of the body (after the H1 title).
-- **Goal.**: Open the prose with a plain-language paragraph, following `PROSE-DISCIPLINE.md`.
-- **Motivation**: 2-3 sentences linking back to the source — the PR decision, the conversation, or the focus-file context. Reference the PR by number if one exists. Include quantitative results if relevant.
-- **Problem / Root cause**: What gap remains after the source PR.
-- **Proposed implementation**: Phased if complex, with numbered phases and explicit phase-gating. Reference exact file paths and function names where possible.
-- **Files to modify**: Bulleted list of files with brief description of changes.
-- **Test plan**: Concrete test cases with expected outcomes; include a fast test config if the project expects one (< 1 minute).
-- **Experiment** (if applicable): Question, Hypothesis, Conditions table, Dataset, Running instructions (exact CLI), Success criteria (quantitative thresholds), Diagnostics.
-- **Success criteria**: Numbered, falsifiable, with concrete thresholds.
-- **Scope boundaries**: Explicit "In scope" / "Out of scope" lists.
-- **Depends on / Blocked by**: If there are dependency relationships.
-- **Reference**: End the draft with `## Reference` and build the local index described below.
-
-**Avoid vague language:** Every adjective must have a measurable criterion. No "fast", "scalable", "robust" without numbers.
-
-**Apply prose discipline:** Read `PROSE-DISCIPLINE.md` at the paper-craft repo root before drafting and apply its rules. Apply `EVIDENCE-DISCIPLINE.md` to every number the draft cites. Defaults toward shorter: open with a plain-language **Goal.**, then lead with the deliverable, state each fact once, bullets for enumerations, show the change site (not its surroundings), drop non-contested options, list bug-catching tests (not invariants).
-
-**No hard-wrapping:** Write each paragraph as a single long line. Do NOT insert newlines at 70-80 characters within paragraphs or bullet points. Let GitHub's renderer handle line wrapping. Only use newlines for actual structural breaks (between paragraphs, list items, headings).
-
-#### Local reference index
-
-For every existing material named anywhere in the draft, including in commands, tables, and acceptance criteria, add one entry to the final `## Reference` section using the same name as in the body.
-- For a GitHub PR or issue, its GitHub URL alone is sufficient. When citing a specific review or comment, link directly to it.
-- For all other materials, spell out the absolute local path. Point scripts and functions to their source files and papers to their readable full text, with the DOI or source link alongside the path when available. Include cited datasets, configurations, results, and project documents. If a required file is only available remotely, locate or save a readable local copy. Prefer a path that will survive cleanup of the current task's worktree.
-
-Check each cited GitHub record or local file for the referenced content. Add a locator such as a function name, paper section, or dataset key when needed.
-
-Mark each planned file or generated output as **to be created** in the body and give its intended path or output pattern. Index the existing inputs and acceptance evidence used to produce or verify it. If required material cannot be located or verified, identify it in the draft and report the gap to the caller. Keep the draft pending until the reference is resolved.
+Follow the [issue brief](../lib/issue-brief.md) for sections, writing rules, and the local reference index. Place every ledger entry in its assigned section.
 
 ### Step 4b: Re-check for duplicates immediately before filing
 
@@ -137,19 +116,18 @@ Report the collision and ask the user whether to close/link the draft against th
 
 ### Step 5: Review the draft and prepare for filing
 
-Review the drafted file (or run `/pc-issue-check ISSUE-<slug>.md` if available) to verify completeness and ensure no vague language.
-After review edits, cross-check the final body against its local reference index before marking the draft ready.
+Review the drafted file against the issue brief (or run `/pc-issue-check ISSUE-<slug>.md` in an interactive session).
+After review edits, cross-check the final body against the discussion ledger and its local reference index before marking the draft ready.
 When the issue is ready to be published, use `/pc-issue-file ISSUE-<slug>.md` (or `gh issue create --body-file ISSUE-<slug>.md`).
 
 ## Quality Requirements & Completion Criteria
 
-1. **Title & framing:** Imperative H1 title, robot emoji at start of body, concise plain-language goal paragraph.
-2. **Measurable criteria:** Numbered, falsifiable success criteria with concrete quantitative thresholds.
-3. **Explicit boundaries:** Strict "In scope" and "Out of scope" lists preventing creep.
-4. **Duplicate safety:** Pre-drafting and pre-filing duplicate searches confirm no collision with recent open issues.
-5. **Checked draft:** Issue draft created as `ISSUE-<slug>.md` and verified for completeness.
+1. **Brief conformance:** Every required section of the issue brief is present, with `None.` where empty.
+2. **Ledger coverage:** Every ledger entry appears in its assigned section or carries an irrelevance reason.
+3. **Duplicate safety:** Pre-drafting and pre-filing duplicate searches confirm no collision with recent open issues.
+4. **Checked draft:** Issue draft created as `ISSUE-<slug>.md` and verified for completeness.
 
 ## Task Outputs
 
 1. **Issue specification draft:** Saved as `ISSUE-<slug>.md` in the working directory.
-2. **Summary report:** Key criteria, trigger source, drafted file path, and any open questions for user confirmation.
+2. **Summary report:** Trigger source, drafted file path, the discussion ledger with each entry's section or irrelevance reason, and any pending Decision Board.

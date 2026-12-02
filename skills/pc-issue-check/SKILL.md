@@ -1,12 +1,12 @@
 ---
 name: pc-issue-check
-description: Review an issue draft markdown file for strategic clarity, falsifiable gates, reality-checked references, and scope discipline, then interactively apply fixes
+description: Review an issue draft markdown file for strategic clarity, falsifiable gates, reality-checked references, scope discipline, and handoff completeness, then interactively apply fixes
 allowed-tools: Agent, Bash, Read, Edit, Glob, Grep
 ---
 
 # /pc-issue-check
 
-Review a local GitHub issue draft markdown file (`ISSUE-*.md`) for strategic clarity, falsifiable gates, reality-checked codebase references, and scope discipline before submission, then interactively apply approved fixes.
+Review a local GitHub issue draft markdown file (`ISSUE-*.md`) for strategic clarity, falsifiable gates, reality-checked codebase references, scope discipline, and handoff completeness before submission, then interactively apply approved fixes.
 
 ```
 /pc-issue-check ISSUE-<slug>.md
@@ -27,7 +27,7 @@ Read the target file. If the file does not exist or cannot be read, fail fast wi
 
 ### Step 2: Spawn Review Subagent for repository reality checks
 
-Launch a dedicated review subagent to explore the codebase and check external references in a fresh context window. Pass the issue draft text and current repository root.
+Launch a dedicated review subagent to explore the codebase and check external references in a fresh context window. Pass the issue draft text and current repository root, and allow it to read the local paths listed in the draft's `## Reference`. Withhold the drafting conversation and any discussion ledger so it reads the draft as the implementer will.
 
 The subagent executes the following concrete investigations:
 1. **Reference & Symbol Verification**: For every file path, directory, function name, config key, and CLI flag mentioned in the draft:
@@ -38,12 +38,13 @@ The subagent executes the following concrete investigations:
    - Run `gh issue list --state all --search "<keywords>" --limit 30` using 3–5 key terms from the draft. Flag open duplicates, overlapping parent/child scopes, or closed issues that already solved the deliverable.
    - Run `gh pr list --state open --limit 50` to check for open PRs touching the same components or files.
 4. **Cost & Complexity Arithmetic**: For any algorithmic complexity claims (e.g., $O(N \log N)$), memory bounds, or execution runtime claims, calculate concrete numbers for expected real-world input scales. Flag claims that fail basic arithmetic by >2x or encounter scaling cliffs.
+5. **Cold Read**: Acting as the implementer, list the questions it would have to ask before implementing, the design decisions it would have to make itself, and the alternatives it would be tempted to try. List gaps only; leave fixes to the main review.
 
 The subagent returns a consolidated fact-check report citing exact file paths, lines, and commands executed.
 
 ### Step 3: Evaluate Core Quality Dimensions
 
-Using the draft content and the subagent's fact report, evaluate the draft across 5 core dimensions:
+Using the draft content and the subagent's fact report, evaluate the draft across 6 core dimensions:
 
 #### 1. Goal Clarity
 - **Objective vs. Strategy**: Does the draft clearly distinguish the core deliverable / objective (what is being achieved) from the search strategy or implementation tactics (how it is achieved)?
@@ -52,7 +53,7 @@ Using the draft content and the subagent's fact report, evaluate the draft acros
 
 #### 2. Scope Discipline
 - **"What this is NOT" / Out of Scope**: Does the draft contain an explicit section defining boundaries and excluded work?
-- **Smallest Viable Deliverable**: Does the proposal contain bloat, premature optimization, or unneeded abstractions that could be cut or deferred?
+- **Smallest Viable Deliverable**: Does the proposed work contain bloat, premature optimization, or unneeded abstractions that could be cut or deferred? This judges scope, not prose length; context the implementer needs is never bloat.
 - *Missing scope boundaries or unneeded complexity flagged as **HIGH**.*
 
 #### 3. Falsifiable Acceptance Gates & Tangible Artifacts
@@ -64,9 +65,14 @@ Using the draft content and the subagent's fact report, evaluate the draft acros
 #### 4. Reality Check & References
 - **Grounding in Codebase**: Verify that referenced integration points align with the subagent's findings.
 - **Duplicate Collision**: Address any overlapping issues or open PRs identified by the subagent.
-- *Referencing non-existent files/flags flagged as **HIGH**; unaddressed duplicate issues flagged as **HIGH**.*
+- *Referencing non-existent files/flags or unreadable `## Reference` paths flagged as **HIGH**; unaddressed duplicate issues flagged as **HIGH**.*
 
-#### 5. Format & Markdown Discipline
+#### 5. Handoff Completeness
+- **Cold Read**: Turn each cold-read gap into a finding with the missing decision, constraint, or fact as its fix. *Gaps that would stop implementation flagged as **CRITICAL**; gaps that would change design or acceptance flagged as **HIGH**.*
+- **Ledger Coverage**: When this review runs in the conversation that produced the draft, compare the draft against the discussion ledger from `/pc-issue-next` or, without one, against the conversation itself. *Each missing decision, constraint, or rejected alternative flagged as **CRITICAL**.*
+- **Required Sections**: Every required section of the [issue brief](../lib/issue-brief.md) is present, with `None.` where empty. *Missing sections flagged as **HIGH**.*
+
+#### 6. Format & Markdown Discipline
 - **Title Extraction**: Top-level `# <Title>` in imperative mood.
 - **Single-Line Paragraphs**: No hard-wrapped lines inside paragraphs or bullet points (paragraphs written on a single line so GitHub's renderer wraps cleanly).
 - **Robot Indicator**: Acknowledge robot emoji 🤖 as first character of body if present per project conventions.
@@ -105,7 +111,7 @@ Found [N] item(s) to address:
 
 If **0 issues** are found, report:
 ```markdown
-✅ **Draft Passed All Gates**: The draft satisfies all strategic clarity, falsifiable acceptance, and format requirements.
+✅ **Draft Passed All Gates**: The draft satisfies all strategic clarity, falsifiable acceptance, handoff completeness, and format requirements.
 Ready to submit via `/pc-issue-file <file>`.
 ```
 Halt execution if passed.
@@ -136,7 +142,7 @@ After modifying the file:
 ## Quality Requirements & Completion Criteria
 
 1. **Explicit File Input**: Always requires user-provided file path; halts if missing.
-2. **Subagent Grounding**: All referenced paths, flags, and duplicates are validated against the actual repository tree via a dedicated subagent.
+2. **Subagent Grounding**: All referenced paths, flags, and duplicates are validated against the actual repository tree, and the cold read is performed, by a dedicated subagent without the drafting conversation.
 3. **Sequential Numbering**: All findings across all severities are sequentially numbered (`#1` to `#[N]`) for frictionless human steering.
 4. **Human-Controlled Fixes**: Edits to the draft file are applied only after explicit user confirmation or instructions.
 5. **Decoupled Handoff**: The skill repairs and polishes the draft; submission is cleanly handed off to `/pc-issue-file`.

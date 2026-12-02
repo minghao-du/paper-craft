@@ -54,6 +54,15 @@ Prerequisite input verification is blocked; the task cannot proceed:
 
 4. Report `blocked` outcome with blocker details.
 
+### Step 1b: Issue decisions are binding
+
+The issue's **Decisions** and **Constraints & preferences** bind the implementation; rejected alternatives stay rejected.
+- Overturning a Decision or violating a Constraint: return `blocked` naming the item and the reason.
+- A choice within **Implementer latitude**: proceed and record it in the receipt (for the PR body).
+- An **Assumption** proven false: return `blocked` when it affects acceptance; otherwise record it in the receipt (for the PR body) and proceed.
+
+Record a user's mid-implementation clarification in the receipt (for the PR body). Rewrite the issue body through `/pc-issue-file` update only when a user directly states a new scope or acceptance criterion in the current session, writing the final state without history; when the caller is another skill or agent, return `blocked` and leave the issue update to the caller.
+
 ### Step 2: Implementation via TDD red-green loop
 
 - Work inside the validated assigned worktree from Step 0.
