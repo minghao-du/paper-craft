@@ -25,7 +25,7 @@ Before starting the dialogue, ensure the following inputs are available:
 Read [the research-state convention](../pc-research-state/references/convention.md), resolve the project’s designated entry from agent/startup guidance, and read it plus relevant detailed records.
 If the entry is missing, identify the gap and continue from the selected sources.
 
-Use the user's selected files or paper sections as the evidence boundary. Otherwise, discover papers in the specified project directory, or the current project when unambiguous, and state which files this discussion will use. Ask for a choice when the project or selection is ambiguous. Resolve facts available in the files yourself.
+Use the user's selected files or paper sections as the evidence boundary. Otherwise, discover papers in the specified project directory, or the current project when unambiguous, and state which files this discussion will use. Ask for a choice when the project or selection is ambiguous. Resolve facts available in the files yourself. When reusable domain methods, assumptions, or failure modes apply, consult [/pc-knowledge](../pc-knowledge/SKILL.md) read-only first, verifying primary sources for formal or contested claims.
 
 Read the selected material with available document tools. For a large corpus, screen all selected papers for relevance, then read the passages bearing on the current question closely; distinguish screened material from material examined in detail. Report unreadable or missing sources and their effect on coverage.
 

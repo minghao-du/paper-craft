@@ -5,7 +5,7 @@ import path from 'node:path';
 
 export const SCHEMA_VERSION = '1.0';
 export const CONFIG_REL_PATH = '.paper-craft/workspace-config.json';
-export const ALLOWED_PAPER_CRAFT_FILES = ['workspace-config.json', 'compute.md', 'refs.jsonl'] as const;
+export const ALLOWED_PAPER_CRAFT_FILES = ['workspace-config.json', 'compute.md', 'refs.jsonl', 'knowledge.json'] as const;
 export const ALLOWED_WORKSPACE_CONFIG_KEYS = [
   'schema_version',
   'delivery_target',

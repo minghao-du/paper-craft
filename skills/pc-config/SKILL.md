@@ -16,10 +16,11 @@ node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craf
 
 ## 1. Audit baseline and report project health
 
-Run both deterministic probes in parallel against `<target-dir>` (defaults to the current repository checkout):
+Run all three deterministic probes in parallel against `<target-dir>` (defaults to the current repository checkout):
 
 1. `packages/workspace-config/src/cli.ts audit --repo-dir "<target-dir>"`
 2. `packages/papers/src/cli.ts check --project "<target-dir>"`
+3. `packages/knowledge/src/cli.ts check --project "<target-dir>"`
 
 Using the resolved `primaryCheckout` from `audit`, read all present guidance and configuration files in parallel: root `AGENTS.md` (and `CLAUDE.md` if maintained), `.paper-craft/compute.md`, `PRE-MERGE-CHECKLIST.md`, `workflow/AGENTS.md` (when `workflow/Snakefile` exists), `config/AGENTS.md` (when `workflow/Snakefile` and `config/` exist), `data/AGENTS.md` (when `workflow/Snakefile` and local `data/` exist), `tests/AGENTS.md` (when `tests/` exists), `.gitignore`, and any gate/check scripts referenced by guidance.
 
@@ -34,10 +35,10 @@ Audit every category below against disk evidence and classify each item as `ok`,
 2. **Git ignore & tracking contract**
    - Require `.gitignore` entries and zero Git-tracked files for: `/.paper-craft/workspace-config.json` (migrate out of `.git/info/exclude`), `/research-state/` (when maintained in-repo), every `shared_paths` entry (written without a trailing `/` so directory symlinks match Git ignore rules), and `cleanable_ignored` roots.
    - Check that preserved non-Git outputs will remain ignored in the primary checkout after delivery. For mixed roots, scope ignore rules to generated files so project sources keep their tracking policy.
-   - Track `.paper-craft/refs.jsonl` and `.paper-craft/compute.md` in Git by default. If the project explicitly git-ignores `.paper-craft/compute.md`, require `.paper-craft/compute.md` in `shared_paths` so linked worktrees retain access.
+   - Track `.paper-craft/refs.jsonl`, `.paper-craft/knowledge.json`, and `.paper-craft/compute.md` in Git by default. If the project explicitly git-ignores `.paper-craft/compute.md`, require `.paper-craft/compute.md` in `shared_paths` so linked worktrees retain access.
 
 3. **Two-tier canonical allowlist**
-   - **`.paper-craft/`**: Flag every entry outside `canonicalFiles` (`workspace-config.json`, `compute.md`, `refs.jsonl`) as `unowned` for deletion (`git rm` when tracked).
+   - **`.paper-craft/`**: Flag every entry outside `canonicalFiles` (`workspace-config.json`, `compute.md`, `refs.jsonl`, `knowledge.json`) as `unowned` for deletion (`git rm` when tracked).
    - **Repository root**: Inspect `rootEntries` from `audit`. Retain paper-craft paths (`AGENTS.md`, `CLAUDE.md`, `PRE-MERGE-CHECKLIST.md`, `.paper-craft`, `research-state`, `.agents/skills`), files and caches belonging to the project's active language, workflow, Git, and editor toolchains and scientific/sandbox directories (including `src`, `manuscript`, and `_ignore` when configured), and paths explicitly protected or referenced in `workspace-config.json` or `AGENTS.md`. In Snakemake repositories, flag `resources/` as non-canonical (external data belongs in `data/`, derived indexes in `processed/`), and flag all remaining unowned top-level control, config, or state files or dot-directories as `unowned` for deletion.
 
 4. **Compute policy (`.paper-craft/compute.md`)**
@@ -51,7 +52,11 @@ Audit every category below against disk evidence and classify each item as `ok`,
    - Keep global library setup and sync (`~/papers`, `~/Zotero`) strictly with `/pc-papers`.
    - Treat an absent `.paper-craft/refs.jsonl` as `ok`; otherwise report `missingInGlobal`, `staleCount`, or schema `parseErrors`/`repairable`/`unresolvable` status from `packages/papers/src/cli.ts check`.
 
-7. **`AGENTS.md` contracts, nested guidance, & quality gates**
+7. **Project knowledge domains (`.paper-craft/knowledge.json`)**
+   - Keep global `~/knowledge` setup strictly with `/pc-knowledge`.
+   - Treat an absent `.paper-craft/knowledge.json` as `ok`; otherwise report schema `errors` or `missingDomains` from `packages/knowledge/src/cli.ts check --project "<target-dir>"`.
+
+8. **`AGENTS.md` contracts, nested guidance, & quality gates**
    - **Root `AGENTS.md` (and `CLAUDE.md` if maintained)**:
      - Fixed research-state entry pointer and `/pc-research-state` routing (when applicable), noting that research records alone do not authorize execution.
      - Canonical `.paper-craft/compute.md` pointer covering all phases and subagents (when `compute.md` exists):
@@ -69,7 +74,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 Present a concise Health Table citing each item's status and observed disk evidence. If every item in the requested scope is `ok` or `not_applicable` (with zero `invalid`, `conflict`, or `unowned` items), report compliance (mentioning any out-of-scope findings in one line when invoked with a narrow request) and stop.
 
-**Done:** Both deterministic probes completed, all 7 audit items are classified with disk evidence in the Health Table, and either compliance is reported or every non-`ok` item in scope is queued for resolution.
+**Done:** All three deterministic probes completed, all 8 audit items are classified with disk evidence in the Health Table, and either compliance is reported or every non-`ok` item in scope is queued for resolution.
 
 ## 2. Resolve missing decisions in one batch
 
@@ -93,7 +98,7 @@ Present one consolidated diff and action list covering every planned mutation:
 
 - Exact `.paper-craft/workspace-config.json` draft (including `--prune-unknown` key removals and `removedCleanupRules`).
 - `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair --dry-run` output when project `refs.jsonl` repairs or refreshes apply.
-- Exact diffs or initial drafts for `.gitignore`, `.paper-craft/compute.md`, root `AGENTS.md` (`CLAUDE.md`), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`), `PRE-MERGE-CHECKLIST.md` or diff-scoped gate scripts (if proposed), and `research-state/RESEARCH-STATE.local.md`.
+- Exact diffs or initial drafts for `.gitignore`, `.paper-craft/knowledge.json`, `.paper-craft/compute.md`, root `AGENTS.md` (`CLAUDE.md`), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`), `PRE-MERGE-CHECKLIST.md` or diff-scoped gate scripts (if proposed), and `research-state/RESEARCH-STATE.local.md`.
 - Exact `git rm --cached`, `git rm`, and `rm` target paths.
 
 Wait for explicit user approval before modifying any file on disk.
@@ -109,7 +114,7 @@ Execute approved updates:
 1. Save `.paper-craft/workspace-config.json` via:
    `packages/workspace-config/src/cli.ts init --repo-dir "<primary-checkout>" --config-json '<approved_json>' --force --prune-unknown`
 2. Run `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair` when project `refs.jsonl` repair/refresh was approved.
-3. Apply surgical edits to `.gitignore`, `.paper-craft/compute.md`, `AGENTS.md` (`CLAUDE.md` if maintained), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`), and `research-state/RESEARCH-STATE.local.md`.
+3. Apply surgical edits to `.gitignore`, `.paper-craft/knowledge.json`, `.paper-craft/compute.md`, `AGENTS.md` (`CLAUDE.md` if maintained), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`), and `research-state/RESEARCH-STATE.local.md`.
 4. Execute approved `git rm --cached` (retaining local files for `.paper-craft/workspace-config.json` and `research-state/`), `git rm`, and `rm` cleanups.
 
 Re-run verification probes in parallel:
@@ -117,8 +122,9 @@ Re-run verification probes in parallel:
 - `packages/workspace-config/src/cli.ts audit --repo-dir "<primary-checkout>"`
 - `packages/workspace-config/src/cli.ts validate --repo-dir "<primary-checkout>"`
 - `packages/papers/src/cli.ts check --project "<primary-checkout>"`
+- `packages/knowledge/src/cli.ts check --project "<primary-checkout>"`
 - Verify every relative Markdown link in modified guidance files resolves on disk.
 
 When remote compute backends are configured or updated, run bounded, non-interactive, read-only connectivity checks per [references/compute-policy.md](references/compute-policy.md). Report configuration status separately from connectivity status (`verified`, `failed`, or `not checked` with reason), along with clickable links to modified files and the CPU/GPU mapping.
 
-**Done:** `audit`, `validate`, `papers check`, and relative-link checks pass with zero remaining defects in scope, remote connectivity is reported separately from configuration status, and all changed paths are summarized.
+**Done:** `audit`, `validate`, `papers check`, `knowledge check`, and relative-link checks pass with zero remaining defects in scope, remote connectivity is reported separately from configuration status, and all changed paths are summarized.

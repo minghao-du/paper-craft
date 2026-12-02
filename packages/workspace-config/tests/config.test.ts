@@ -934,11 +934,17 @@ describe('workspace-config unit and CLI tests', () => {
       fs.writeFileSync(path.join(repoDir, '.gitignore'), '.venv/\n', 'utf-8');
       fs.mkdirSync(path.join(repoDir, '.venv'), { recursive: true });
       fs.writeFileSync(path.join(repoDir, '.paper-craft', 'compute.md'), '# Compute\n', 'utf-8');
+      fs.writeFileSync(
+        path.join(repoDir, '.paper-craft', 'knowledge.json'),
+        '{"domains":["test-domain"]}\n',
+        'utf-8',
+      );
       fs.writeFileSync(path.join(repoDir, '.paper-craft', 'unexpected.txt'), 'stray\n', 'utf-8');
 
       fs.mkdirSync(path.join(repoDir, 'research-state'), { recursive: true });
       fs.writeFileSync(path.join(repoDir, 'research-state', 'RESEARCH-STATE.local.md'), '# State\n', 'utf-8');
       git(repoDir, 'add', '.gitignore', 'research-state/RESEARCH-STATE.local.md');
+      git(repoDir, 'add', '-f', '.paper-craft/knowledge.json');
       git(repoDir, 'commit', '-m', 'Add gitignore and tracked research-state entry');
 
       const audit = auditWorkspaceProject(repoDir);
@@ -951,6 +957,17 @@ describe('workspace-config unit and CLI tests', () => {
 
       expect(audit.paperCraftDir.exists).toBe(true);
       expect(audit.paperCraftDir.canonicalFiles).toEqual(ALLOWED_PAPER_CRAFT_FILES);
+      expect(audit.paperCraftDir.canonicalFiles).toContain('knowledge.json');
+      const knowledgeEntry = audit.paperCraftDir.entries.find((e) => e.name === 'knowledge.json');
+      expect(knowledgeEntry).toEqual({
+        name: 'knowledge.json',
+        relPath: '.paper-craft/knowledge.json',
+        kind: 'file',
+        allowed: true,
+        gitTracked: true,
+        gitIgnored: false,
+        ignoreSource: null,
+      });
       const strayEntry = audit.paperCraftDir.entries.find((e) => e.name === 'unexpected.txt');
       expect(strayEntry).toBeDefined();
       expect(strayEntry!.allowed).toBe(false);
@@ -962,6 +979,11 @@ describe('workspace-config unit and CLI tests', () => {
       expect(audit.gitHygiene.computePolicyFile.gitIgnored).toBe(true);
       expect(audit.gitHygiene.computePolicyFile.inSharedPaths).toBe(false);
       expect(audit.gitHygiene.computePolicyFile.worktreeBrokenIfIgnored).toBe(true);
+      expect(audit.gitHygiene.projectKnowledgeFile).toEqual({
+        exists: true,
+        gitTracked: true,
+        gitIgnored: false,
+      });
       expect(audit.gitHygiene.researchStateDir.exists).toBe(true);
       expect(audit.gitHygiene.researchStateDir.entryExists).toBe(true);
       expect(audit.gitHygiene.researchStateDir.trackedFiles).toEqual(['research-state/RESEARCH-STATE.local.md']);

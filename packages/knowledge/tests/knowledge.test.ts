@@ -1,0 +1,697 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  KnowledgeError,
+  KnowledgeStore,
+  computeDigest,
+  parseProjectKnowledgeConfig,
+} from '../src/index.js';
+
+const CLI_PATH = resolve(import.meta.dirname, '../src/cli.ts');
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function validDomainReadme(domainTitle: string, gaps: string[] = []): string {
+  const gapSection =
+    gaps.length > 0 ? `\n## Knowledge gaps\n\n${gaps.map((g) => `- ${g}`).join('\n')}\n` : '';
+  return `# ${domainTitle}
+
+## Scope
+
+Core concepts, empirical results, and canonical methods for ${domainTitle}.
+
+## Include
+
+- Peer-reviewed mechanisms and benchmarks
+
+## Exclude
+
+- Ephemeral project notes
+${gapSection}`;
+}
+
+function runCli(args: string[], env: Record<string, string> = {}): {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  json: Record<string, unknown>;
+} {
+  const res = spawnSync(process.execPath, ['--import', 'tsx', CLI_PATH, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  });
+  return {
+    status: res.status,
+    stdout: res.stdout,
+    stderr: res.stderr,
+    json: JSON.parse(res.stdout) as Record<string, unknown>,
+  };
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('KnowledgeStore and model contracts', () => {
+  it('initializes a domain via apply, inspects outlines, reads sections, and ignores code/comments', () => {
+    const libraryDir = join(makeTempDir('pc-know-lib-'), 'library');
+    const store = new KnowledgeStore({ libraryDir });
+
+    const attentionDoc = `# Attention Mechanisms
+
+Scaled dot-product attention computes weighted value aggregations from query-key compatibility scores.
+
+## Core Mechanism
+
+Uses softmax over scaled dot products (doi:10.1093/example/123) and relates to [Scaling Laws](sub/scaling.md#compute-optimal).
+
+\`\`\`markdown
+# Fake Heading Inside Fence
+[broken-in-fence](does-not-exist.md)
+research-state/should-be-ignored.md
+\`\`\`
+
+<!--
+## Fake Heading Inside Comment
+[broken-in-comment](also-missing.md)
+_ignore/should-be-ignored.md
+-->
+
+## Limitations
+
+Quadratic sequence-length complexity remains a bottleneck.
+`;
+
+    const scalingDoc = `# Scaling Laws
+
+Power-law relationships between compute, parameters, and dataset size.
+
+## Compute Optimal
+
+Chinchilla scaling balances tokens and parameter count (@hoffmann2022, arxiv:2203.15556).
+`;
+
+    const applyResult = store.apply({
+      domain: 'ml',
+      expectedBaselines: [
+        { path: 'ml/README.md', digest: null },
+        { path: 'ml/attention.md', digest: null },
+        { path: 'ml/sub/scaling.md', digest: null },
+      ],
+      mutations: [
+        { op: 'upsert', path: 'ml/README.md', content: validDomainReadme('Machine Learning', ['Sparse attention hardware limits']) },
+        { op: 'upsert', path: 'ml/attention.md', content: attentionDoc },
+        { op: 'upsert', path: 'ml/sub/scaling.md', content: scalingDoc },
+      ],
+      assessment: {
+        source_key: 'arxiv:1706.03762',
+        paper_id: 'vaswani2017',
+        source_version: 'sha256:paperv1',
+        assessment: 'domain',
+        status: 'updated',
+        reason: 'Initialized attention and scaling notes',
+        processed_at: '2026-01-01T00:00:00Z',
+      },
+    });
+
+    expect(applyResult.integrity.valid).toBe(true);
+    expect(applyResult.recordedAssessment?.files).toEqual([
+      'README.md',
+      'attention.md',
+      'sub/scaling.md',
+    ]);
+
+    const libOverview = store.inspect();
+    expect('domains' in libOverview).toBe(true);
+    if ('domains' in libOverview) {
+      expect(libOverview.exists).toBe(true);
+      expect(libOverview.domains).toHaveLength(1);
+      expect(libOverview.domains[0].domain).toBe('ml');
+      expect(libOverview.domains[0].includeSectionPresent).toBe(true);
+      expect(libOverview.domains[0].excludeSectionPresent).toBe(true);
+      expect(libOverview.domains[0].knowledgeGaps).toEqual(['Sparse attention hardware limits']);
+      expect(libOverview.domains[0].topicCount).toBe(2);
+    }
+
+    const topicOverview = store.inspect({ topic: 'ml/attention.md' });
+    expect('headings' in topicOverview).toBe(true);
+    if ('headings' in topicOverview) {
+      expect(topicOverview.headings.map((h) => h.title)).toEqual([
+        'Attention Mechanisms',
+        'Core Mechanism',
+        'Limitations',
+      ]);
+      expect(topicOverview.links).toEqual(['sub/scaling.md#compute-optimal']);
+      expect(topicOverview.provenanceRefs).toEqual(['doi:10.1093/example/123']);
+    }
+
+    const sectionRead = store.read('ml/attention.md', { section: '#core-mechanism' });
+    expect(sectionRead.section).toBe('Core Mechanism');
+    expect(sectionRead.content).toContain('softmax over scaled dot products');
+    expect(sectionRead.content).not.toContain('Quadratic sequence-length');
+
+    expect(() => store.read('ml/attention.md', { section: 'Nonexistent' })).toThrowError(KnowledgeError);
+    try {
+      store.read('ml/attention.md', { section: 'Nonexistent' });
+    } catch (err) {
+      expect((err as KnowledgeError).code).toBe('section_not_found');
+      expect((err as KnowledgeError).message).toContain('Core Mechanism');
+    }
+  });
+
+  it('rejects baseline conflicts and rolls back integrity failures with zero disk writes', () => {
+    const libraryDir = makeTempDir('pc-know-rollback-');
+    const catalog = { hasPaper: (id: string) => id === 'known2024' };
+    const store = new KnowledgeStore({ libraryDir, paperCatalog: catalog });
+
+    const readme = validDomainReadme('Biology');
+    store.apply({
+      domain: 'bio',
+      expectedBaselines: [
+        { path: 'bio/README.md', digest: null },
+        { path: 'bio/cell.md', digest: null },
+      ],
+      mutations: [
+        { op: 'upsert', path: 'bio/README.md', content: readme },
+        { op: 'upsert', path: 'bio/cell.md', content: '# Cell Biology\n\nBaseline content.\n' },
+      ],
+    });
+
+    const cellDigest = computeDigest('# Cell Biology\n\nBaseline content.\n');
+
+    // Stale baseline conflict
+    expect(() =>
+      store.apply({
+        domain: 'bio',
+        expectedBaselines: [{ path: 'bio/cell.md', digest: 'sha256:stale' }],
+        mutations: [{ op: 'upsert', path: 'bio/cell.md', content: '# Cell Biology\n\nOverwritten.\n' }],
+      }),
+    ).toThrowError(KnowledgeError);
+    try {
+      store.apply({
+        domain: 'bio',
+        expectedBaselines: [{ path: 'bio/cell.md', digest: 'sha256:stale' }],
+        mutations: [{ op: 'upsert', path: 'bio/cell.md', content: '# Cell Biology\n\nOverwritten.\n' }],
+      });
+    } catch (err) {
+      expect((err as KnowledgeError).code).toBe('baseline_conflict');
+    }
+
+    // Integrity failure (broken link + unresolved local paper) must leave zero side effects
+    const metaPath = join(libraryDir, 'bio', '.meta', 'ingestion.jsonl');
+    try {
+      store.apply({
+        domain: 'bio',
+        expectedBaselines: [
+          { path: 'bio/cell.md', digest: cellDigest },
+          { path: 'bio/new-topic.md', digest: null },
+        ],
+        mutations: [
+          { op: 'upsert', path: 'bio/cell.md', content: '# Cell Biology\n\nSee [missing](missing.md) and @unknown2025.\n' },
+          { op: 'upsert', path: 'bio/new-topic.md', content: '# New Topic\n\nShould never be written.\n' },
+        ],
+        assessment: {
+          source_key: 'doi:10.1000/test',
+          source_version: 'sha256:v1',
+          assessment: 'domain',
+          status: 'updated',
+          reason: 'Should roll back',
+        },
+      });
+      expect.unreachable('Expected integrity_failed');
+    } catch (err) {
+      const kErr = err as KnowledgeError;
+      expect(kErr.code).toBe('integrity_failed');
+      const report = (kErr.details as { integrity: { issues: Array<{ code: string }> } }).integrity;
+      const codes = report.issues.map((i) => i.code);
+      expect(codes).toContain('broken_relative_link');
+      expect(codes).toContain('unresolved_local_paper');
+    }
+
+    expect(existsSync(join(libraryDir, 'bio', 'new-topic.md'))).toBe(false);
+    expect(existsSync(metaPath)).toBe(false);
+    expect(readFileSync(join(libraryDir, 'bio', 'cell.md'), 'utf8')).toBe('# Cell Biology\n\nBaseline content.\n');
+
+    // Move preserves exact UTF-8 content when omitted, and delete removes source
+    const moveRes = store.apply({
+      domain: 'bio',
+      expectedBaselines: [
+        { path: 'bio/cell.md', digest: cellDigest },
+        { path: 'bio/cell-archive.md', digest: null },
+      ],
+      mutations: [{ op: 'move', from: 'bio/cell.md', to: 'bio/cell-archive.md' }],
+    });
+    expect(moveRes.changedFiles).toEqual([
+      { path: 'bio/cell-archive.md', digest: cellDigest },
+      { path: 'bio/cell.md', digest: null },
+    ]);
+    expect(existsSync(join(libraryDir, 'bio', 'cell.md'))).toBe(false);
+    expect(readFileSync(join(libraryDir, 'bio', 'cell-archive.md'), 'utf8')).toBe(
+      '# Cell Biology\n\nBaseline content.\n',
+    );
+  });
+
+  it('enforces assessment status invariants and targeted vs domain skip logic', () => {
+    const libraryDir = makeTempDir('pc-know-status-');
+    const store = new KnowledgeStore({ libraryDir });
+
+    store.apply({
+      domain: 'nlp',
+      expectedBaselines: [{ path: 'nlp/README.md', digest: null }],
+      mutations: [{ op: 'upsert', path: 'nlp/README.md', content: validDomainReadme('NLP') }],
+    });
+
+    // no_op/blocked must have mutations: []; updated must have non-empty mutations
+    expect(() =>
+      store.apply({
+        domain: 'nlp',
+        expectedBaselines: [{ path: 'nlp/topic.md', digest: null }],
+        mutations: [{ op: 'upsert', path: 'nlp/topic.md', content: '# T\n' }],
+        assessment: {
+          source_key: 'doi:10.1000/a',
+          source_version: 'sha256:v1',
+          assessment: 'domain',
+          status: 'no_op',
+          reason: 'Irrelevant',
+        },
+      }),
+    ).toThrowError(KnowledgeError);
+
+    expect(() =>
+      store.apply({
+        domain: 'nlp',
+        expectedBaselines: [],
+        mutations: [],
+        assessment: {
+          source_key: 'doi:10.1000/a',
+          source_version: 'sha256:v1',
+          assessment: 'domain',
+          status: 'updated',
+          reason: 'Claimed update with no files',
+        },
+      }),
+    ).toThrowError(KnowledgeError);
+
+    // Record targeted no_op
+    const targetedRes = store.apply({
+      domain: 'nlp',
+      expectedBaselines: [],
+      mutations: [],
+      assessment: {
+        source_key: 'doi:10.1000/a',
+        source_version: 'sha256:v1',
+        assessment: 'targeted',
+        question: 'Does it cover  tokenization?',
+        status: 'no_op',
+        reason: 'Paper only studies decoding',
+      },
+    });
+    expect(targetedRes.recordedAssessment?.files).toEqual([]);
+
+    // Same targeted question (normalized) skips
+    const sameQuestion = store.assessStatus({
+      domain: 'nlp',
+      sourceKey: 'doi:10.1000/a',
+      sourceVersion: 'sha256:v1',
+      scope: 'targeted',
+      question: ' does it cover tokenization? ',
+    });
+    expect(sameQuestion.shouldSkip).toBe(true);
+
+    // Different targeted question does NOT skip
+    const diffQuestion = store.assessStatus({
+      domain: 'nlp',
+      sourceKey: 'doi:10.1000/a',
+      sourceVersion: 'sha256:v1',
+      scope: 'targeted',
+      question: 'Does it cover beam search?',
+    });
+    expect(diffQuestion.shouldSkip).toBe(false);
+
+    // Domain scope with only targeted prior MUST NOT skip with reason 'only_targeted_prior'
+    const domainAfterTargeted = store.assessStatus({
+      domain: 'nlp',
+      sourceKey: 'doi:10.1000/a',
+      sourceVersion: 'sha256:v1',
+      scope: 'domain',
+    });
+    expect(domainAfterTargeted.shouldSkip).toBe(false);
+    expect(domainAfterTargeted.reason).toBe('only_targeted_prior');
+
+    // Blocked record must NOT cause skip
+    store.apply({
+      domain: 'nlp',
+      expectedBaselines: [],
+      mutations: [],
+      assessment: {
+        source_key: 'doi:10.1000/b',
+        source_version: 'sha256:b1',
+        assessment: 'domain',
+        status: 'blocked',
+        reason: 'Missing full text',
+      },
+    });
+    const blockedStatus = store.assessStatus({
+      domain: 'nlp',
+      sourceKey: 'doi:10.1000/b',
+      sourceVersion: 'sha256:b1',
+      scope: 'domain',
+    });
+    expect(blockedStatus.shouldSkip).toBe(false);
+
+    // Full domain assessment skips both domain and targeted for same version, but not unknown or changed version
+    store.apply({
+      domain: 'nlp',
+      expectedBaselines: [{ path: 'nlp/decoding.md', digest: null }],
+      mutations: [{ op: 'upsert', path: 'nlp/decoding.md', content: '# Decoding\n\nBeam search notes.\n' }],
+      assessment: {
+        source_key: 'doi:10.1000/a',
+        source_version: 'sha256:v1',
+        assessment: 'domain',
+        status: 'updated',
+        reason: 'Full domain pass',
+      },
+    });
+
+    expect(
+      store.assessStatus({
+        domain: 'nlp',
+        sourceKey: 'doi:10.1000/a',
+        sourceVersion: 'sha256:v1',
+        scope: 'targeted',
+        question: 'Any new question?',
+      }).shouldSkip,
+    ).toBe(true);
+
+    expect(
+      store.assessStatus({
+        domain: 'nlp',
+        sourceKey: 'doi:10.1000/a',
+        sourceVersion: 'sha256:v2',
+        scope: 'domain',
+      }).shouldSkip,
+    ).toBe(false);
+
+    expect(
+      store.assessStatus({
+        domain: 'nlp',
+        sourceKey: 'doi:10.1000/a',
+        sourceVersion: 'unknown',
+        scope: 'domain',
+      }).shouldSkip,
+    ).toBe(false);
+  });
+
+  it('searches across topics excluding .meta and supports all_terms and partial_fallback', () => {
+    const libraryDir = makeTempDir('pc-know-search-');
+    const store = new KnowledgeStore({ libraryDir });
+
+    store.apply({
+      domain: 'ml',
+      expectedBaselines: [
+        { path: 'ml/README.md', digest: null },
+        { path: 'ml/optimizers.md', digest: null },
+        { path: 'ml/regularization.md', digest: null },
+      ],
+      mutations: [
+        { op: 'upsert', path: 'ml/README.md', content: validDomainReadme('ML') },
+        {
+          op: 'upsert',
+          path: 'ml/optimizers.md',
+          content: `# Adam Optimizer\n\nAdaptive moment estimation for gradient descent.\n\n## Momentum Decay\n\nUses exponential moving averages of gradients.\n`,
+        },
+        {
+          op: 'upsert',
+          path: 'ml/regularization.md',
+          content: `# Weight Decay\n\nDecoupled regularization improves Adam generalization.\n`,
+        },
+      ],
+      assessment: {
+        source_key: 'doi:10.1000/opt',
+        source_version: 'sha256:v1',
+        assessment: 'domain',
+        status: 'updated',
+        reason: 'metametaonlytoken internal tracking note',
+      },
+    });
+
+    // .meta/ingestion.jsonl must never be searched
+    const metaSearch = store.search('metametaonlytoken', { all: true });
+    expect(metaSearch.hits).toHaveLength(0);
+
+    // all_terms ranks title match above body match and populates section + bounded snippet
+    const allTerms = store.search('adam momentum', { domains: ['ml'] });
+    expect(allTerms.matchMode).toBe('all_terms');
+    expect(allTerms.hits).toHaveLength(1);
+    expect(allTerms.hits[0].fullRelPath).toBe('ml/optimizers.md');
+    expect(allTerms.hits[0].section).toBe('Momentum Decay');
+    expect(allTerms.hits[0].snippet.length).toBeLessThanOrEqual(240);
+
+    // partial_fallback when no doc matches every term
+    const partial = store.search('adam quantum', { domains: ['ml'] });
+    expect(partial.matchMode).toBe('partial_fallback');
+    expect(partial.hits.length).toBe(2);
+    expect(partial.hits[0].fullRelPath).toBe('ml/optimizers.md');
+  });
+
+  it('enforces forbidden_private_reference and cross-domain inbound link protection', () => {
+    const libraryDir = makeTempDir('pc-know-cross-');
+    const store = new KnowledgeStore({ libraryDir });
+
+    store.apply({
+      domain: 'ml',
+      expectedBaselines: [
+        { path: 'ml/README.md', digest: null },
+        { path: 'ml/attention.md', digest: null },
+      ],
+      mutations: [
+        { op: 'upsert', path: 'ml/README.md', content: validDomainReadme('ML') },
+        { op: 'upsert', path: 'ml/attention.md', content: '# Attention\n\n## Core Mechanism\n\nDetails.\n' },
+      ],
+    });
+
+    store.apply({
+      domain: 'bio',
+      expectedBaselines: [
+        { path: 'bio/README.md', digest: null },
+        { path: 'bio/protein-folding.md', digest: null },
+      ],
+      mutations: [
+        { op: 'upsert', path: 'bio/README.md', content: validDomainReadme('Bio') },
+        {
+          op: 'upsert',
+          path: 'bio/protein-folding.md',
+          content: '# Protein Folding\n\nBuilds on [Attention](../ml/attention.md#core-mechanism).\n',
+        },
+      ],
+    });
+
+    // Deleting ml/attention.md breaks bio/protein-folding.md's inbound link
+    const attentionDigest = computeDigest('# Attention\n\n## Core Mechanism\n\nDetails.\n');
+    try {
+      store.apply({
+        domain: 'ml',
+        expectedBaselines: [{ path: 'ml/attention.md', digest: attentionDigest }],
+        mutations: [{ op: 'delete', path: 'ml/attention.md' }],
+      });
+      expect.unreachable('Expected cross-domain inbound link failure');
+    } catch (err) {
+      const kErr = err as KnowledgeError;
+      expect(kErr.code).toBe('integrity_failed');
+      const issues = (kErr.details as { integrity: { issues: Array<{ code: string; file: string }> } }).integrity
+        .issues;
+      expect(issues.some((i) => i.code === 'broken_relative_link' && i.file === 'bio/protein-folding.md')).toBe(
+        true,
+      );
+    }
+
+    // Forbidden private references and link_outside_root
+    try {
+      store.apply({
+        domain: 'ml',
+        expectedBaselines: [{ path: 'ml/bad.md', digest: null }],
+        mutations: [
+          {
+            op: 'upsert',
+            path: 'ml/bad.md',
+            content: '# Bad\n\nSee research-state/notes.md and [secret](../ml/.meta/ingestion.jsonl).\n',
+          },
+        ],
+      });
+      expect.unreachable('Expected integrity failure');
+    } catch (err) {
+      const kErr = err as KnowledgeError;
+      expect(kErr.code).toBe('integrity_failed');
+      const codes = (
+        kErr.details as { integrity: { issues: Array<{ code: string }> } }
+      ).integrity.issues.map((i) => i.code);
+      expect(codes).toContain('forbidden_private_reference');
+      expect(codes).toContain('link_outside_root');
+    }
+  });
+
+  it('rejects symlink escapes immediately and reports malformed ingestion records in check', () => {
+    const outer = makeTempDir('pc-know-sym-');
+    const libraryDir = join(outer, 'lib');
+    const secretFile = join(outer, 'secret.md');
+    writeFileSync(secretFile, '# Secret\n', 'utf8');
+
+    const store = new KnowledgeStore({ libraryDir });
+    store.apply({
+      domain: 'sys',
+      expectedBaselines: [{ path: 'sys/README.md', digest: null }],
+      mutations: [{ op: 'upsert', path: 'sys/README.md', content: validDomainReadme('Systems') }],
+    });
+
+    // Corrupt ingestion.jsonl and verify check() reports malformed_ingestion_record
+    mkdirSync(join(libraryDir, 'sys', '.meta'), { recursive: true });
+    writeFileSync(join(libraryDir, 'sys', '.meta', 'ingestion.jsonl'), '{"bad":true}\n', 'utf8');
+    const report = store.check({ domains: ['sys'] });
+    expect(report.valid).toBe(false);
+    expect(report.issues.some((i) => i.code === 'malformed_ingestion_record' && i.line === 1)).toBe(true);
+
+    // Add symlink escaping libraryDir
+    symlinkSync(secretFile, join(libraryDir, 'sys', 'escape.md'));
+    for (const fn of [
+      () => store.inspect(),
+      () => store.read('sys/escape.md'),
+      () => store.search('Secret', { domains: ['sys'] }),
+      () => store.check(),
+    ]) {
+      expect(fn).toThrowError(KnowledgeError);
+      try {
+        fn();
+      } catch (err) {
+        expect((err as KnowledgeError).code).toBe('symlink_escape');
+      }
+    }
+  });
+
+  it('resolves project domains from primary checkout across git worktrees and validates config schema', () => {
+    const outer = makeTempDir('pc-know-wt-');
+    const libraryDir = join(outer, 'lib');
+    const primaryRepo = join(outer, 'repo');
+    const worktreeDir = join(outer, 'repo-wt');
+
+    mkdirSync(primaryRepo, { recursive: true });
+    execFileSync('git', ['init'], { cwd: primaryRepo });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: primaryRepo });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: primaryRepo });
+    execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: primaryRepo });
+    execFileSync('git', ['worktree', 'add', worktreeDir, '-b', 'feat'], { cwd: primaryRepo });
+
+    mkdirSync(join(primaryRepo, '.paper-craft'), { recursive: true });
+    writeFileSync(
+      join(primaryRepo, '.paper-craft', 'knowledge.json'),
+      JSON.stringify({ domains: ['ml', 'missing-domain'] }),
+      'utf8',
+    );
+
+    const store = new KnowledgeStore({ libraryDir, projectDir: worktreeDir });
+    store.apply({
+      domain: 'ml',
+      expectedBaselines: [{ path: 'ml/README.md', digest: null }],
+      mutations: [{ op: 'upsert', path: 'ml/README.md', content: validDomainReadme('ML') }],
+    });
+
+    expect(store.resolveProjectDomains()).toEqual(['ml', 'missing-domain']);
+    const projectCheck = store.checkProject(worktreeDir);
+    expect(projectCheck.exists).toBe(true);
+    expect(projectCheck.valid).toBe(false);
+    expect(projectCheck.missingDomains).toEqual(['missing-domain']);
+
+    expect(() => parseProjectKnowledgeConfig(JSON.stringify({ domains: ['ml'], extra: 1 }))).toThrowError(
+      KnowledgeError,
+    );
+    expect(() => parseProjectKnowledgeConfig(JSON.stringify({ domains: ['Bad_Slug'] }))).toThrowError(
+      KnowledgeError,
+    );
+  });
+
+  it('supports CLI end-to-end commands with standard JSON envelope', () => {
+    const outer = makeTempDir('pc-know-cli-');
+    const libraryDir = join(outer, 'lib');
+    const batchFile = join(outer, 'batch.json');
+
+    writeFileSync(
+      batchFile,
+      JSON.stringify({
+        domain: 'stats',
+        expectedBaselines: [
+          { path: 'stats/README.md', digest: null },
+          { path: 'stats/bayes.md', digest: null },
+        ],
+        mutations: [
+          { op: 'upsert', path: 'stats/README.md', content: validDomainReadme('Statistics') },
+          {
+            op: 'upsert',
+            path: 'stats/bayes.md',
+            content: '# Bayesian Inference\n\n## Posterior\n\nUpdates prior beliefs using likelihood.\n',
+          },
+        ],
+        assessment: {
+          source_key: 'isbn:978-0-1234',
+          source_version: 'sha256:ed1',
+          assessment: 'domain',
+          status: 'updated',
+          reason: 'Added posterior notes',
+        },
+      }),
+      'utf8',
+    );
+
+    const applyOut = runCli(['apply', '--file', batchFile, '--library', libraryDir]);
+    expect(applyOut.status).toBe(0);
+    expect(applyOut.json.ok).toBe(true);
+
+    const inspectOut = runCli(['inspect', '--domain', 'stats', '--library', libraryDir]);
+    expect(inspectOut.status).toBe(0);
+    expect((inspectOut.json.result as { domains: unknown[] }).domains).toHaveLength(1);
+
+    const readOut = runCli(['read', 'stats/bayes.md', '--section', 'posterior', '--library', libraryDir]);
+    expect(readOut.status).toBe(0);
+    expect((readOut.json.result as { content: string }).content).toContain('Updates prior beliefs');
+
+    const searchOut = runCli(['search', 'posterior likelihood', '--all', '--library', libraryDir]);
+    expect(searchOut.status).toBe(0);
+    expect((searchOut.json.result as { hits: unknown[] }).hits).toHaveLength(1);
+
+    const statusOut = runCli([
+      'status',
+      '--domain',
+      'stats',
+      '--source-key',
+      'isbn:978-0-1234',
+      '--source-version',
+      'sha256:ed1',
+      '--library',
+      libraryDir,
+    ]);
+    expect(statusOut.status).toBe(0);
+    expect((statusOut.json.result as { shouldSkip: boolean }).shouldSkip).toBe(true);
+
+    // Introduce a broken link manually and ensure `check` exits 0 with ok:true and valid:false
+    writeFileSync(join(libraryDir, 'stats', 'broken.md'), '# Broken\n\nSee [nope](nope.md).\n', 'utf8');
+    const checkOut = runCli(['check', '--domain', 'stats', '--library', libraryDir]);
+    expect(checkOut.status).toBe(0);
+    expect(checkOut.json.ok).toBe(true);
+    expect((checkOut.json.result as { valid: boolean }).valid).toBe(false);
+
+    // Missing section returns ok:false and exit code 1
+    const errOut = runCli(['read', 'stats/bayes.md', '--section', 'missing', '--library', libraryDir]);
+    expect(errOut.status).toBe(1);
+    expect(errOut.json.ok).toBe(false);
+    expect((errOut.json.error as { code: string }).code).toBe('section_not_found');
+  });
+});

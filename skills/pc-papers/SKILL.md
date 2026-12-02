@@ -91,7 +91,7 @@ When the request permits broader discovery and local candidates are insufficient
 
 ### Answer from Evidence (`search --project`, `read`)
 
-1. Shortlist papers with `search` in the requested scope. For open exploration start with the current project when available, then the local library.
+1. Shortlist papers with `search` in the requested scope. For open exploration start with the current project when available, then the local library. For open methodological questions not restricted to named papers or a closed collection, consult [/pc-knowledge](../pc-knowledge/SKILL.md) read-only first when relevant domains exist, then verify or fill gaps in local papers and ASTA.
 2. When `hasNote` is true, use `read <id> --notes` to locate relevant claims, then read the primary Markdown in context via `read <id> --start <line> --end <line>`.
 3. For an open question that local sources leave unresolved, use pc-asta for the specific missing evidence. Combine its attributed passages with the local evidence and own the final conclusion. For a restricted collection, report the gap within that collection.
 4. Apply the shared [paper evidence rules](../lib/paper-evidence.md) to the answer.

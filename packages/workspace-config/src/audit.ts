@@ -77,6 +77,11 @@ export interface WorkspaceProjectAudit {
       gitTracked: boolean;
       gitIgnored: boolean;
     };
+    projectKnowledgeFile: {
+      exists: boolean;
+      gitTracked: boolean;
+      gitIgnored: boolean;
+    };
     researchStateDir: {
       exists: boolean;
       entryExists: boolean;
@@ -229,6 +234,11 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
   const refsTracked = isGitTracked(primaryCheckout, refsRelPath);
   const refsIgnored = checkGitIgnore(primaryCheckout, refsRelPath).gitIgnored;
 
+  const knowledgeRelPath = '.paper-craft/knowledge.json';
+  const knowledgeExists = fs.existsSync(path.join(primaryCheckout, '.paper-craft', 'knowledge.json'));
+  const knowledgeTracked = isGitTracked(primaryCheckout, knowledgeRelPath);
+  const knowledgeIgnored = checkGitIgnore(primaryCheckout, knowledgeRelPath).gitIgnored;
+
   const researchStateExists = fs.existsSync(path.join(primaryCheckout, 'research-state'));
   const researchStateEntryExists = fs.existsSync(
     path.join(primaryCheckout, 'research-state', 'RESEARCH-STATE.local.md'),
@@ -298,6 +308,11 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
         exists: refsExists,
         gitTracked: refsTracked,
         gitIgnored: refsIgnored,
+      },
+      projectKnowledgeFile: {
+        exists: knowledgeExists,
+        gitTracked: knowledgeTracked,
+        gitIgnored: knowledgeIgnored,
       },
       researchStateDir: {
         exists: researchStateExists,

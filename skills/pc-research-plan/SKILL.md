@@ -30,6 +30,7 @@ Use existing discussions and documents rather than restarting settled decisions.
 Establish the research question, motivation, intended contribution, scope, and constraints that affect the research route.
 Resolve facts available in the materials yourself and cite the source for substantive scientific claims.
 Distinguish established findings from proposed hypotheses.
+When reusable domain background or documented gaps apply, consult [/pc-knowledge](../pc-knowledge/SKILL.md) read-only.
 
 When intent or key research choices are missing, ask focused questions with recommendations and wait for the user's answers.
 Ask about choices that change which research question to pursue. Empirical questions can remain open.
