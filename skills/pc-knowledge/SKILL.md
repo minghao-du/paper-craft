@@ -63,15 +63,15 @@ Default to read-only (`Query` / `Check`). Mutate `~/knowledge` only on explicit 
 5. Settle each paper or question along one branch:
    - **Zero transferable delta**: `apply` with `mutations: []` and `assessment.status: "no_op"`.
    - **Missing or insufficient primary source**: report `blocked` (and when recording, `apply` `mutations: []` with `status: "blocked"`), verifying details from primary text rather than guessing.
-   - **High-risk change** (deleting core established claims, altering `## Scope`, cross-domain moves, or unresolved comparable-condition conflict): batch questions for user approval before `apply`.
-   - **Supported delta**: rewrite or add minimal, fully self-contained topics per `references/convention.md`—internalizing required formulas/conditions directly, linking only within `~/knowledge`, and omitting all external citations, identifiers, or section/equation pointers—and commit atomically via `apply` (`status: "updated"`). On `baseline_conflict`, re-read changed topics, re-evaluate delta, and retry once.
+   - **High-risk boundary change** (deleting core established claims, altering `## Scope`, widening or narrowing `## Exclude`, cross-domain moves, or unresolved comparable-condition conflict): batch questions for user approval before `apply`. By contrast, refining `## Include` to admit an unenumerated supporting methodological role that serves the existing `## Scope` without violating `## Exclude` may be committed directly in the same `apply` batch.
+   - **Supported delta**: rewrite or add minimal, fully self-contained topics per `references/convention.md`—internalizing required formulas/conditions directly, partitioning multi-role papers across role modules, bounding each ingestion strictly to the sub-family grounded in inspected primary text (briefly noting un-ingested sibling or ancestor variants only as context), updating `<domain>/README.md` `## Knowledge gaps` in place when gaps are partially covered or new methodological gaps surface, linking only within `~/knowledge`, and omitting all external citations, identifiers, or section/equation pointers—and commit atomically via `apply` (`status: "updated"`). On `baseline_conflict`, re-read changed topics, re-evaluate delta, and retry once.
 
 **Done when:** every in-scope paper or question settles as `updated`, `no_op`, or `blocked` with verified `apply` integrity, reporting touched paths, outcomes, and remaining gaps without unsolicited paper summaries.
 
 ### 5. Curate (`check`, `inspect`, `read`, `apply`)
 
 1. Read [the knowledge convention](references/convention.md) and audit target domains (`check`, `inspect`, `read`) for duplication, oversized multi-question files, external references, broken or stale claims, and shared foundations needing single-home extraction.
-2. Confirm destructive removals, `## Scope` edits, or cross-domain moves (`allowCrossDomainPaths: true`) with the user first.
+2. Confirm destructive removals, `## Scope` / `## Exclude` boundary edits, or cross-domain moves (`allowCrossDomainPaths: true`) with the user first.
 3. Preserve every unique mathematical condition, negative result, counterexample, and intra-library link; update all inbound links and `README.md` maps in one atomic `MutationBatch` via `apply`.
 
 **Done when:** `apply` and `check` pass with `integrity.valid: true`, all valid conditions and intra-library links survive, and modified, moved, and deleted paths are reported.
