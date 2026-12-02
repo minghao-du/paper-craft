@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { AstaClient, AstaError } from './asta.js'
 import { PaperStore } from './store.js'
 import type { ReferenceView, SearchResult, SearchScope, SearchSort } from './types.js'
 
@@ -21,6 +22,7 @@ Commands:
   read        Read bounded markdown line ranges for a paper
   write-note  Write or overwrite a paper summary note in notes/<id>.md
   search      Search papers by query and/or structured metadata filters
+  asta        Discover papers and passages in the ASTA scientific corpus
   add         Add paper IDs from global refs.jsonl to the project refs.jsonl
   remove      Remove paper IDs from the project refs.jsonl
   export      Export records or BibTeX entries for global, project, or selected papers
@@ -42,12 +44,18 @@ Command options:
   search      [query] (--all | --project <dir> | --collection-file <path> | --paper <id>... | --scope all|project|papers)
               [--ids id1,id2] [--query text] [--title text] [--author name]... [--year YYYY|YYYY:YYYY|YYYY:|:YYYY]
               [--venue text] [--doi doi] [--sort relevance|date] [--limit N]
+  asta search <query> [--year YYYY|YYYY:YYYY|YYYY:|:YYYY] [--venue venues] [--limit N] [--human]
+  asta paper  <id> [--fields fields] [--human]
+  asta snippet <query> [--papers ids] [--venue venues] [--limit N] [--human]
   add         <id...> [--ids id1,id2]
   remove      <id...> [--ids id1,id2]
   export      [--bibtex] (--all | --project <dir> | --collection-file <path> | <id>... | --scope all|project)
               [--ids id1,id2] [--output <file>]
 
 Standard output is {ok:true,result} on success or {ok:false,error:{code,message}} on failure.
+ASTA requires ASTA_API_KEY. Search and snippet limits default to 50 and 20.
+Paper identifiers accept DOI:, ARXIV:, PMID:, PMCID:, CorpusId:, or a Semantic Scholar paper ID.
+Pass comma-separated identifiers to --papers and comma-separated metadata names to --fields.
 `
 
 class CliError extends Error {
@@ -176,6 +184,80 @@ function displayView(view: ReferenceView): ReferenceView {
 
 function responseSize(result: unknown): number {
   return Buffer.byteLength(JSON.stringify({ ok: true, result })) + 1
+}
+
+function commaList(value: string | undefined, name: string): string | undefined {
+  return value?.split(',').map((entry) => nonblank(entry, name)).join(',')
+}
+
+function paperHeading(paper: { paperId: string; title?: unknown; year?: unknown; venue?: unknown }): string {
+  const title = typeof paper.title === 'string' && paper.title ? paper.title : paper.paperId
+  const details = [paper.year, paper.venue, paper.paperId].filter(Boolean)
+  return `${title} (${details.join(' · ')})`
+}
+
+async function runAsta(argv: string[]): Promise<{ help: boolean; result?: unknown; human?: string }> {
+  const [command, ...args] = argv
+  if (command === undefined || command === '-h' || command === '--help') return { help: true }
+  if (command !== 'search' && command !== 'paper' && command !== 'snippet') {
+    return invalid(`Unrecognized ASTA command "${command}". See asta --help.`)
+  }
+
+  const string = { type: 'string' } as const
+  const listOptions = { venue: string, limit: string }
+  const options = {
+    help: { type: 'boolean', short: 'h' },
+    human: { type: 'boolean' },
+    ...(command === 'search' ? { ...listOptions, year: string } : {}),
+    ...(command === 'snippet' ? { ...listOptions, papers: string } : {}),
+    ...(command === 'paper' ? { fields: string } : {}),
+  } as const
+  let parsed
+  try {
+    parsed = parseArgs({ args, options, strict: true, allowPositionals: true })
+  } catch (error) {
+    return invalid(error instanceof Error ? error.message : String(error))
+  }
+  const { values, positionals } = parsed
+  if (values.help) return { help: true }
+  const option = (name: keyof typeof values) => {
+    const value = values[name]
+    return typeof value === 'string' ? value : undefined
+  }
+  const label = command === 'paper' ? 'paper ID' : 'query'
+  if (positionals.length !== 1) invalid(`Provide one ${label} for asta ${command}.`)
+  const target = nonblank(positionals[0], label)
+
+  if (command === 'paper') {
+    const fields = commaList(option('fields'), '--fields')
+    const result = await new AstaClient(process.env.ASTA_API_KEY).paper(target, fields)
+    const human = values.human
+      ? Object.entries(result).map(([field, value]) =>
+          `${field}\n${typeof value === 'string' ? value : JSON.stringify(value)}`,
+        ).join('\n\n')
+      : undefined
+    return { help: false, result, human }
+  }
+
+  const limit = parseInteger(option('limit'), '--limit', 1)
+  const venue = commaList(option('venue'), '--venue')
+  if (command === 'search') {
+    const year = option('year')?.trim()
+    parseYearSpec(year)
+    const result = await new AstaClient(process.env.ASTA_API_KEY).search(target, { limit, venue, year })
+    const human = values.human
+      ? result.papers.map(paperHeading).join('\n') || 'No papers found.'
+      : undefined
+    return { help: false, result, human }
+  }
+
+  const papers = commaList(option('papers'), '--papers')
+  if (papers && papers.split(',').length > 100) invalid('--papers accepts up to 100 paper IDs.')
+  const result = await new AstaClient(process.env.ASTA_API_KEY).snippet(target, { limit, venue, papers })
+  const human = values.human
+    ? result.snippets.map((entry) => `${paperHeading(entry.paper)}\n${entry.snippet}`).join('\n\n') || 'No snippets found.'
+    : undefined
+  return { help: false, result, human }
 }
 
 function parseCommandArgs(command: string, rawArgs: string[]) {
@@ -656,20 +738,34 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
   }
 }
 
+const argv = process.argv.slice(2)
+const isAsta = argv[0] === 'asta'
+const astaArgs = argv.slice(1)
+if (isAsta && astaArgs[0] === '--human' && astaArgs.length > 1) {
+  [astaArgs[0], astaArgs[1]] = [astaArgs[1], astaArgs[0]]
+}
+const positionalSeparator = astaArgs.indexOf('--')
+const humanAsta = isAsta && astaArgs.slice(0, positionalSeparator < 0 ? undefined : positionalSeparator).includes('--human')
+
 try {
-  const outcome = run(process.argv.slice(2))
+  const outcome = isAsta ? await runAsta(astaArgs) : run(argv)
   if (outcome.help) {
     process.stdout.write(HELP)
   } else {
-    const output = JSON.stringify({ ok: true, result: outcome.result }) + '\n'
+    const human = 'human' in outcome && typeof outcome.human === 'string' ? outcome.human : undefined
+    const output = (human ?? JSON.stringify({ ok: true, result: outcome.result })) + '\n'
     if (Buffer.byteLength(output) > RESPONSE_LIMIT) {
       throw new CliError('output_limit', 'Response exceeds 128 KiB. Request fewer entries or a smaller range.')
     }
     process.stdout.write(output)
   }
 } catch (error) {
-  const code = error instanceof CliError ? error.code : 'operation_failed'
+  const code = error instanceof CliError || error instanceof AstaError ? error.code : 'operation_failed'
   const message = clipped(error instanceof Error ? error.message : String(error), 500)
-  process.stdout.write(JSON.stringify({ ok: false, error: { code, message } }) + '\n')
+  if (humanAsta) {
+    process.stderr.write(`ASTA error (${code})\n${message}\n`)
+  } else {
+    process.stdout.write(JSON.stringify({ ok: false, error: { code, message } }) + '\n')
+  }
   process.exitCode = 1
 }
