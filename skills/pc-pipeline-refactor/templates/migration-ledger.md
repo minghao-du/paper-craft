@@ -42,12 +42,21 @@ Map every path relocation explicitly before performing any filesystem operations
 > - `Rename`: Git move / filesystem rename within the same parent folder.
 > - `Move`: Relocation into the 6-plane `<stage>[/<substage>]` or `src/<pkg>/` hierarchy.
 > - `Split` / `Consolidate`: Divide monolithic `common.smk` into `_contracts.smk` + stage helpers, or merge `test-*.yaml` / `*-slurm` profiles.
-> - `Symlink`: Move target file and establish backward-compatible symlink at old path (use when legacy workflows or hardcoded external scripts require compatibility).
 > - `Delete`: Safely purge confirmed dead or temporary files.
 
 ---
 
-## 3. Code & Configuration Rewiring Matrix
+## 3. Breaking Changes
+
+List legacy paths or interfaces depended on by consumers outside the repository (`None` if there are no known external consumers). Copy non-empty entries into the Phase 5 commit message body before deleting this ledger on `completed`.
+
+| Legacy Path / Interface | New Path | Known External Consumers | Required Follow-up |
+| :--- | :--- | :--- | :--- |
+| `<legacy-path-or-key>` | `<target-path-or-key>` | `<external repo / script / team or None>` | `<action for caller>` |
+
+---
+
+## 4. Code & Configuration Rewiring Matrix
 
 Record all code, configuration, rule, and test modifications required by the path relocations.
 
@@ -64,7 +73,7 @@ Record all code, configuration, rule, and test modifications required by the pat
 
 ---
 
-## 4. Environment Sanitization & Purge List
+## 5. Environment Sanitization & Purge List
 
 Enumerate dead artifacts to remove on local and remote environments:
 
@@ -79,14 +88,15 @@ Git worktree cleanup candidates are returned separately to the caller for `pc-wo
 
 ---
 
-## 5. Verification Sign-Off
+## 6. Verification Sign-Off
 
-All gates must pass before finalizing the refactor:
+All gates must pass before finalizing the refactor (delete this ledger file at `ledgerPath` once `completed`):
 
 - [ ] **Layout Validator**: `python3 <skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py --repo-dir <repo-root>` exits 0 with zero violations.
 - [ ] **Small-Data Tests**: Affected-target dry-runs, executions with `config/test.yaml`, and relevant unit/smoke tests pass with representative fixtures covering the changed paths and dependencies.
 - [ ] **Native Cluster Execution**: Verified cluster DAG resolution via `uv run snakemake --profile config/profiles/slurm -n`; zero standalone step `.sbatch` scripts or duplicate `*-slurm` profiles remain.
-- [ ] **Production Paths**: Actual local/remote mappings, input locations and compatibility symlinks match the ledger; active references use the intended paths.
-- [ ] **Production DAG Checks**: Record any risk requiring expanded checks, their targets and results, or why none are needed. Required checks pass; unfinished checks and uncovered production behavior are explicit.
+- [ ] **Production Paths**: Actual local/remote mappings and input locations match the ledger; active references use the intended paths.
+- [ ] **Cutover**: Legacy paths are absent locally and on remote HPC, no compatibility symlinks remain at legacy paths, and repository search confirms zero shims (no aliased/dual-read config keys, forwarding rules, re-export/import shims, old/new path fallbacks, or `test-*.yaml` / `*-slurm` aliases).
+- [ ] **Production DAG Checks**: Record any risk requiring expanded checks, their targets and results, or why none are needed in `verificationEvidence`. Required checks pass; unfinished checks and uncovered production behavior are explicit.
 - [ ] **Compute Boundary Guard**: The actual test execution environment and platform procedure conform to the project's `.paper-craft/compute.md`.
-- [ ] **Repository Status**: `git status` clean with no untracked file debris or uncommitted staged fragments.
+- [ ] **Repository Status**: `git status` clean with no untracked file debris or uncommitted staged fragments, and any Breaking Changes recorded in the commit message body.

@@ -1,6 +1,6 @@
 ---
 name: pc-pipeline-refactor
-description: Refactor existing workflow pipeline layouts into 6-plane isomorphic <stage>[/<substage>] modules, consolidate configs, profiles, and contracts, and execute atomic dual-environment path migrations across local and remote HPC
+description: Refactor existing workflow pipeline layouts into 6-plane isomorphic <stage>[/<substage>] modules, consolidate configs, profiles, and contracts, and execute atomic dual-environment clean-cutover path migrations across local and remote HPC without backward compatibility
 disable-model-invocation: true
 allowed-tools: Bash, Read, Edit, Write, Glob, Grep
 ---
@@ -24,6 +24,7 @@ For the supplied target and scope, apply these constraints.
 - **Scope discipline:** The task strictly reorganizes only the workflow and pipeline files involved in the current work (`scope`), and syncs path references in affected rules, configs, and scripts.
 - **Scientific invariance:** Preserves all scientific methods, computational logic, algorithmic choices, analytical parameters, results, and conclusions.
 - **Operability checks:** Performs necessary structural, path, and operability checks (e.g. DAG dry-run `snakemake -n`, syntax verification, small-data smoke checks) without re-running unrelated computation.
+- **Clean cutover:** Apply `cutover` to everything in scope. Record consumers outside the repository that depend on legacy paths or interfaces in the ledger's Breaking Changes and leave their follow-up to the caller.
 - **Out-of-scope guardrail:** If computational logic changes or scientific parameter alterations are required, do NOT alter them or expand the task. Report `out_of_scope` with the rationale.
 - **Professional conclusions:**
   - `completed`: Pipeline files reorganized and paths synced with verification evidence (`changedFiles`, `verificationEvidence`).
@@ -39,7 +40,7 @@ For an orchestrated audit, start with the accepted delivery receipts and integra
 When the scope contains pipeline work, ensure the following inputs are available:
 1. **Target pipeline & repository path:** Directory root of the target workflow (e.g. `workflow/`, `Snakefile`, `config/`).
 2. **Refactoring brief & scope:** Specific stages, rules, scripts, or structural debt targeted for migration.
-3. **Approved migration ledger (optional for execution pass):** Pre-approved migration ledger path (defaults to `<repo-root>/_ignore/migration-ledger.md`, with fallback to legacy `<repo-root>/migration-ledger.md` if present) or predecessor receipt when executing a previously confirmed plan.
+3. **Approved migration ledger (optional for execution pass):** Pre-approved migration ledger path (defaults to `<repo-root>/_ignore/migration-ledger.md`) or predecessor receipt when executing a previously confirmed plan.
 4. **Compute environment:** Local workstation environment and remote HPC connection details specified in `.paper-craft/compute.md` or configuration.
 5. **Migration ledger template:** Template located at [templates/migration-ledger.md](templates/migration-ledger.md).
 
@@ -47,6 +48,10 @@ When the scope contains pipeline work, ensure the following inputs are available
 
 - **`ledger`**: The explicit source-to-target path mapping that gates every filesystem operation, saved by default at `<repo-root>/_ignore/migration-ledger.md`.
   Never move, rename, or delete files without an approved ledger.
+  The ledger is a working file: delete it once the migration is `completed`.
+- **`cutover`**: One-way, complete migration with no backward compatibility.
+  Every path and interface ends with exactly one name, the target one; the legacy one is removed in the same migration and every in-repository consumer uses the target.
+  Shims are excluded: symlinks at legacy paths, aliased or dual-read config keys, forwarding rules under old names, re-export modules or import shims, code that falls back between old and new paths, and retained `test-*.yaml` or `*-slurm` aliases.
 - **`isomorphism`**: 6-plane structural symmetry (`<stage>[/<substage>]`) across `workflow/rules/`, `workflow/scripts/`, `tests/`, `processed/`, `results/`, and `logs/`, with max 2 semantic levels and Hive `key=value` leaf partitioning per [pc-pipeline-snakemake architecture](../pc-pipeline-snakemake/references/architecture.md).
 - **`atomic`**: Dual-environment execution where local repository changes and remote HPC data assets migrate in lockstep.
   Avoid half-migrated states where code expects new paths while compute clusters host old directories.
@@ -96,24 +101,24 @@ Ensure `_ignore/` exists under the target repository root (`mkdir -p _ignore`), 
 
 The ledger must specify:
 1. **Source-to-Target Mappings**: Full path pairs for every rule, script, directory, output artifact, and configuration reference.
-2. **Action Specifications**: Mark each action as `Rename`, `Move`, `Symlink`, or `Delete`.
-   Use `Symlink` whenever external pipelines or historical checkpoints rely on legacy paths.
+2. **Action Specifications**: Mark each action as `Rename`, `Move`, `Split`, `Consolidate`, or `Delete`.
 3. **Dual-Environment Scope**: Indicate whether each path applies to Local, Remote HPC, or both.
 4. **Code and Orchestration Rewiring Matrix**: Enumerate every configuration file (`config/config.yaml`, `config/test.yaml`, `config/schema.json`), workflow definition (`Snakefile`, `workflow/rules/_contracts.smk`, `workflow/rules/**/*.smk`), `src/<pkg>/` import, `workflow/AGENTS.md` Stage Registry update, test fixture, profile (`config/profiles/slurm/config.yaml`), and retired `.sbatch` script or non-canonical root (`resources/`, `workflow/report/`).
 5. **Sanitization Plan**: Specify dead scratch directories, unpartitioned logs, `workflow/**/__init__.py`, temporal leaf subfolders, `workflow/report/`, and retired `.sbatch` scripts scheduled for removal. Report Git worktree candidates separately for caller-managed cleanup.
+6. **Breaking Changes**: Legacy paths or interfaces that consumers outside the repository depend on, with known consumers and required follow-up (`None` when there are none).
 
 **Completion Criterion**:
 The migration ledger is reviewed and confirmed with the user or caller.
 When invoked for audit, return `plan_ready` with the ledger path and summary, then stop before applying the migration.
-When invoked with an approved ledger (resolving from custom path, `<repo-root>/_ignore/migration-ledger.md`, or falling back to `<repo-root>/migration-ledger.md`) or when confirmed by the interactive caller, proceed to Phase 3.
+When invoked with an approved ledger (caller-supplied path or `<repo-root>/_ignore/migration-ledger.md`) or when confirmed by the interactive caller, proceed to Phase 3.
 No file is moved, converted, or deleted until the ledger is settled.
 
 ---
 
 ### Phase 3: Code and Rule Rewiring
 
-Update code, rules, configurations, and test suites to use the target paths specified in the ledger.
-Keep code changes strictly scoped to path updates, preserving business logic and analytical parameters.
+Update code, rules, configurations, and test suites directly in place to use the target paths and interfaces specified in the ledger, removing legacy definitions rather than adding shims.
+Keep code changes strictly scoped to path and interface rewiring, preserving business logic and analytical parameters.
 
 Execution steps:
 1. **Configuration & Profiles**: Replace hardcoded `processed/`/`results/` paths and scalar switches in `config/config.yaml` (and `config/schema.json`) with derived stage path conventions and list-driven experiment axes; consolidate `config/test-*.yaml` into a single `config/test.yaml`; merge multiple `*-slurm` profiles into a single `config/profiles/slurm/config.yaml`.
@@ -125,7 +130,7 @@ Execution steps:
 
 **Completion Criterion**:
 Zero references to legacy paths, `common.smk`, `test-*.yaml`, `resources/`, `workflow/report/`, or `workflow/**/__init__.py` remain in `workflow/`, `config/`, `src/`, and `tests/`.
-A repository-wide text search confirms no stale paths persist.
+A repository-wide text search confirms no stale paths or `cutover` shims persist.
 
 ---
 
@@ -142,8 +147,7 @@ Execution sequence:
 2. **Remote HPC Filesystem Relocation**:
    - Connect to remote compute host via SSH.
    - Create required target `<stage>[/<substage>]` and Hive `key=value` directories (`mkdir -p`).
-   - Move production datasets, intermediate processed features, and result directories into the 6-plane hierarchy.
-   - Create backward-compatible symbolic links where the ledger explicitly requires external compatibility.
+   - Move production datasets, intermediate processed features, and result directories into the 6-plane hierarchy, leaving no legacy directories or compatibility symlinks behind.
 3. **Environment Sanitization**:
    - Purge unpartitioned root logs, dead scratch directories, duplicate `*-slurm` profiles, `test-*.yaml`, and retired `.sbatch` submission scripts identified in the ledger.
    - Consolidate orphan log files into partitioned folders under `logs/<stage>[/<substage>]/`.
@@ -164,34 +168,36 @@ Verification steps:
    - Use `config/test.yaml` and representative fixtures in `tests/data/smoke/` to dry-run and execute affected targets. Cover changed imports (`src/<pkg>/`), `_contracts.smk` includes, input/output paths, and dependency edges.
    - Run relevant unit and smoke tests; follow [Snakemake smoke validation](../pc-pipeline-snakemake/references/smoke.md) for fixtures, execution, and artifact checks.
    - Verify cluster DAG resolution via `uv run snakemake --profile config/profiles/slurm -n` and confirm zero standalone step `.sbatch` scripts remain.
-2. **Production Path Checks**:
-   - Verify the ledger's actual local and remote path mappings, input locations, and compatibility symlinks; search active code and configuration for stale references.
+2. **Production Path & Cutover Checks**:
+   - Verify the ledger's actual local and remote path mappings and input locations; confirm legacy paths are absent on both local and remote filesystems and active code/config contain only canonical targets with zero stale references or `cutover` shims.
 3. **Risk-Based Expansion**:
-   - Expand DAG checks only for a specific migration risk the fixtures and path checks cannot cover, such as production-only sample discovery or a changed production configuration branch. Record the risk, target, and result in the ledger.
+   - Expand DAG checks only for a specific migration risk the fixtures and path checks cannot cover, such as production-only sample discovery or a changed production configuration branch. Record the risk, target, and result in `verificationEvidence`.
    - Check the affected target or a supported batch first; expand to the full production DAG when that risk requires it, rather than checking every stage by default.
    - If a check stops making progress, identify the bottleneck and remaining question, then narrow it where coverage permits. Continue necessary checks and report unfinished checks as incomplete.
 4. **Git Tree Inspection & Commit**:
    - Inspect `git status` and `git diff --stat` to verify that only expected path migrations and rewiring changes are staged.
-   - Commit changes with a descriptive message summarizing structural changes, unnumbered 6-plane `<stage>[/<substage>]` modules, `_contracts.smk`, `src/<pkg>/` extraction, and profile/config consolidation.
+   - Commit changes with a descriptive message summarizing structural changes, unnumbered 6-plane `<stage>[/<substage>]` modules, `_contracts.smk`, `src/<pkg>/` extraction, and profile/config consolidation. When the ledger's Breaking Changes section lists external consumers (`!= None`), include those Breaking Changes in the commit message body so they remain in Git history.
    - Push changes to remote repository tracking branch.
+5. **Ledger Cleanup (`completed` only)**:
+   - Once all verification gates pass, changes are pushed, and the outcome is `completed`, delete the temporary migration ledger file at `ledgerPath` (whether at `<repo-root>/_ignore/migration-ledger.md`, a caller-supplied path, or in the audit worktree), leaving the `_ignore/` directory, `.gitignore` entry, and Git status clean.
+   - Keep the ledger intact when returning `plan_ready`, `out_of_scope`, or `blocked`, or when any check remains incomplete.
 
 **Completion Criterion**:
-`check_pipeline_layout.py`, affected-target small-data runs, and relevant tests pass, zero standalone step sbatch scripts remain, and the ledger's real path mappings are verified.
-Any production DAG checks required by an identified risk pass; record their results and any production behavior not covered by the verification.
-Local Git working tree is clean and synchronized with upstream.
+`check_pipeline_layout.py`, affected-target small-data runs, and relevant tests pass; zero standalone step sbatch scripts, legacy paths, compatibility symlinks, or `cutover` shims remain; and the ledger's real path mappings are verified.
+Any production DAG checks required by an identified risk pass; record their results and any production behavior not covered by the verification in `verificationEvidence`.
+Local Git working tree is clean, synchronized with upstream, and the temporary migration ledger file is deleted on `completed`.
 
 ## Quality Requirements & Completion Criteria
 
 1. **Approved ledger gate:** No filesystem operations executed without an explicit, confirmed migration ledger.
 2. **6-plane isomorphism:** `<stage>[/<substage>]` symmetry across `workflow/rules/`, `workflow/scripts/`, `tests/`, `processed/`, `results/`, and `logs/` (max 2 levels, Hive `key=value` leaf partitioning, zero `workflow/**/__init__.py` or temporal leaf subfolders), verified by `check_pipeline_layout.py`.
 3. **Cluster independence:** Zero standalone `.sbatch` scripts, duplicate `*-slurm` profiles, or submission loops; all compute steps managed natively via `config/profiles/slurm/config.yaml`.
-4. **Data preservation:** No loss of production data or intermediate artifacts; backward compatibility symlinks created where required.
-5. **Verified execution:** Small-data smoke runs pass and DAG dry-run resolves without errors.
+4. **Data preservation & clean cutover:** Production data and intermediate artifacts are moved intact without recomputation, while legacy paths, interfaces, and `cutover` shims are removed.
+5. **Verified execution & ledger cleanup:** Small-data smoke runs pass, DAG dry-run resolves without errors, and the working migration ledger file is deleted upon `completed`.
 
 ## Task Outputs
 
-1. **Migration ledger:** Fully populated and verified `<repo-root>/_ignore/migration-ledger.md` (or caller-specified ledger path).
-2. **Refactored workflow codebase:** Reorganized rules, scripts, configs, and cluster profiles.
-3. **Git commits:** Clean commits preserving history (`git mv`).
-4. **Verification logs:** Small-data smoke execution output and DAG dry-run logs.
-5. **Report to caller:** Report the migration ledger, git diff summary or changed files list, and verification logs directly to the caller.
+1. **Refactored workflow codebase:** Reorganized rules, scripts, configs, and cluster profiles.
+2. **Git commits:** Clean commits preserving history (`git mv`), including any Breaking Changes in the commit message body.
+3. **Verification logs:** Small-data smoke execution output and DAG dry-run logs.
+4. **Report to caller:** Report the git diff summary or changed files list and verification logs directly to the caller.
