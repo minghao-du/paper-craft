@@ -78,13 +78,13 @@ Use the repo to fill in concrete details:
 
 ### Step 3b: Settle the Snakemake file structure (conditional)
 
-If the next-action creates, expands, or refactors a Snakemake workflow, invoke `/pc-pipeline-snakemake` ([skill source](../pc-pipeline-snakemake/SKILL.md)) before drafting, with an explicit **planning-only** scope: apply its directory layout and quality standards to the issue design; leave scaffolding, implementation, and execution checks to the implementation task.
+If the next-action creates, expands, or refactors a Snakemake workflow, run **Branch 0 (Architecture & Extensibility Planning)** of `/pc-pipeline-snakemake` ([skill source](../pc-pipeline-snakemake/SKILL.md)) before drafting, with an explicit **planning-only** scope: settle `<stage>[/<substage>]` boundaries, experiment axis order, and `_contracts.smk` exports; leave scaffolding, implementation, and execution checks to the implementation task.
 
-Inspect any existing workflow and settle the paths and responsibilities of all files affected by this issue, using that skill as the single source of truth for layout conventions.
+Inspect any existing workflow and settle the paths and responsibilities of all files affected by this issue, using `/pc-pipeline-snakemake` as the single source of truth for 6-plane layout conventions.
 In Step 4, record the design in a **File structure** subsection of **Proposed implementation**: a project-root-relative tree of the affected files, annotated with each file's responsibility and intended change, plus generated-output path patterns for the affected stages.
 Keep the authored-file changes consistent with **Files to modify**, and distinguish generated outputs from files to edit.
 
-**Completion criterion**: Every in-scope file change and stage output has a settled path or wildcard pattern and a defined responsibility.
+**Completion criterion**: Every in-scope file change, `<stage>[/<substage>]` boundary, axis order, `_contracts.smk` export, and stage output pattern has a settled path and defined responsibility.
 
 ### Step 4: Draft the issue file
 

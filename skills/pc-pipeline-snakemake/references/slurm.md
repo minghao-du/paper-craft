@@ -1,19 +1,18 @@
-# Slurm executor profiles
+# Slurm Executor Profiles
 
-Use the [Slurm executor plugin](https://snakemake.github.io/snakemake-plugin-catalog/plugins/executor/slurm.html) with a compatible Snakemake version. Add `snakemake-executor-plugin-slurm` to the project's uv dependencies and lockfile. All compute steps must be submitted directly to Slurm by Snakemake; compute nodes need the rule environments and workflow inputs.
+Use the [Slurm executor plugin](https://snakemake.github.io/snakemake-plugin-catalog/plugins/executor/slurm.html) with a compatible Snakemake version. Add `snakemake-executor-plugin-slurm` to root `pyproject.toml` and `uv.lock`. Snakemake submits every compute rule directly to Slurm; compute nodes require access to rule environments and workflow inputs.
 
-## Native Orchestration vs. sbatch Anti-Patterns
+## Native Orchestration
 
-Always drive cluster computation through Snakemake's native executor plugin via profile. Do not author standalone `.sbatch` scripts for pipeline execution:
+Drive all cluster computation through Snakemake's native executor plugin via a single backend profile (`config/profiles/slurm/config.yaml`):
 
-- **Step-level sbatch scripts**: Never write individual `.sbatch` scripts for workflow steps or chain them with `--dependency=afterok`.  
-  *Instead:* Express each step as a modular Snakemake rule declaring `threads:` and `resources:`, and let Snakemake build and dispatch the job DAG.
-- **Monolithic fat-node allocations**: Never request a large multi-core node (`#SBATCH -c 32 --mem 128G`) to run Snakemake with its local executor (`-j 32`). This serializes scheduling, monopolizes unneeded resources during light steps, and violates independent unit dispatch.  
-  *Instead:* Run the controller with `--profile config/profiles/slurm` so Snakemake submits each unit as an independent, right-sized Slurm job.
+- Express every computational step as a Snakemake rule declaring `threads:` and `resources:`, letting the DAG handle dependencies and retries instead of step-level `.sbatch` scripts or `--dependency=afterok` loops.
+- Launch the controller with `--profile config/profiles/slurm` so Snakemake dispatches each independent wildcard unit as a right-sized Slurm job instead of wrapping local execution (`-j N`) inside a fat-node allocation.
+- Adjust per-rule overrides inside `config/profiles/slurm/config.yaml` via `set-resources:` and `set-threads:` rather than duplicating profiles.
 
 ## Profile Configuration
 
-Adapt this example into `config/profiles/slurm/config.yaml`. Replace `SITE_PARTITION` and `SITE_ACCOUNT` from project/site configuration; omit the account entry if the site does not use accounts. The numeric values illustrate syntax: size memory and runtime for the workload, and concurrency for site limits.
+Adapt this template into `config/profiles/slurm/config.yaml`. Replace `SITE_PARTITION` and `SITE_ACCOUNT` from project/site configuration; omit `slurm_account` when the site does not use accounts. Numeric values illustrate syntax—size memory, runtime, and concurrency for the workload and site limits.
 
 ```yaml
 executor: slurm
@@ -25,19 +24,21 @@ default-resources:
   tasks: 1
   mem_mb: 4096
   runtime: 30
+# set-resources:
+#   g2p_linear_fit_cv:
+#     mem_mb: 16384
+#     runtime: 120
 ```
 
-Launch from the project root:
+Launch from the repository root (adding `--software-deployment-method conda` when Conda rules exist):
 
 ```bash
 uv run snakemake --profile config/profiles/slurm <target>
 ```
 
-Add `--software-deployment-method conda` when Conda rules are present. `jobs` limits concurrent jobs; each job's CPU allocation comes from its thread/resource settings. Rule declarations override defaults, so `default-threads: 1` alone does not establish compliance.
-
 ## Controlled Exception: Controller Daemon
 
-When site policy strictly forbids running long-lived processes on the login/head node, the Snakemake controller itself may be launched as a minimal background Slurm batch job. Store this launcher exclusively at `config/profiles/slurm/controller.sbatch`:
+When site policy strictly forbids long-lived processes on login nodes, launch only the Snakemake controller as a minimal 1-CPU Slurm job at `config/profiles/slurm/controller.sbatch`:
 
 ```bash
 #!/usr/bin/env bash
@@ -48,28 +49,26 @@ When site policy strictly forbids running long-lived processes on the login/head
 #SBATCH --time=7-00:00:00
 #SBATCH --output=logs/slurm_controller_%j.log
 
-# Minimal controller daemon: orchestrates DAG and submits compute rules to Slurm via profile.
+# Minimal controller daemon: orchestrates DAG and dispatches rule jobs via profile.
 uv run snakemake --profile config/profiles/slurm "$@"
 ```
 
 Guardrails for `controller.sbatch`:
-- Strict single-CPU allocation (`--cpus-per-task=1`) and minimal memory (`<= 4096M`) for DAG management only.
-- Analytical rules must never be executed locally within this allocation; the controller must dispatch all rule jobs to Slurm via `--profile config/profiles/slurm`.
-- Do not place arbitrary `submit.sh` or `run.sbatch` scripts in the repository root or `workflow/`.
+- Keep strict single-CPU (`--cpus-per-task=1`) and minimal memory (`<= 4096M`) for DAG orchestration only.
+- Dispatch all analytical rules to Slurm via `--profile config/profiles/slurm`; execute zero analytical computation inside the controller allocation.
+- Keep `submit.sh` or `run.sbatch` wrappers out of the repository root and `workflow/`.
 
-## Resource inspection
+## Resource Inspection
 
-Review effective rule values together with profile and command-line overrides:
+Review effective rule values together with profile and CLI overrides:
 
 | Setting | Slurm meaning |
 | --- | --- |
-| `threads` | CPUs per task for ordinary threaded jobs |
+| `threads` | CPUs per task (`--cpus-per-task`) |
 | `tasks` | Tasks / MPI ranks (`--ntasks`) |
 | `mem_mb` | Total memory per node (`--mem`), in MB |
 | `runtime` | Walltime (`--time`), in minutes |
 
-Check `set-threads`, `set-resources`, `cpus_per_task`, and `slurm_extra` for overrides that change these requests. If using `mem_mb_per_cpu` instead of total memory, remove `mem_mb`; the two memory modes are mutually exclusive. Apply the site's memory-to-CPU limits to the resulting allocation.
+Inspect `set-threads`, `set-resources`, `cpus_per_task`, and `slurm_extra` for effective changes. When using `mem_mb_per_cpu`, omit `mem_mb` because the two modes are mutually exclusive. Verify site memory-to-CPU limits on resulting allocations, ensure rule bodies/groups do not bundle independent wildcard units into one job, and keep `localrules` restricted to trivial controller metadata operations.
 
-Inspect rule bodies and job grouping for hidden loops or groups that combine independent units into one allocation. Controller launch scripts must select this executor/profile as well. Explain any `localrules` in terms of controller work, keeping analytical computation on compute nodes.
-
-Complete [smoke validation](smoke.md) through the production launch route and the **Independent Cluster Jobs** configuration gate from `SKILL.md` against the production configuration. Smoke execution and resource inspection establish separate claims.
+Complete [smoke validation](smoke.md) through the production launch route and the **Independent Cluster Jobs** configuration gate from `SKILL.md` against the production profile. Smoke execution and resource inspection establish separate claims.

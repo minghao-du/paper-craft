@@ -1,6 +1,6 @@
 ---
 name: pc-pipeline-refactor
-description: Refactor existing workflow pipeline directory layouts, remove sequential number prefixes, modularize flat scripts into submodules, mirror results structures, and execute atomic dual-environment path migrations across local and remote HPC
+description: Refactor existing workflow pipeline layouts into 6-plane isomorphic <stage>[/<substage>] modules, consolidate configs, profiles, and contracts, and execute atomic dual-environment path migrations across local and remote HPC
 disable-model-invocation: true
 allowed-tools: Bash, Read, Edit, Write, Glob, Grep
 ---
@@ -47,12 +47,11 @@ When the scope contains pipeline work, ensure the following inputs are available
 
 - **`ledger`**: The explicit source-to-target path mapping that gates every filesystem operation, saved by default at `<repo-root>/_ignore/migration-ledger.md`.
   Never move, rename, or delete files without an approved ledger.
-- **`mirror`**: The strict structural symmetry between script submodules and results directories.
-  Every analytical subfolder in `workflow/scripts/<stage>/` must be reflected 1:1 in `results/<stage>/`.
+- **`isomorphism`**: 6-plane structural symmetry (`<stage>[/<substage>]`) across `workflow/rules/`, `workflow/scripts/`, `tests/`, `processed/`, `results/`, and `logs/`, with max 2 semantic levels and Hive `key=value` leaf partitioning per [pc-pipeline-snakemake architecture](../pc-pipeline-snakemake/references/architecture.md).
 - **`atomic`**: Dual-environment execution where local repository changes and remote HPC data assets migrate in lockstep.
   Avoid half-migrated states where code expects new paths while compute clusters host old directories.
-- **`native-executor`**: Direct cluster scheduling where Snakemake manages Slurm jobs through its executor profile (`--profile config/profiles/slurm`).
-  Retire external `.sbatch` scripts, wrapper submission loops, and monolithic fat-node allocations into declarative rule resources and executor profiles.
+- **`native-executor`**: Direct cluster scheduling where Snakemake manages Slurm jobs through a single executor profile (`config/profiles/slurm/config.yaml`).
+  Retire external `.sbatch` scripts, wrapper submission loops, duplicate `*-slurm` profiles, and monolithic fat-node allocations into declarative rule resources and profile settings.
 - **`dry-run`**: Dependency planning via `snakemake -n`, without executing analysis jobs.
   Building the DAG still takes time and queries the filesystem; select checks by the migration risks in Phase 5.
 - **`sanitize`**: Cleanup of unpartitioned root logs and obsolete intermediate artifacts identified in the ledger.
@@ -69,20 +68,23 @@ Phase 5: Verification & Commit  <──  Phase 4: Atomic Migration & Sanitize  <
 
 ### Phase 1: Audit & Inventory
 
-Benchmark the target repository against the standard layout defined in [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md).
-Inspect both local repository structure and remote HPC working directories.
+Benchmark the target repository against [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md) and [architecture.md](../pc-pipeline-snakemake/references/architecture.md), and run the layout validator:
 
-Audit for common structural debt:
-1. **Sequential Number Prefixes**: Check for `01_`, `02_` stage prefixes in `workflow/rules/`, `workflow/scripts/`, `summary/`, and output roots.
-2. **Flat Script Clutter**: Identify loose script files exposed directly in parent stage folders instead of cohesive submodules.
-3. **Asymmetric Output Layouts**: Detect mismatches between script submodules and result directories.
-4. **Data Hygiene Violations**: Check for unpartitioned datasets in `data/`, plural-versus-singular folder inconsistencies (e.g., `processed/embeddings/` vs `processed/embedding/`), non-data scratch files in data directories, or missing `.gitignore` entries for private draft directories such as `_ignore/`.
-5. **Log Smells**: Locate unpartitioned log files lingering in repository roots or parent `logs/` folders without rule-level and wildcard-level partitioning.
-6. **Abandoned Scratch Directories**: List obsolete scratch directories on remote hosts. Return Git worktree cleanup candidates to the caller for `pc-workspace`.
-7. **Cluster Orchestration Debt**: Locate standalone `.sbatch` scripts, shell submission loops, or monolithic allocations wrapping local `snakemake -j` execution instead of using native executor profiles.
+```bash
+python3 <skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py --repo-dir <repo-root>
+```
+
+Inspect both local repository structure and remote HPC working directories for structural debt:
+1. **Sequential Number Prefixes**: `01_`, `02_` stage prefixes in `workflow/rules/`, `workflow/scripts/`, `summary/`, or output roots.
+2. **Module Depth, Temporal Subfolders & Import Debt**: Modules deeper than 2 semantic levels (`<stage>[/<substage>]`), mixed-depth collisions (`<stage>.smk` alongside `<stage>/`), temporal-step subfolders (`prepared_data/`, `models/`, `summary/`, `export/`) inside leaf script directories, `workflow/**/__init__.py` files, or cross-stage Python shared utilities inside `workflow/` instead of `src/<pkg>/`.
+3. **6-Plane Asymmetry & Partitioning Debt**: `<stage>[/<substage>]` mismatches across `workflow/rules/`, `workflow/scripts/`, `tests/`, `processed/`, `results/`, and `logs/`; missing Hive `key=value` leaf partitioning (e.g., `track=raw/trait={trait}/`) on multi-axis outputs; stale `workflow/AGENTS.md` Stage Registry entries.
+4. **Contracts, Config & Profile Bloat**: Monolithic `workflow/rules/common.smk` instead of `workflow/rules/_contracts.smk` and stage-local helpers; hardcoded `processed/`/`results/` paths or scalar flags in `config/config.yaml` instead of derived stage paths and list-driven axes; scattered `config/test-*.yaml` files instead of a single `config/test.yaml`; multiple `config/profiles/*-slurm/` directories instead of a single `config/profiles/slurm/config.yaml`.
+5. **Non-Canonical Roots & Data Hygiene**: Legacy `resources/` or `workflow/report/` directories; outputs or scratch files in `data/`; singular/plural root mismatches; missing `_ignore/` in `.gitignore`; missing `workflow/AGENTS.md`, `config/AGENTS.md`, `data/AGENTS.md` (when local `data/` exists, plus `!/data/AGENTS.md` when `/data/*` is ignored), or `tests/AGENTS.md`.
+6. **Log Smells & Abandoned Scratch**: Unpartitioned logs in repository root or parent `logs/` without `<stage>[/<substage>]/` and rule/wildcard partitioning; obsolete scratch directories on remote hosts. Return Git worktree cleanup candidates to the caller for `pc-workspace`.
+7. **Cluster Orchestration Debt**: Standalone `.sbatch` scripts, shell submission loops, or monolithic allocations wrapping local `snakemake -j` execution instead of `config/profiles/slurm/config.yaml`.
 
 **Completion Criterion**:
-Every structural debt item across all tiers (`data/`, `processed/`, `results/`, `logs/`, `workflow/`, and cluster submission scripts) is cataloged with exact file paths.
+Every structural debt item and `check_pipeline_layout.py` finding across all planes (`data/`, `processed/`, `results/`, `logs/`, `workflow/`, `config/`, `tests/`, `src/`, and cluster scripts) is cataloged with exact file paths.
 If an audit finds that the reviewed layout conforms, return `no_change` with the audit evidence. Continue to Phase 2 when the audit identifies structural changes to propose.
 
 ---
@@ -97,8 +99,8 @@ The ledger must specify:
 2. **Action Specifications**: Mark each action as `Rename`, `Move`, `Symlink`, or `Delete`.
    Use `Symlink` whenever external pipelines or historical checkpoints rely on legacy paths.
 3. **Dual-Environment Scope**: Indicate whether each path applies to Local, Remote HPC, or both.
-4. **Code and Orchestration Rewiring Matrix**: Enumerate every configuration file (`config/*.yaml`), workflow definition (`Snakefile`, `workflow/rules/*.smk`), script import, test fixture, and legacy `.sbatch` script requiring migration to rule resources (`threads:`, `resources:`) or profile settings.
-5. **Sanitization Plan**: Specify dead scratch directories, unpartitioned logs, and retired `.sbatch` scripts scheduled for removal. Report Git worktree candidates separately for caller-managed cleanup.
+4. **Code and Orchestration Rewiring Matrix**: Enumerate every configuration file (`config/config.yaml`, `config/test.yaml`, `config/schema.json`), workflow definition (`Snakefile`, `workflow/rules/_contracts.smk`, `workflow/rules/**/*.smk`), `src/<pkg>/` import, `workflow/AGENTS.md` Stage Registry update, test fixture, profile (`config/profiles/slurm/config.yaml`), and retired `.sbatch` script or non-canonical root (`resources/`, `workflow/report/`).
+5. **Sanitization Plan**: Specify dead scratch directories, unpartitioned logs, `workflow/**/__init__.py`, temporal leaf subfolders, `workflow/report/`, and retired `.sbatch` scripts scheduled for removal. Report Git worktree candidates separately for caller-managed cleanup.
 
 **Completion Criterion**:
 The migration ledger is reviewed and confirmed with the user or caller.
@@ -114,17 +116,15 @@ Update code, rules, configurations, and test suites to use the target paths spec
 Keep code changes strictly scoped to path updates, preserving business logic and analytical parameters.
 
 Execution steps:
-1. **Configuration Anchors**: Update base directory paths and dataset paths in `config/config.yaml` and `config/schema.json`.
-2. **Workflow Rules**: Update `include:` directives in `workflow/Snakefile` to point to unnumbered semantic rules.
-   Update rule `input:`, `output:`, and `log:` directives in `workflow/rules/*.smk` to match the new submodule and mirror output hierarchy.
-3. **Script Invocations**: Update script relative paths in rule `script:` directives (e.g., `script: "../scripts/<stage>/<submodule>/<script>.py"`).
-4. **Internal Script References**: Update hardcoded directory defaults or relative output paths within standalone execution scripts.
-5. **Test Fixtures**: Update mock paths and test assertions in `tests/` to reflect new directory structures.
-6. **Cluster Scheduling Extraction**: Extract Slurm directives (`#SBATCH`) from legacy submission scripts into rule `threads:` and `resources:` (e.g., `mem_mb`, `runtime`). Scaffold or update `config/profiles/slurm/config.yaml`. Mark legacy `.sbatch` scripts for deletion in Phase 4.
-7. **Target Git Hygiene**: Verify that the target repository's `.gitignore` includes `_ignore/`. If missing, append `_ignore/` to `.gitignore` so that migration ledgers and local drafts remain uncommitted.
+1. **Configuration & Profiles**: Replace hardcoded `processed/`/`results/` paths and scalar switches in `config/config.yaml` (and `config/schema.json`) with derived stage path conventions and list-driven experiment axes; consolidate `config/test-*.yaml` into a single `config/test.yaml`; merge multiple `*-slurm` profiles into a single `config/profiles/slurm/config.yaml`.
+2. **Contracts & Workflow Rules**: Split `workflow/rules/common.smk` into `workflow/rules/_contracts.smk` (cross-stage artifact contracts) and stage-local helpers. Update `include:` directives in `workflow/Snakefile` to semantic `<stage>.smk` or `<stage>/<substage>.smk` rules (resolving mixed-depth `<stage>.smk` + `<stage>/` collisions and removing `01_` prefixes). Update rule `input:`, `output:`, and `log:` directives to 6-plane `<stage>[/<substage>]` paths with Hive `key=value` leaf partitioning.
+3. **Scripts & Shared Python (`src/<pkg>/`)**: Move cross-stage Python shared code out of `workflow/` into `src/<pkg>/`, remove temporal-step subfolders (`prepared_data/`, `models/`, `summary/`, `export/`) inside leaf script directories and any `workflow/**/__init__.py`, and update rule `script:` or `shell: "uv run ..."` paths to `workflow/scripts/<stage>[/<substage>]/<script>.py`.
+4. **Tests & Nested Guidance**: Update unit test paths (`tests/<stage>[/<substage>]/`) and smoke/contract fixtures (`tests/data/smoke/{raw,contracts}/<stage>/`). Update `workflow/AGENTS.md` Stage Registry and ensure `config/AGENTS.md`, `data/AGENTS.md`, and `tests/AGENTS.md` match current templates.
+5. **Cluster Scheduling Extraction**: Extract Slurm directives (`#SBATCH`) from legacy submission scripts into rule `threads:` and `resources:` (e.g., `mem_mb`, `runtime`). Mark legacy `.sbatch` scripts, `workflow/report/`, and non-canonical `resources/` files for relocation or removal in Phase 4.
+6. **Target Git Hygiene**: Ensure `.gitignore` includes `_ignore/` (and `!/data/AGENTS.md` when `/data/*` is ignored) so migration ledgers stay uncommitted and nested `AGENTS.md` stays tracked.
 
 **Completion Criterion**:
-Zero references to legacy paths remain in `workflow/`, `config/`, and `tests/`.
+Zero references to legacy paths, `common.smk`, `test-*.yaml`, `resources/`, `workflow/report/`, or `workflow/**/__init__.py` remain in `workflow/`, `config/`, `src/`, and `tests/`.
 A repository-wide text search confirms no stale paths persist.
 
 ---
@@ -136,16 +136,17 @@ Ensure changes occur atomically so neither environment is left in a broken inter
 
 Execution sequence:
 1. **Local Filesystem Relocation**:
-   - Use `git mv` for all tracked files (rules, scripts, configs, test suites, summary receipts) to preserve Git commit history.
-   - Reorganize local intermediate or output test fixtures to match new mirror structures.
+   - Use `git mv` for all tracked files (rules, scripts, `src/<pkg>/` modules, configs, test suites, nested `AGENTS.md`) to preserve Git commit history.
+   - Reorganize local test and smoke fixtures into `tests/<stage>[/<substage>]/` and `tests/data/smoke/{raw,contracts}/<stage>/`.
+   - Relocate any needed files from `resources/` into `data/` (external inputs) or `processed/` (derived indexes), and remove `workflow/**/__init__.py`, `workflow/report/`, and empty temporal leaf folders.
 2. **Remote HPC Filesystem Relocation**:
    - Connect to remote compute host via SSH.
-   - Create required target submodule directories (`mkdir -p`).
-   - Move production datasets, intermediate processed features, and result directories into the new mirror hierarchy.
+   - Create required target `<stage>[/<substage>]` and Hive `key=value` directories (`mkdir -p`).
+   - Move production datasets, intermediate processed features, and result directories into the 6-plane hierarchy.
    - Create backward-compatible symbolic links where the ledger explicitly requires external compatibility.
 3. **Environment Sanitization**:
-   - Purge unpartitioned root logs, dead scratch directories, and retired `.sbatch` submission scripts identified in the ledger.
-   - Consolidate orphan log files into partitioned stage folders under `logs/<stage>/`.
+   - Purge unpartitioned root logs, dead scratch directories, duplicate `*-slurm` profiles, `test-*.yaml`, and retired `.sbatch` submission scripts identified in the ledger.
+   - Consolidate orphan log files into partitioned folders under `logs/<stage>[/<substage>]/`.
 
 **Completion Criterion**:
 Both local and remote filesystems match the migration ledger exactly.
@@ -158,8 +159,9 @@ No orphan files, dangling directories, or broken symlinks remain.
 Verify the changed paths and dependencies through the execution environment and platform procedures defined in `.paper-craft/compute.md`.
 
 Verification steps:
-1. **Small-Data Tests**:
-   - Use the project's small test configuration and representative fixtures to dry-run and execute affected targets. Cover changed imports, includes, input/output paths, and dependency edges.
+1. **Layout & Small-Data Tests**:
+   - Run `python3 <skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py --repo-dir <repo-root>` and confirm zero structural violations.
+   - Use `config/test.yaml` and representative fixtures in `tests/data/smoke/` to dry-run and execute affected targets. Cover changed imports (`src/<pkg>/`), `_contracts.smk` includes, input/output paths, and dependency edges.
    - Run relevant unit and smoke tests; follow [Snakemake smoke validation](../pc-pipeline-snakemake/references/smoke.md) for fixtures, execution, and artifact checks.
    - Verify cluster DAG resolution via `uv run snakemake --profile config/profiles/slurm -n` and confirm zero standalone step `.sbatch` scripts remain.
 2. **Production Path Checks**:
@@ -170,19 +172,19 @@ Verification steps:
    - If a check stops making progress, identify the bottleneck and remaining question, then narrow it where coverage permits. Continue necessary checks and report unfinished checks as incomplete.
 4. **Git Tree Inspection & Commit**:
    - Inspect `git status` and `git diff --stat` to verify that only expected path migrations and rewiring changes are staged.
-   - Commit changes with a descriptive message summarizing structural changes, unnumbered stages, script submodules, and mirror layouts.
+   - Commit changes with a descriptive message summarizing structural changes, unnumbered 6-plane `<stage>[/<substage>]` modules, `_contracts.smk`, `src/<pkg>/` extraction, and profile/config consolidation.
    - Push changes to remote repository tracking branch.
 
 **Completion Criterion**:
-Affected-target small-data runs and relevant tests pass, zero standalone step sbatch scripts remain, and the ledger's real path mappings are verified.
+`check_pipeline_layout.py`, affected-target small-data runs, and relevant tests pass, zero standalone step sbatch scripts remain, and the ledger's real path mappings are verified.
 Any production DAG checks required by an identified risk pass; record their results and any production behavior not covered by the verification.
 Local Git working tree is clean and synchronized with upstream.
 
 ## Quality Requirements & Completion Criteria
 
 1. **Approved ledger gate:** No filesystem operations executed without an explicit, confirmed migration ledger.
-2. **Mirror symmetry:** Strict 1:1 structural symmetry between `workflow/scripts/<stage>/<submodule>/` and `results/<stage>/<submodule>/`.
-3. **Cluster independence:** Zero standalone `.sbatch` scripts or submission loops; all compute steps managed natively via Snakemake executor profiles.
+2. **6-plane isomorphism:** `<stage>[/<substage>]` symmetry across `workflow/rules/`, `workflow/scripts/`, `tests/`, `processed/`, `results/`, and `logs/` (max 2 levels, Hive `key=value` leaf partitioning, zero `workflow/**/__init__.py` or temporal leaf subfolders), verified by `check_pipeline_layout.py`.
+3. **Cluster independence:** Zero standalone `.sbatch` scripts, duplicate `*-slurm` profiles, or submission loops; all compute steps managed natively via `config/profiles/slurm/config.yaml`.
 4. **Data preservation:** No loss of production data or intermediate artifacts; backward compatibility symlinks created where required.
 5. **Verified execution:** Small-data smoke runs pass and DAG dry-run resolves without errors.
 

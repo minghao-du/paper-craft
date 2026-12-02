@@ -86,7 +86,7 @@ Use the following project indicators to select reviews. The clean-code and code-
 
 | Indicator | Project Type | Reviewers / Skills |
 |-----------|--------------|-------------------|
-| `workflow/*.smk` or `Snakefile` | Snakemake pipeline | `pc-pipeline-snakemake` |
+| `workflow/**/*.smk` or `Snakefile` | Snakemake pipeline | `pc-pipeline-snakemake` |
 | `*.py` files in `src/` or root | Python project | `pc-review-clean-code` + `pc-review-code-reuse` |
 | `package.json` | Node.js / TypeScript | `pc-review-clean-code` + `pc-review-code-reuse` |
 | `build.zig` or `*.zig` | Zig project | `pc-review-zig` |

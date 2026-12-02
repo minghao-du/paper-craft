@@ -1,12 +1,13 @@
-# Private scratch, drafts, and migration ledgers
+# Exploration and ablation sandbox
 _ignore/
 
 # Snakemake runtime cache and metadata
 .snakemake/
 
-# Python virtual environment & bytecode cache
+# Python virtual environment, editable builds & bytecode cache
 .venv
 __pycache__/
+*.egg-info/
 
 # Generated execution data tiers
 processed/

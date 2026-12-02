@@ -1,26 +1,62 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
-  "description": "Validation schema for pipeline configuration parameters",
+  "description": "Validation schema for pipeline configuration roots, list-driven sets, and scientific parameters",
   "type": "object",
   "properties": {
+    "raw_data_dir": {
+      "type": "string",
+      "description": "Top-level read-only raw input root (e.g., data or tests/data/smoke/raw)"
+    },
+    "processed_dir": {
+      "type": "string",
+      "description": "Top-level intermediate artifact root (e.g., processed or processed/smoke)"
+    },
+    "results_dir": {
+      "type": "string",
+      "description": "Top-level deliverable root (e.g., results or results/smoke)"
+    },
+    "logs_dir": {
+      "type": "string",
+      "description": "Top-level log root (e.g., logs or logs/smoke)"
+    },
+    "isolated_stage": {
+      "type": "string",
+      "description": "Optional target stage or stage__substage for single-stage contract isolation"
+    },
     "samples": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "string"
       },
-      "description": "List of sample identifiers to process"
+      "description": "List-driven active sample identifiers"
     },
-    "data_dir": {
-      "type": "string",
-      "description": "Path to raw input directory (defaults to data/)"
+    "modalities": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "description": "List-driven active modality partitions"
     },
     "reference_genome": {
       "type": "string",
-      "description": "Path to reference FASTA file"
+      "description": "Read-only external reference anchor under data/"
+    },
+    "min_coverage": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Minimum coverage threshold"
     }
   },
   "required": [
+    "raw_data_dir",
+    "processed_dir",
+    "results_dir",
+    "logs_dir",
     "samples",
-    "reference_genome"
+    "modalities",
+    "reference_genome",
+    "min_coverage"
   ]
 }

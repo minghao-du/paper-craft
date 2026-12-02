@@ -21,7 +21,7 @@ Run both deterministic probes in parallel against `<target-dir>` (defaults to th
 1. `packages/workspace-config/src/cli.ts audit --repo-dir "<target-dir>"`
 2. `packages/papers/src/cli.ts check --project "<target-dir>"`
 
-Using the resolved `primaryCheckout` from `audit`, read all present guidance and configuration files in parallel: root `AGENTS.md` (and `CLAUDE.md` if maintained), `.paper-craft/compute.md`, `PRE-MERGE-CHECKLIST.md`, `workflow/AGENTS.md` (when `workflow/Snakefile` exists), `tests/AGENTS.md` (when `tests/` exists), `.gitignore`, and any gate/check scripts referenced by guidance.
+Using the resolved `primaryCheckout` from `audit`, read all present guidance and configuration files in parallel: root `AGENTS.md` (and `CLAUDE.md` if maintained), `.paper-craft/compute.md`, `PRE-MERGE-CHECKLIST.md`, `workflow/AGENTS.md` (when `workflow/Snakefile` exists), `config/AGENTS.md` (when `workflow/Snakefile` and `config/` exist), `data/AGENTS.md` (when `workflow/Snakefile` and local `data/` exist), `tests/AGENTS.md` (when `tests/` exists), `.gitignore`, and any gate/check scripts referenced by guidance.
 
 Audit every category below against disk evidence and classify each item as `ok`, `missing`, `invalid`, `conflict`, `unowned`, or `not_applicable`:
 
@@ -38,7 +38,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 3. **Two-tier canonical allowlist**
    - **`.paper-craft/`**: Flag every entry outside `canonicalFiles` (`workspace-config.json`, `compute.md`, `refs.jsonl`) as `unowned` for deletion (`git rm` when tracked).
-   - **Repository root**: Inspect `rootEntries` from `audit`. Retain paper-craft paths (`AGENTS.md`, `CLAUDE.md`, `PRE-MERGE-CHECKLIST.md`, `.paper-craft`, `research-state`, `.agents/skills`), files and caches belonging to the project's active language, workflow, Git, and editor toolchains and scientific directories, and paths explicitly protected or referenced in `workspace-config.json` or `AGENTS.md`. Flag all remaining unowned top-level control, config, or state files or dot-directories as `unowned` for deletion.
+   - **Repository root**: Inspect `rootEntries` from `audit`. Retain paper-craft paths (`AGENTS.md`, `CLAUDE.md`, `PRE-MERGE-CHECKLIST.md`, `.paper-craft`, `research-state`, `.agents/skills`), files and caches belonging to the project's active language, workflow, Git, and editor toolchains and scientific/sandbox directories (including `src`, `manuscript`, and `_ignore` when configured), and paths explicitly protected or referenced in `workspace-config.json` or `AGENTS.md`. In Snakemake repositories, flag `resources/` as non-canonical (external data belongs in `data/`, derived indexes in `processed/`), and flag all remaining unowned top-level control, config, or state files or dot-directories as `unowned` for deletion.
 
 4. **Compute policy (`.paper-craft/compute.md`)**
    - Local-only projects need no `.paper-craft/compute.md` (`not_applicable`).
@@ -60,8 +60,11 @@ Audit every category below against disk evidence and classify each item as `ok`,
      - `Pre-Merge Checklist` (or pointer to `PRE-MERGE-CHECKLIST.md`) naming exact local static check commands and respecting remote test boundaries; propose a diff-scoped gate script only when historical unformatted files require diff-scoped linting.
      - Conflict and bloat cleanup: exempt `worktree_container` and external `.paper-craft/receipts/` from "outside project root" restrictions, remove obsolete external CLI worker rules that contradict in-session subagents ([agent-platform.md](../lib/agent-platform.md)), and align `.venv`/environment rules with `shared_paths`. Verify every relative Markdown link resolves on disk.
    - **Nested `AGENTS.md`**:
-     - When `workflow/Snakefile` exists, audit `workflow/AGENTS.md` against [workflow-agents.md](../pc-pipeline-snakemake/templates/workflow-agents.md) and [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md) (including tiered data immutability and compute alignment).
-     - When `tests/` exists, audit `tests/AGENTS.md` against [tests-agents.md](../pc-test-budget/templates/tests-agents.md) and [pc-test-budget](../pc-test-budget/SKILL.md) (including compute boundary).
+     - When `workflow/Snakefile` exists:
+       - Audit `workflow/AGENTS.md` (Stage Registry, global axis order, 6-plane isomorphism, native Slurm, pure CLI scripts, tiered data immutability, compute alignment) against [workflow-agents.md](../pc-pipeline-snakemake/templates/workflow-agents.md) and [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md).
+       - When `config/` exists, audit `config/AGENTS.md` against [config-agents.md](../pc-pipeline-snakemake/templates/config-agents.md).
+       - When local `data/` exists, audit `data/AGENTS.md` against [data-agents.md](../pc-pipeline-snakemake/templates/data-agents.md) and verify `.gitignore` retains `!/data/AGENTS.md` when `/data/*` is ignored.
+     - When `tests/` exists, audit `tests/AGENTS.md` against [tests-agents.md](../pc-test-budget/templates/tests-agents.md) and [pc-test-budget](../pc-test-budget/SKILL.md) (including compute boundary and Snakemake test/smoke layout when `workflow/Snakefile` exists).
      - Flag duplicated verbatim English reference appendices for pruning.
 
 Present a concise Health Table citing each item's status and observed disk evidence. If every item in the requested scope is `ok` or `not_applicable` (with zero `invalid`, `conflict`, or `unowned` items), report compliance (mentioning any out-of-scope findings in one line when invoked with a narrow request) and stop.
@@ -90,7 +93,7 @@ Present one consolidated diff and action list covering every planned mutation:
 
 - Exact `.paper-craft/workspace-config.json` draft (including `--prune-unknown` key removals and `removedCleanupRules`).
 - `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair --dry-run` output when project `refs.jsonl` repairs or refreshes apply.
-- Exact diffs or initial drafts for `.gitignore`, `.paper-craft/compute.md`, root `AGENTS.md` (`CLAUDE.md`), nested `AGENTS.md`, `PRE-MERGE-CHECKLIST.md` or diff-scoped gate scripts (if proposed), and `research-state/RESEARCH-STATE.local.md`.
+- Exact diffs or initial drafts for `.gitignore`, `.paper-craft/compute.md`, root `AGENTS.md` (`CLAUDE.md`), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`), `PRE-MERGE-CHECKLIST.md` or diff-scoped gate scripts (if proposed), and `research-state/RESEARCH-STATE.local.md`.
 - Exact `git rm --cached`, `git rm`, and `rm` target paths.
 
 Wait for explicit user approval before modifying any file on disk.
@@ -106,7 +109,7 @@ Execute approved updates:
 1. Save `.paper-craft/workspace-config.json` via:
    `packages/workspace-config/src/cli.ts init --repo-dir "<primary-checkout>" --config-json '<approved_json>' --force --prune-unknown`
 2. Run `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair` when project `refs.jsonl` repair/refresh was approved.
-3. Apply surgical edits to `.gitignore`, `.paper-craft/compute.md`, `AGENTS.md` (`CLAUDE.md` if maintained), nested `AGENTS.md`, and `research-state/RESEARCH-STATE.local.md`.
+3. Apply surgical edits to `.gitignore`, `.paper-craft/compute.md`, `AGENTS.md` (`CLAUDE.md` if maintained), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`), and `research-state/RESEARCH-STATE.local.md`.
 4. Execute approved `git rm --cached` (retaining local files for `.paper-craft/workspace-config.json` and `research-state/`), `git rm`, and `rm` cleanups.
 
 Re-run verification probes in parallel:
