@@ -1,6 +1,6 @@
 ---
 name: pc-retro
-description: Diagnose conversation-backed improvements to paper-craft skills and helpers, and managed-project instructions and configuration.
+description: Diagnose conversation-backed improvements to paper-craft skills and helpers, and managed-project instructions and configuration, including decision defaults distilled from agent questions and user answers.
 disable-model-invocation: true
 ---
 
@@ -36,11 +36,13 @@ For long transcripts, use one fresh auditor subagent when available, passing the
 
 Review tool failures, repeated attempts, user corrections, premature completion, unnecessary work, oversized output, and coordination failures. Trace each candidate through the request, applicable instructions, action, observed result, and subsequent recovery. Include successful but wasteful execution when the records demonstrate avoidable work.
 
+Also review every point where an agent stopped for a user decision (clarifying questions, choices between options, and confirmations) together with the user's answer. Exclude questions that an applicable skill, instruction, or guardrail requires the agent to ask, such as destructive-operation consent or publication approval gates. If the applicable instructions already answered the question, determine whether the rule was unclear or hard to find, or clear but ignored.
+
 Separate symptoms from causes. A retry, large output, or user correction is a lead, not proof of a defect. Distinguish unclear or conflicting guidance, helper defects, project configuration, failure to follow a valid instruction, intentional requirement changes, and external environment limitations. Establish whether a child failure originated in its inputs or its own execution.
 
 Read only the implicated skills, helpers, applicable `AGENTS.md` files, and configuration, including their precedence and referenced policies. Inspect the versions used during the conversation when available and compare with the current files. If only current sources are available, mark historical attribution as uncertain. If the relevant repository is unavailable, preserve the observation and name the missing evidence instead of inventing a file-level diagnosis.
 
-**Done:** Each candidate has a traceable evidence anchor, a concrete consequence, and a supported cause or a clearly labeled hypothesis. Later corrections and current fixes are accounted for.
+**Done:** Each candidate has a traceable evidence anchor, a concrete consequence, and a supported cause or a clearly labeled hypothesis. Later corrections and current fixes are accounted for. Each user decision point records the question, the answer, and its evidence anchor.
 
 ## 3. Choose the smallest effective improvement
 
@@ -56,9 +58,11 @@ Assign each supported cause to its authoritative home:
 
 Deduplicate findings by cause. Keep project-specific paths and resources in the managed project. An existing clear rule that an agent ignored is not automatically a reason to add another rule. Prefer deletion, simplification, or correction over accumulating warnings. Propose a new skill or script only when observed repetition or a concrete deterministic failure justifies it.
 
+Distill a user answer into a **decision default** only when all three hold: it reflects a stable preference or policy rather than a one-off fact; it can be stated as trigger → default → optional exception; and recurrence is evidenced (the user stated it as general, the same question recurred, or the answer evidently applies to every similar case). Place it in the step of the skill that raised the question when it holds across projects, or in the managed project's `AGENTS.md` or consumed configuration when it is project-specific; never put project paths in skills. Write it inline at the decision point as "If X is unspecified, do Y unless Z"; replace conflicting text rather than appending exceptions, and never create decision-log files. A decision default passes when an agent reading only that rule, in the original question's context, would reach the user's answer without asking, and the rule claims no cases beyond what the answer supports. Questions about taste or research direction, irreversible actions, or answers that vary case by case remain **keep asking**; at most, have the skill require a recommended option with rationale when asking. A clear rule that was ignored is execution-only, not grounds for a new rule.
+
 For each proposed change, specify the repository, exact known file and section/symbol, minimal edit or short diff, expected behavioral improvement, and the cheapest meaningful verification. Label new paths as proposed. For unresolved hypotheses, propose a discriminating check rather than a speculative fix. Respect project execution boundaries and test budgets; suggesting a check does not authorize expensive jobs or remote changes.
 
-Classify candidates as **actionable**, **already resolved**, **execution-only**, or **needs evidence**. Prioritize by observed consequence and recurrence, without manufacturing findings to populate categories.
+Classify candidates as **actionable**, **already resolved**, **execution-only**, **keep asking**, or **needs evidence**. Prioritize by observed consequence and recurrence, without manufacturing findings to populate categories.
 
 **Done:** Every actionable recommendation addresses an evidenced cause at a named ownership layer, has a minimal change and verification, and remains necessary in the current files.
 
@@ -68,8 +72,8 @@ Return a concise report in the user's language. Save Markdown only when an outpu
 
 1. **Scope and coverage:** selected session/context, project and paper-craft roots or unresolved identities, reviewed agents, and missing evidence.
 2. **Outcome:** intended task, observed result, and the principal execution problems, if any.
-3. **Actionable findings:** order by impact. For each, give evidence, consequence, cause and confidence, target repository/file, minimal proposed change, and verification.
-4. **Other observations:** briefly distinguish already-resolved issues, execution-only deviations, and hypotheses with their missing evidence or next check.
+3. **Actionable findings:** order by impact. For each, give evidence, consequence, cause and confidence, target repository/file, minimal proposed change, and verification. Tag decision defaults as `decision default` and include the original question, the user's answer, the distilled rule, and its target location.
+4. **Other observations:** briefly distinguish already-resolved issues, execution-only deviations, keep-asking questions with any suggested improvement to how they are asked, and hypotheses with their missing evidence or next check.
 
 Use evidence such as `[session / agent / message or step]` or `transcript-path:line`, plus source-file locations when inspected. For visible context without stable IDs, cite a short distinguishing quote and speaker; never invent step numbers. Redact credentials and private payloads from excerpts and proposed diffs.
 
