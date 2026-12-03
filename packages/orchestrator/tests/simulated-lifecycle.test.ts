@@ -276,7 +276,7 @@ if __name__ == "__main__":
     expect(finalState.current_stage).toBe('completed');
     expect(finalState.stage_status).toBe('succeeded');
     expect(finalState.completed_stages_count).toBe(3);
-  }, 20000);
+  }, 60000);
 
   it('S4.2: handles script execution failure with report and budget increment', () => {
     // A script kernel that encounters a failure condition

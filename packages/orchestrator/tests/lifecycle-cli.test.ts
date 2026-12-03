@@ -11,6 +11,7 @@ import {
   dispatchTask,
   initWorkflow,
   inspectState,
+  resolveDecision,
   type InitOptions,
 } from '../src/run-operations/index.js';
 import {
@@ -425,15 +426,13 @@ describe('Lifecycle Kernel CLI Verification', () => {
         },
       });
 
-      const resolveRes = runLifecycleKernelCli([
-        'resolve',
-        '--receipt-root', env.dir,
-        '--decision', 'continue',
-        '--reason', 'Accept minimal decomposed plan',
-        '--plan-dispatch-id', plan.dispatch_id,
-        '--next-stage', 'stage_2_work',
-      ]);
-      expect(resolveRes.status, resolveRes.stderr).toBe(0);
+      resolveDecision({
+        receipt_root: env.dir,
+        decision: 'continue',
+        reason: 'Accept minimal decomposed plan',
+        plan_dispatch_id: plan.dispatch_id,
+        next_stage: 'stage_2_work',
+      });
 
       dispatchTask({
         receipt_root: env.dir,
@@ -472,6 +471,12 @@ describe('Lifecycle Kernel CLI Verification', () => {
       const rawState = JSON.parse(fs.readFileSync(path.join(env.dir, 'state.json'), 'utf8'));
       expect(rawState.budgets.delivery_attempts_used).toBe(0);
 
+      const badCli = runLifecycleKernelCli([
+        'inspect', '--receipt-root', env.dir, '--field', 'workflow_snapshot',
+      ]);
+      expect(badCli.status).not.toBe(0);
+      expect(badCli.stderr).toContain("Field 'workflow_snapshot' not found in inspection.");
+
       for (const badPath of [
         'workflow_snapshot',
         'config_snapshot',
@@ -481,11 +486,10 @@ describe('Lifecycle Kernel CLI Verification', () => {
         'toString',
         '',
       ]) {
-        const res = runLifecycleKernelCli([
-          'inspect', '--receipt-root', env.dir, '--field', badPath,
-        ]);
-        expect(res.status, `expected non-zero for '${badPath}'`).not.toBe(0);
-        expect(res.stderr).toContain(`Field '${badPath}' not found in inspection.`);
+        expect(
+          () => inspectState({ receipt_root: env.dir, field: badPath }),
+          `expected error for '${badPath}'`,
+        ).toThrow(`Field '${badPath}' not found in inspection.`);
       }
     } finally {
       env.cleanup();

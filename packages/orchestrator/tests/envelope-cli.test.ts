@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { dispatchTask, initWorkflow } from '../src/run-operations/index.js';
 import {
   createTestDir,
   runEnvelopeCli,
@@ -144,13 +145,14 @@ describe('Task Input Envelope Core Features', () => {
   });
 
   it('F1.4: show subcommand retrieves nested fields with --field', () => {
-    runLifecycleKernelCli([
-      'init',
-      '--receipt-root', testEnv.dir,
-      '--root-issue', '99',
-    ]);
+    initWorkflow({
+      receipt_root: testEnv.dir,
+      root_issue: 99,
+    });
 
-    const prepRes = runDispatchTaskCli(testEnv.dir, {
+    const prepData = dispatchTask({
+      receipt_root: testEnv.dir,
+      request_id: 'f14-dispatch',
       stage: 'stage_4_refactor_execute',
       objective: 'Refactor snakemake rules',
       provider: {
@@ -160,8 +162,6 @@ describe('Task Input Envelope Core Features', () => {
       },
       workdir: testEnv.dir,
     });
-    expect(prepRes.status).toBe(0);
-    const prepData = JSON.parse(prepRes.stdout);
     const envelopePath = prepData.envelope_path;
     const receiptPath = prepData.receipt_path;
 

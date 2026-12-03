@@ -403,98 +403,46 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
   it('B2.9: state machine check-budget halts when budget limit is reached', () => {
     const env = createTestDir('pc-b29-');
     try {
-      runLifecycleKernelCli([
-        'init',
-        '--receipt-root', env.dir,
-        '--root-issue', '500',
-        '--delivery-attempts-max', '3',
-      ]);
+      initWorkflow({
+        receipt_root: env.dir,
+        root_issue: 500,
+        delivery_attempts_max: 3,
+      });
 
       // Budget starts at 0/3
-      const checkOk = runLifecycleKernelCli([
-        'inspect',
-        '--receipt-root', env.dir,
-        '--json',
-      ]);
-      expect(checkOk.status).toBe(0);
-      const checkOkData = JSON.parse(checkOk.stdout);
-      expect(checkOkData.budgets.delivery_attempts_used).toBe(0);
+      const checkOkData = inspectState({ receipt_root: env.dir });
+      expect(checkOkData.budgets?.delivery_attempts_used).toBe(0);
       expect(checkOkData.blocking_reasons).not.toEqual(
         expect.arrayContaining([
           expect.stringMatching(/delivery attempt budget exhausted/i),
         ]),
       );
 
-      // Attempt 1
-      const p1 = runDispatchTaskCli(env.dir, {
-        stage: 'stage_2_work',
-        objective: 'Task 1',
-        provider: {
-          type: 'skill',
-          target: 'pc-issue-work',
-        },
-      });
-      const p1Data = JSON.parse(p1.stdout);
-      fs.writeFileSync(p1Data.receipt_path, '# Receipt 1');
-      runLifecycleKernelCli([
-        'complete',
-        '--receipt-root', env.dir,
-        '--dispatch-id', p1Data.dispatch_id,
-        '--report', JSON.stringify({
-          execution_status: 'failed',
-          result: {},
-          receipt_path: p1Data.receipt_path,
-          summary: 'Attempt 1 failed',
-        }),
-      ]);
-
-      // Attempt 2
-      const p2 = runDispatchTaskCli(env.dir, {
-        stage: 'stage_2_work',
-        objective: 'Task 1',
-        provider: {
-          type: 'skill',
-          target: 'pc-issue-work',
-        },
-        attempt_intent: 'new',
-      });
-      const p2Data = JSON.parse(p2.stdout);
-      fs.writeFileSync(p2Data.receipt_path, '# Receipt 2');
-      runLifecycleKernelCli([
-        'complete',
-        '--receipt-root', env.dir,
-        '--dispatch-id', p2Data.dispatch_id,
-        '--report', JSON.stringify({
-          execution_status: 'failed',
-          result: {},
-          receipt_path: p2Data.receipt_path,
-          summary: 'Attempt 2 failed',
-        }),
-      ]);
-
-      // Attempt 3
-      const p3 = runDispatchTaskCli(env.dir, {
-        stage: 'stage_2_work',
-        objective: 'Task 1',
-        provider: {
-          type: 'skill',
-          target: 'pc-issue-work',
-        },
-        attempt_intent: 'new',
-      });
-      const p3Data = JSON.parse(p3.stdout);
-      fs.writeFileSync(p3Data.receipt_path, '# Receipt 3');
-      runLifecycleKernelCli([
-        'complete',
-        '--receipt-root', env.dir,
-        '--dispatch-id', p3Data.dispatch_id,
-        '--report', JSON.stringify({
-          execution_status: 'failed',
-          result: {},
-          receipt_path: p3Data.receipt_path,
-          summary: 'Attempt 3 failed',
-        }),
-      ]);
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        const dispatched = dispatchTask({
+          receipt_root: env.dir,
+          request_id: `b29-attempt-${attempt}`,
+          stage: 'stage_2_work',
+          objective: 'Task 1',
+          provider: {
+            type: 'skill',
+            target: 'pc-issue-work',
+          },
+          workdir: env.dir,
+          ...(attempt > 1 ? { attempt_intent: 'new' as const } : {}),
+        });
+        fs.writeFileSync(dispatched.receipt_path, `# Receipt ${attempt}`);
+        completeDispatch({
+          receipt_root: env.dir,
+          dispatch_id: dispatched.dispatch_id,
+          report: {
+            execution_status: 'failed',
+            result: {},
+            receipt_path: dispatched.receipt_path,
+            summary: `Attempt ${attempt} failed`,
+          },
+        });
+      }
 
       // Now budget is 3/3, which reaches limit
       const checkExceeded = runLifecycleKernelCli([

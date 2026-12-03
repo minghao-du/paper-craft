@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Switch a local release symlink under a lock shared by release writers."""
 
+from __future__ import annotations
+
 import argparse
 import fcntl
 import os
@@ -26,7 +28,7 @@ def release_directory(path: Path, pointer: Path) -> Path:
 
 def read_pointer(pointer: Path) -> Path | None:
     try:
-        return Path(os.path.abspath(pointer.parent / pointer.readlink()))
+        return Path(os.path.abspath(pointer.parent / os.readlink(pointer)))
     except FileNotFoundError:
         return None
 
