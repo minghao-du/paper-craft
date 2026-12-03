@@ -14,6 +14,8 @@ paper-craft 将研究想法与实现连接起来：手稿会话将发现转化�
 
 技能仅使用英文。完整的执行指引见[技能目录](skills/)。
 
+使用 [pc-method-trial](skills/pc-method-trial/SKILL.md) 可以试用一种方法、在数据子集上比较候选方法，或将选定的方法用于正式分析。
+
 ## 指南
 
 - [双语文档维护](docs/i18n/documentation.zh.md#navigation)

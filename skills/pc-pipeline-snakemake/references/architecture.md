@@ -36,7 +36,7 @@ Run the **4-Axis Future-Perturbation Pre-Check** before creating any stage or mo
 ### Split Threshold and No-Mixed-Depth Invariant
 
 - Keep single-level `<stage>` only for cohesive linear transforms (roughly $\le 5\text{--}6$ rules and $\le 300$ lines in `.smk`).
-- Split to `<stage>/<substage>` once a `.smk` exceeds ~5–6 rules (~300 lines) or introduces a second method branch.
+- Split to `<stage>/<substage>` once a `.smk` exceeds ~5–6 rules (~300 lines) or maintains a second formal method branch with distinct computation. Evaluate temporary alternatives under [method trials](method-trials.md). Replacing one adopted method with another can preserve the existing stage.
 - **No-Mixed-Depth**: once `<stage>` adopts `<substage>`, all six planes under `<stage>/` contain exclusively sibling `<substage>` directories/files. Cross-substage aggregation lives in `<stage>/synthesis` or `<stage>/comparison`, leaving zero loose files alongside `<substage>` entries.
 
 ## Output Axis Governance and Hive Partitioning
@@ -82,5 +82,5 @@ Run the **4-Axis Future-Perturbation Pre-Check** before creating any stage or mo
 ## Workspace Roots and Sandbox Hygiene
 
 - **`data/` immutability**: `data/<source>/` stores strictly read-only external/uncomputable raw inputs and external databases. Code-built reference indexes, pruned trees, and background universes belong in `processed/<stage>/`, never in `data/` or a top-level `resources/` directory.
-- **`_ignore/<topic>/` sandbox**: gitignored space for exploratory scripts, ablations, and drafts. Valuable code graduates into `workflow/` or `src/<pkg>/`; production `workflow/`, `config/`, and `tests/` never import or reference `_ignore/`.
+- **`_ignore/<topic>/` sandbox**: gitignored space for disposable scratch work. Retained method trials live in `experiments/<stage>/<question>/`. The formal workflow and its tests must run independently of both locations.
 - **`scripts/` vs. `workflow/scripts/`**: top-level `scripts/` holds repository engineering and gate helpers only (e.g., `check_quality_gates.sh`); pipeline step scripts live in `workflow/scripts/`.

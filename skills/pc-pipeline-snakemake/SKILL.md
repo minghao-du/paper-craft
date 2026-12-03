@@ -50,7 +50,8 @@ Separate version-controlled orchestration (`config/`, `workflow/`, `src/`, `test
 ├── processed/<stage>[/<substage>]/  # Intermediates & code-built indexes/universes (gitignored)
 ├── results/<stage>[/<substage>]/    # Terminal deliverables: figures, tables, reports (gitignored)
 ├── logs/<stage>[/<substage>]/       # Per-rule, per-wildcard logs (gitignored)
-├── _ignore/<topic>/                 # Exploration/ablation sandbox (gitignored; unreferenced by DAG)
+├── experiments/<stage>/<question>/ # Optional retained method trials (outside the formal DAG)
+├── _ignore/<topic>/                 # Disposable scratch space
 ├── scripts/                         # Repo-level engineering/gate scripts (distinct from workflow/scripts/)
 ├── manuscript/                      # (Optional) Paper source
 └── research-state/RESEARCH-STATE.local.md # Fixed research entry when home is local (gitignored)
@@ -59,6 +60,8 @@ Separate version-controlled orchestration (`config/`, `workflow/`, `src/`, `test
 Read [architecture reference](references/architecture.md) as the single source of truth before designing, modifying, or auditing modules—it specifies **Six-Plane Isomorphism**, **Stage vs. Substage Selection (4-Axis Pre-Check)**, **Output Axis Governance & Hive Partitioning**, **Dual-Mode `_contracts.smk`**, **3-Track Script Execution**, and **Config Purity**.
 
 Maintain documentation strictly in the four scoped `AGENTS.md` files (`workflow/`, `config/`, `data/`, `tests/`) rather than scattering per-subdirectory `README.md` caches. Preserve `processed/`, `results/`, and `logs/` at the execution host's persistent paths; record extra roots via `preserve_paths` in [project configuration](../pc-config/SKILL.md) and follow [worker delivery](../pc-workspace/references/environment.md#worker-delivery) and [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff) before releasing scratch worktrees.
+
+For a feasibility trial, candidate comparison, or authorized method adoption, use [pc-method-trial](../pc-method-trial/SKILL.md). For its Snakemake execution, follow [method trials](references/method-trials.md).
 
 ## Core Quality Contracts
 

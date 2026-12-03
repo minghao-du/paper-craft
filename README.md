@@ -13,6 +13,8 @@ Run managed workflows with [`pc-orchestrator`](skills/pc-orchestrator/SKILL.md) 
 ## Skills
 Skills remain English-only. See the [skill directory](skills/) for the complete execution guidance.
 
+Use [pc-method-trial](skills/pc-method-trial/SKILL.md) to try a method, compare candidates on a subset, or adopt a selected method in the formal analysis.
+
 ## Guides
 - [Bilingual documentation maintenance](docs/i18n/documentation.md#navigation)
 
