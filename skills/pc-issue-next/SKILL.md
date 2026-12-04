@@ -51,7 +51,7 @@ The repo for the new issue is whichever is most natural: the PR's repo if a PR i
 
 ### Step 2: Determine the next-action
 
-**If `--focus-file` was provided**, use the file's contents as the next-action directly. Skip candidate collection. If a PR is also in play, read its body, comments, and review threads only to enrich the motivation (quantitative results, linked issues) — not to override the focus.
+**提供 `--focus-file` 时**，直接采用文件指定的任务，跳过候选收集。若同时提供 PR，从 PR 正文、评论和评审中提取该范围内的基线、已定方案、接口和验收要求。
 
 **Else if a PR is in play**, read the PR body, comments, and review threads and look for:
 - **Explicit next-steps**: "next issue should …", "follow-up:", "TODO for next PR"
@@ -88,7 +88,7 @@ Keep the authored-file changes consistent with **Files to modify**, and distingu
 
 ### Step 3c: Build the discussion ledger
 
-The implementer will see only the issue, so harvest the source before drafting. List every decision, constraint or preference, rejected alternative with its reason, assumption, and open question from the conversation, the PR thread, or the focus file. Assign each entry to a section of the [issue brief](../lib/issue-brief.md), or mark it irrelevant to this issue with a one-line reason.
+从对话、PR、focus file 及其所依赖的材料提取每项决定、约束、偏好、被排除的方案及理由、假设和待决问题。逐项核对哪些来源细节会改变实现或验收，将其具体内容分配到 [issue brief](../lib/issue-brief.md) 的对应正文章节；对超出范围的台账条目用一句话说明原因。
 
 Collect open questions and unconfirmed assumptions that would change the design or acceptance into one Decision Board with a recommended answer for each. Ask the user before Step 4 and record the answers as **Decisions**; when the caller is another skill or agent, write a pending draft in Step 4 and return the board to the caller. Keep reversible or empirical assumptions in **Assumptions**.
 
@@ -117,7 +117,7 @@ Report the collision and ask the user whether to close/link the draft against th
 ### Step 5: Review the draft and prepare for filing
 
 Review the drafted file against the issue brief (or run `/pc-issue-check ISSUE-<slug>.md` in an interactive session).
-After review edits, cross-check the final body against the discussion ledger and its local reference index before marking the draft ready.
+审后将最终正文与台账和引用索引核对，再按 issue brief 做冷启动检查。凡需打开引用才能确定的任务要求，先从来源补入正文；来源无法解决的关键问题按 Step 3c 处理，草稿保留待定。
 When the issue is ready to be published, use `/pc-issue-file ISSUE-<slug>.md` (or `gh issue create --body-file ISSUE-<slug>.md`).
 
 ## Quality Requirements & Completion Criteria

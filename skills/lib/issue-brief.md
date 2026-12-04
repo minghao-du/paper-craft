@@ -1,8 +1,8 @@
 # Issue brief
 
-An issue is the implementer's only evidence. The worker never sees the discussion that produced it, so each issue is a self-contained brief.
+**冷启动检查（cold-start test）**：隐藏 `## Reference` 并忽略正文中的链接。未参与讨论的实现者凭正文和正常的项目 checkout，应能说清从哪里开始、输入是什么、要改变什么行为、必须遵守哪些决定、要交付什么，以及如何判定通过。代码、配置和数据照常读取；描述任务的责任在正文，引用索引用于溯源和核实。
 
-**Cold-start test:** A fresh agent holding only the issue, the repository, and the materials in `## Reference` can implement and accept the work without asking questions or reopening settled decisions. Include everything that agent needs, not everything that was said.
+把影响实现或验收的来源内容写入对应章节。例如，若任务要求沿用父 issue 的去重规则，正文须给出判重字段、冲突处理方式和可核对的预期结果。已选定的方法、参数或命令写明其适用条件；留给实现者的选择写入 **Implementer latitude**。
 
 ## Sections
 
