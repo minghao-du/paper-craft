@@ -939,5 +939,479 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       issueId: "50",
       branch: "issue-50-rework-2",
     });
+
+    const planEval = evaluateDispatch({
+      workflow,
+      deliveryState: {
+        rootIssueId: "50",
+        currentIssueId: "50",
+        rootBudgets: { delivery_attempts_used: 0, delivery_attempts_max: 3 },
+      },
+      request: { stage: "stage_1_plan" },
+    });
+    expect(planEval.task.environmentIntent).toEqual({
+      kind: "primary_checkout",
+    });
+
+    const auditEval = evaluateDispatch({
+      workflow,
+      deliveryState: statePostMerge,
+      request: { stage: "stage_4_refactor_audit" },
+      completedStages: [
+        {
+          dispatch_id: "l1",
+          step_index: 3,
+          stage: "stage_2_land",
+          issue_id: "50",
+          execution_status: "succeeded",
+          result: {
+            outcome: "landed",
+            merged: true,
+            mergedCommit: "C".repeat(40),
+          },
+        },
+      ],
+    });
+    expect(auditEval.task.environmentIntent).toEqual({
+      kind: "primary_checkout",
+      minIntegratedCommit: "c".repeat(40),
+    });
+
+    const verifyEval = evaluateDispatch({
+      workflow,
+      deliveryState: statePostMerge,
+      request: { stage: "stage_3_verify" },
+      completedStages: [
+        {
+          dispatch_id: "l1",
+          step_index: 3,
+          stage: "stage_2_land",
+          issue_id: "50",
+          execution_status: "succeeded",
+          result: {
+            outcome: "landed",
+            merged: true,
+            mergedCommit: "C".repeat(40),
+          },
+        },
+      ],
+    });
+    expect(verifyEval.task.environmentIntent).toEqual({
+      kind: "detached_commit",
+      commit: "c".repeat(40),
+    });
   });
+
+  it("Post-merge primary_checkout & detached_commit sync: fast-forwards primary checkout, auto-fetches detached verify commit, and fails fast on dirty behind primary", () => {
+    const { repoDir, originBare, baseSha } = setupTempGitRepo(testEnv.dir);
+    const otherClone = path.join(testEnv.dir, "other-clone");
+    runGit(testEnv.dir, "clone", originBare, otherClone);
+    runGit(otherClone, "config", "user.name", "Merger");
+    runGit(otherClone, "config", "user.email", "merger@example.com");
+    runGit(otherClone, "config", "commit.gpgsign", "false");
+
+    const receiptRoot = path.join(testEnv.dir, "receipts-sync");
+    initWorkflow({
+      receipt_root: receiptRoot,
+      root_issue: "101",
+      repo_dir: repoDir,
+    });
+
+    // Plan direct
+    const plan = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "sync-plan",
+      stage: "stage_1_plan",
+      objective: "Plan 101",
+    });
+    fs.writeFileSync(plan.receipt_path, "# Plan 101\n");
+    completeDispatch({
+      receipt_root: receiptRoot,
+      dispatch_id: plan.dispatch_id,
+      report: {
+        execution_status: "succeeded",
+        result: { outcome: "direct" },
+        receipt_path: plan.receipt_path,
+        summary: "Direct",
+      },
+      inline_resolve: {
+        decision: "continue",
+        reason: "Accept direct plan",
+        plan_dispatch_id: plan.dispatch_id,
+        next_stage: "stage_2_work",
+      },
+    });
+
+    // Work in isolated worktree (commits on feature branch, does not touch repoDir)
+    const work = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "sync-work",
+      stage: "stage_2_work",
+      objective: "Implement pipeline feature",
+    });
+    const workEnv = loadEnvelope(work.envelope_path);
+    const wt = workEnv.environment.working_directory;
+    fs.mkdirSync(path.join(wt, "workflow"), { recursive: true });
+    fs.writeFileSync(path.join(wt, "workflow", "Snakefile"), "rule all:\n    input: []\n");
+    runGit(wt, "add", "workflow/Snakefile");
+    runGit(wt, "commit", "-m", "feat: add Snakefile");
+    const workSha = runGit(wt, "rev-parse", "HEAD");
+    fs.writeFileSync(work.receipt_path, "# Work 101\n");
+    completeDispatch({
+      receipt_root: receiptRoot,
+      dispatch_id: work.dispatch_id,
+      report: {
+        execution_status: "succeeded",
+        result: {
+          outcome: "completed",
+          commit: workSha,
+          quality_gates: "passed",
+          self_review: "completed",
+          external_compute: "none",
+          research_state_impact: "required",
+          research_impact_reason: "Pipeline changed.",
+        },
+        receipt_path: work.receipt_path,
+        summary: "Work complete",
+      },
+      inline_resolve: {
+        decision: "continue",
+        reason: "Land 101",
+        next_stage: "stage_2_land",
+      },
+    });
+
+    // Simulate remote squash merge from a separate clone directly into originBare main
+    // without fetching in repoDir (repoDir stays behind at baseSha).
+    const land = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "sync-land",
+      stage: "stage_2_land",
+      objective: "Land 101",
+    });
+    runGit(otherClone, "fetch", "origin", "main");
+    runGit(otherClone, "checkout", "main");
+    fs.mkdirSync(path.join(otherClone, "workflow"), { recursive: true });
+    fs.writeFileSync(path.join(otherClone, "workflow", "Snakefile"), "rule all:\n    input: []\n");
+    runGit(otherClone, "add", "workflow/Snakefile");
+    runGit(otherClone, "commit", "-m", "feat: squash merge 101");
+    runGit(otherClone, "push", "origin", "main");
+    const mergedSha1 = runGit(otherClone, "rev-parse", "HEAD");
+    expect(runGit(repoDir, "rev-parse", "HEAD")).toBe(baseSha);
+
+    fs.writeFileSync(land.receipt_path, "# Land 101\n");
+    completeDispatch({
+      receipt_root: receiptRoot,
+      dispatch_id: land.dispatch_id,
+      report: {
+        execution_status: "succeeded",
+        result: { outcome: "landed", merged: true, mergedCommit: mergedSha1 },
+        receipt_path: land.receipt_path,
+        summary: "Squash merged",
+      },
+      inline_resolve: {
+        decision: "continue",
+        reason: "Complete sequence",
+        mark_landed: "101",
+        landing_dispatch_id: land.dispatch_id,
+        complete_sequence: true,
+      },
+    });
+
+    // Dispatch stage_4_refactor_audit (primary_checkout): must fast-forward repoDir to mergedSha1
+    const audit = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "sync-audit",
+      stage: "stage_4_refactor_audit",
+      objective: "Audit pipeline",
+    });
+    const auditEnv = loadEnvelope(audit.envelope_path);
+    expect(auditEnv.environment.working_directory).toBe(fs.realpathSync(repoDir));
+    expect(auditEnv.environment.commit).toBe(mergedSha1);
+    expect(runGit(repoDir, "rev-parse", "HEAD")).toBe(mergedSha1);
+    expect(fs.existsSync(path.join(repoDir, "workflow", "Snakefile"))).toBe(true);
+
+    fs.writeFileSync(audit.receipt_path, "# Audit 101\n");
+    completeDispatch({
+      receipt_root: receiptRoot,
+      dispatch_id: audit.dispatch_id,
+      report: {
+        execution_status: "succeeded",
+        result: { outcome: "plan_ready", ledgerPath: "/tmp/ledger.md" },
+        receipt_path: audit.receipt_path,
+        summary: "Refactor plan ready",
+      },
+      inline_resolve: {
+        decision: "continue",
+        reason: "Approve refactor execution",
+        next_stage: "stage_4_refactor_execute",
+      },
+    });
+
+    // Execute refactor and redeliver via separate clone without fetching in repoDir
+    const refactorExec = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "sync-refactor-exec",
+      stage: "stage_4_refactor_execute",
+      objective: "Execute refactor",
+    });
+    const refactorEnv = loadEnvelope(refactorExec.envelope_path);
+    const refactorWt = refactorEnv.environment.working_directory;
+    fs.writeFileSync(path.join(refactorWt, "workflow", "common.smk"), "# common\n");
+    runGit(refactorWt, "add", "workflow/common.smk");
+    runGit(refactorWt, "commit", "-m", "refactor: add common.smk");
+    const refactorSha = runGit(refactorWt, "rev-parse", "HEAD");
+    fs.writeFileSync(refactorExec.receipt_path, "# Refactor Exec\n");
+    completeDispatch({
+      receipt_root: receiptRoot,
+      dispatch_id: refactorExec.dispatch_id,
+      report: {
+        execution_status: "succeeded",
+        result: { outcome: "completed", commit: refactorSha },
+        receipt_path: refactorExec.receipt_path,
+        summary: "Refactored",
+      },
+      inline_resolve: {
+        decision: "continue",
+        reason: "Redeliver refactor",
+        next_stage: "stage_5_redeliver",
+      },
+    });
+
+    const redeliver = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "sync-redeliver",
+      stage: "stage_5_redeliver",
+      objective: "Redeliver refactor",
+    });
+    runGit(otherClone, "pull", "--ff-only", "origin", "main");
+    fs.writeFileSync(path.join(otherClone, "workflow", "common.smk"), "# common\n");
+    runGit(otherClone, "add", "workflow/common.smk");
+    runGit(otherClone, "commit", "-m", "refactor: squash merge common.smk");
+    runGit(otherClone, "push", "origin", "main");
+    const mergedSha2 = runGit(otherClone, "rev-parse", "HEAD");
+    expect(runGit(repoDir, "rev-parse", "HEAD")).toBe(mergedSha1);
+
+    fs.writeFileSync(redeliver.receipt_path, "# Redeliver\n");
+    completeDispatch({
+      receipt_root: receiptRoot,
+      dispatch_id: redeliver.dispatch_id,
+      report: {
+        execution_status: "succeeded",
+        result: { outcome: "landed", merged: true, mergedCommit: mergedSha2 },
+        receipt_path: redeliver.receipt_path,
+        summary: "Refactor landed",
+      },
+      inline_resolve: {
+        decision: "continue",
+        reason: "Verify integrated state",
+        next_stage: "stage_3_verify",
+      },
+    });
+
+    // Dispatch stage_3_verify (detached_commit): mergedSha2 has not been fetched in repoDir yet;
+    // prepare() must auto-fetch origin/main and check out detached HEAD at mergedSha2.
+    const verify = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "sync-verify",
+      stage: "stage_3_verify",
+      objective: "Verify integrated state",
+    });
+    const verifyEnv = loadEnvelope(verify.envelope_path);
+    expect(verifyEnv.environment.branch).toBeNull();
+    expect(verifyEnv.environment.commit).toBe(mergedSha2);
+    expect(
+      fs.existsSync(
+        path.join(verifyEnv.environment.working_directory, "workflow", "common.smk"),
+      ),
+    ).toBe(true);
+    // primary repoDir main branch is still behind at mergedSha1
+    expect(runGit(repoDir, "rev-parse", "HEAD")).toBe(mergedSha1);
+
+    fs.writeFileSync(verify.receipt_path, "# Verify\n");
+    completeDispatch({
+      receipt_root: receiptRoot,
+      dispatch_id: verify.dispatch_id,
+      report: {
+        execution_status: "succeeded",
+        result: {
+          outcome: "verified",
+          evaluatedHead: mergedSha2,
+          research_state_impact: "required",
+          research_impact_reason: "Update research state for pipeline refactor.",
+        },
+        receipt_path: verify.receipt_path,
+        summary: "Verified",
+      },
+      inline_resolve: {
+        decision: "continue",
+        reason: "Record research state",
+        next_stage: "stage_6_research_record",
+      },
+    });
+
+    // Make repoDir dirty while still behind mergedSha2 -> stage_6_research_record must fail fast
+    fs.writeFileSync(path.join(repoDir, "README.md"), "# Dirty local change\n");
+    expect(() =>
+      dispatchTask({
+        receipt_root: receiptRoot,
+        request_id: "sync-research",
+        stage: "stage_6_research_record",
+        objective: "Record research state",
+      }),
+    ).toThrow(/Uncommitted changes|HEAD_MISMATCH|UNCLEAN_CHECKOUT/);
+  }, 30000);
+
+  it("Skipped-gates finish sync & dirty degradation: syncs clean primary checkout and skips dirty primary checkout without blocking finish", () => {
+    const runSkippedFlow = (suffix: string, dirtyPrimaryBeforeFinish: boolean) => {
+      const subDir = path.join(testEnv.dir, suffix);
+      fs.mkdirSync(subDir, { recursive: true });
+      const { repoDir, originBare, baseSha } = setupTempGitRepo(subDir);
+      const otherClone = path.join(subDir, "other-clone");
+      runGit(subDir, "clone", originBare, otherClone);
+      runGit(otherClone, "config", "user.name", "Merger");
+      runGit(otherClone, "config", "user.email", "merger@example.com");
+      runGit(otherClone, "config", "commit.gpgsign", "false");
+
+      const receiptRoot = path.join(subDir, "receipts");
+      initWorkflow({
+        receipt_root: receiptRoot,
+        root_issue: "202",
+        repo_dir: repoDir,
+      });
+
+      const plan = dispatchTask({
+        receipt_root: receiptRoot,
+        request_id: "p1",
+        stage: "stage_1_plan",
+        objective: "Plan 202",
+      });
+      fs.writeFileSync(plan.receipt_path, "# Plan\n");
+      completeDispatch({
+        receipt_root: receiptRoot,
+        dispatch_id: plan.dispatch_id,
+        report: {
+          execution_status: "succeeded",
+          result: { outcome: "direct" },
+          receipt_path: plan.receipt_path,
+          summary: "Direct",
+        },
+        inline_resolve: {
+          decision: "continue",
+          reason: "Direct plan",
+          plan_dispatch_id: plan.dispatch_id,
+          next_stage: "stage_2_work",
+        },
+      });
+
+      const work = dispatchTask({
+        receipt_root: receiptRoot,
+        request_id: "w1",
+        stage: "stage_2_work",
+        objective: "Work 202",
+      });
+      const wt = loadEnvelope(work.envelope_path).environment.working_directory;
+      fs.writeFileSync(path.join(wt, "app.ts"), "export const v = 1;\n");
+      runGit(wt, "add", "app.ts");
+      runGit(wt, "commit", "-m", "feat: add app.ts");
+      const workSha = runGit(wt, "rev-parse", "HEAD");
+      fs.writeFileSync(work.receipt_path, "# Work\n");
+      completeDispatch({
+        receipt_root: receiptRoot,
+        dispatch_id: work.dispatch_id,
+        report: {
+          execution_status: "succeeded",
+          result: {
+            outcome: "completed",
+            commit: workSha,
+            quality_gates: "passed",
+            self_review: "completed",
+            external_compute: "none",
+            research_state_impact: "none",
+            research_impact_reason: "Small pure-code change.",
+          },
+          receipt_path: work.receipt_path,
+          summary: "Work complete",
+        },
+        inline_resolve: {
+          decision: "continue",
+          reason: "Land 202",
+          next_stage: "stage_2_land",
+        },
+      });
+
+      const land = dispatchTask({
+        receipt_root: receiptRoot,
+        request_id: "l1",
+        stage: "stage_2_land",
+        objective: "Land 202",
+      });
+      runGit(otherClone, "fetch", "origin", "main");
+      runGit(otherClone, "checkout", "main");
+      fs.writeFileSync(path.join(otherClone, "app.ts"), "export const v = 1;\n");
+      runGit(otherClone, "add", "app.ts");
+      runGit(otherClone, "commit", "-m", "feat: squash merge 202");
+      runGit(otherClone, "push", "origin", "main");
+      const mergedSha = runGit(otherClone, "rev-parse", "HEAD");
+      expect(runGit(repoDir, "rev-parse", "HEAD")).toBe(baseSha);
+
+      fs.writeFileSync(land.receipt_path, "# Land\n");
+      completeDispatch({
+        receipt_root: receiptRoot,
+        dispatch_id: land.dispatch_id,
+        report: {
+          execution_status: "succeeded",
+          result: { outcome: "landed", merged: true, mergedCommit: mergedSha },
+          receipt_path: land.receipt_path,
+          summary: "Landed",
+        },
+        inline_resolve: {
+          decision: "continue",
+          reason: "Skip discretionary gates after pure-code direct delivery",
+          mark_landed: "202",
+          landing_dispatch_id: land.dispatch_id,
+          complete_sequence: true,
+          skip_stages: [
+            "stage_4_refactor_audit",
+            "stage_3_verify",
+            "stage_6_research_record",
+          ],
+        },
+      });
+
+      if (dirtyPrimaryBeforeFinish) {
+        fs.writeFileSync(path.join(repoDir, "local-wip.txt"), "keep me\n");
+      }
+
+      const finished = resolveDecision({
+        receipt_root: receiptRoot,
+        decision: "finish",
+        reason: "Finish 202",
+      });
+      expect(finished.decision).toBe("finish");
+      const inspection = inspectState({ receipt_root: receiptRoot });
+      expect(inspection.current_stage).toBe("completed");
+      return { repoDir, baseSha, mergedSha, inspection };
+    };
+
+    const cleanRes = runSkippedFlow("clean-finish", false);
+    expect(cleanRes.inspection.finalization?.cleanup?.primary_checkout).toEqual({
+      status: "synced",
+      branch: "main",
+      commit: cleanRes.mergedSha,
+      target_commit: cleanRes.mergedSha,
+    });
+    expect(runGit(cleanRes.repoDir, "rev-parse", "HEAD")).toBe(cleanRes.mergedSha);
+    expect(fs.existsSync(path.join(cleanRes.repoDir, "app.ts"))).toBe(true);
+
+    const dirtyRes = runSkippedFlow("dirty-finish", true);
+    const dirtySync = dirtyRes.inspection.finalization?.cleanup?.primary_checkout;
+    expect(dirtySync?.status).toBe("skipped");
+    expect(dirtySync?.branch).toBe("main");
+    expect(dirtySync?.commit).toBe(dirtyRes.baseSha);
+    expect(dirtySync?.target_commit).toBe(dirtyRes.mergedSha);
+    expect(dirtySync?.reason).toBeTruthy();
+    expect(runGit(dirtyRes.repoDir, "rev-parse", "HEAD")).toBe(dirtyRes.baseSha);
+    expect(fs.existsSync(path.join(dirtyRes.repoDir, "local-wip.txt"))).toBe(true);
+  }, 40000);
 });

@@ -22,16 +22,16 @@ During `dispatch`, the lifecycle kernel derives an `EnvironmentIntent` from the 
 
 | Logical Task | `EnvironmentIntent` | Kernel Action |
 | --- | --- | --- |
-| `issue_plan` | `primary_checkout` | Validate persistent primary checkout |
+| `issue_plan` | `primary_checkout` | Fast-forward clean `base_branch` from `base_remote` (best-effort pre-delivery) and validate persistent primary checkout |
 | `issue_work` (initial or post-merge rework) | `fresh_feature_branch` | Create/reset isolated feature worktree & branch from current integrated base |
 | `issue_work` (pre-merge retry/rework) | `reuse_unmerged_feature` | Reuse existing unmerged feature worktree & branch for `current_issue_id` |
 | `issue_land` | `reuse_unmerged_feature` | Reuse verified unmerged feature worktree & branch for landing |
-| `pipeline_refactor_audit` | `primary_checkout` | Validate persistent primary checkout against integrated base HEAD |
+| `pipeline_refactor_audit` | `primary_checkout` | Fast-forward clean `base_branch` from `base_remote` and enforce the run's integrated commit (fail fast on mismatch or dirty state) |
 | `pipeline_refactor_execute` | `fresh_feature_branch` | Create fresh refactor feature worktree & branch from current integrated base |
 | `pipeline_refactor_redeliver` | `reuse_unmerged_feature` | Reuse refactor feature worktree & branch for redelivery |
-| `issue_verify` | `detached_commit` | Prepare detached worktree pinned to integrated base commit |
-| `research_record` | `primary_checkout` | Validate persistent checkout plus fixed shared research entry |
-| `scope_replan` | `primary_checkout` or `reuse_unmerged_feature` | Validate persistent checkout (root) or active item worktree (item-scoped) |
+| `issue_verify` | `detached_commit` | Prepare detached worktree pinned to integrated base commit (auto-fetching `base_remote/base_branch` if missing locally) |
+| `research_record` | `primary_checkout` | Fast-forward clean `base_branch` from `base_remote`, enforce the run's integrated commit (fail fast on mismatch/dirty state), and bind persistent checkout + shared research entry |
+| `scope_replan` | `primary_checkout` or `reuse_unmerged_feature` | Validate/sync persistent checkout (enforcing integrated commit post-delivery) or active item worktree (item-scoped) |
 
 ### Inline `complete` + `resolve` Settlement & Routing
 
@@ -55,6 +55,7 @@ When a gate's disposition is `mandatory`, `--skip-stage <stage>` is rejected by 
 
 When all required stages (or approved skips) are complete, `resolve --decision finish --reason "<reason>"` executes `closeTree` (`packages/issues`) and `cleanup` (`packages/workspace`) deterministically inside the kernel:
 - Progress is checkpointed after each completed closure or worktree/branch removal so retries resume without repeating already-settled operations.
+- When the run has an integrated commit, `cleanup` also best-effort fast-forwards the primary checkout's `base_branch` from `base_remote` and records the outcome (`synced` or `skipped` with `reason`) in `finalization.cleanup.primary_checkout` without blocking completion on dirty or non-`base_branch` primary checkouts.
 - If `closeTree` or `cleanup` encounters an unresolvable failure or retained resource (`blocked` or `incomplete`, e.g., dirty/unmerged worktree, file conflict, unresolved ownership, or GitHub API failure), the kernel persists the checkpoint diagnostics and escalates to the Blocker Decision Board. Resolve the blocker and re-run `resolve --decision finish` from the saved checkpoint.
 
 Carry explicit `artifact_locations` into verification and research recording.

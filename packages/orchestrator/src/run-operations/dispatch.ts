@@ -1,13 +1,9 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  getRemoteUrl,
-  isValidCommitSha,
   prepare,
-  verifyAssignedEnvironment,
-  WorkspaceError,
+  reconcilePrimaryCheckout,
   type WorkspaceOverrides,
 } from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
@@ -36,44 +32,6 @@ import type {
 
 function isGitCheckoutDir(dir: string): boolean {
   return fs.existsSync(dir) && fs.existsSync(path.join(dir, ".git"));
-}
-
-function isHostedGitUrl(url: string): boolean {
-  if (/^(?:https?|ssh|git):\/\//i.test(url)) return true;
-  return !url.startsWith("/") && !url.startsWith(".") && /^[^/\\]+:[^/\\]/.test(url);
-}
-
-function readGitHeadAndBranch(dir: string): {
-  branch: string | null;
-  commit: string;
-} {
-  const rev = spawnSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
-    cwd: dir,
-    encoding: "utf8",
-  });
-  const commit = (rev.stdout ?? "").trim();
-  if (rev.status !== 0 || !isValidCommitSha(commit)) {
-    throw new Error(`Cannot resolve HEAD commit in Git checkout '${dir}'.`);
-  }
-  const sym = spawnSync("git", ["symbolic-ref", "--quiet", "HEAD"], {
-    cwd: dir,
-    encoding: "utf8",
-  });
-  const ref = (sym.stdout ?? "").trim();
-  const branch =
-    sym.status === 0 && ref.startsWith("refs/heads/")
-      ? ref.slice("refs/heads/".length)
-      : null;
-  return { branch, commit };
-}
-
-function resolveRefCommit(dir: string, ref: string): string | null {
-  const rev = spawnSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
-    cwd: dir,
-    encoding: "utf8",
-  });
-  const sha = (rev.stdout ?? "").trim();
-  return rev.status === 0 && isValidCommitSha(sha) ? sha : null;
 }
 
 function resolveDispatchEnvironment(
@@ -163,66 +121,28 @@ function materializeEnvironmentIntent(params: {
     : path.resolve(repoCheckout, worktreeContainer || "../project-worktrees");
 
   if (intent.kind === "primary_checkout") {
-    try {
-      const verified = verifyAssignedEnvironment({
-        workingDirectory: repoCheckout,
-        repository: expectedRepository,
-        baseRemote,
-        requireClean: false,
-      });
-      return {
-        workingDirectory: verified.workingDirectory,
-        resolvedBranch: verified.branch,
-        resolvedCommit: verified.commit,
-        preparedRecord: {
-          step_index: step,
-          stage,
-          issue_id: issueId,
-          kind: "primary_checkout",
-          worktree: verified.workingDirectory,
-          branch: verified.branch,
-          commit: verified.commit,
-          created: false,
-        },
-      };
-    } catch (error) {
-      if (
-        error instanceof WorkspaceError &&
-        error.code === "REPOSITORY_NOT_FOUND"
-      ) {
-        let allowLocalFallback = repository === "local/repo";
-        if (!allowLocalFallback && baseRemote) {
-          try {
-            const url = getRemoteUrl(repoCheckout, baseRemote);
-            if (!isHostedGitUrl(url)) {
-              allowLocalFallback = true;
-            }
-          } catch {
-            // Remote unavailable; preserve original WorkspaceError unless local/repo.
-          }
-        }
-        if (allowLocalFallback) {
-          const { branch, commit } = readGitHeadAndBranch(repoCheckout);
-          const resolvedRoot = fs.realpathSync(repoCheckout);
-          return {
-            workingDirectory: resolvedRoot,
-            resolvedBranch: branch,
-            resolvedCommit: commit,
-            preparedRecord: {
-              step_index: step,
-              stage,
-              issue_id: issueId,
-              kind: "primary_checkout",
-              worktree: resolvedRoot,
-              branch,
-              commit,
-              created: false,
-            },
-          };
-        }
-      }
-      throw error;
-    }
+    const reconciled = reconcilePrimaryCheckout({
+      workingDirectory: repoCheckout,
+      expectedRepository,
+      baseRemote,
+      baseBranch,
+      minIntegratedCommit: intent.minIntegratedCommit,
+    });
+    return {
+      workingDirectory: reconciled.workingDirectory,
+      resolvedBranch: reconciled.branch,
+      resolvedCommit: reconciled.commit,
+      preparedRecord: {
+        step_index: step,
+        stage,
+        issue_id: issueId,
+        kind: "primary_checkout",
+        worktree: reconciled.workingDirectory,
+        branch: reconciled.branch,
+        commit: reconciled.commit,
+        created: false,
+      },
+    };
   }
 
   if (
@@ -268,11 +188,6 @@ function materializeEnvironmentIntent(params: {
   }
 
   // detached_commit
-  const targetCommit =
-    intent.commit ||
-    resolveRefCommit(repoCheckout, `${baseRemote}/${baseBranch}`) ||
-    resolveRefCommit(repoCheckout, "HEAD") ||
-    "";
   const targetPath = intent.worktree
     ? path.resolve(intent.worktree)
     : path.join(containerResolved, `verify-issue-${issueId}-step-${step}`);
@@ -280,7 +195,7 @@ function materializeEnvironmentIntent(params: {
     sourceCheckout: repoCheckout,
     target: {
       kind: "detached",
-      commit: targetCommit,
+      ...(intent.commit ? { commit: intent.commit } : {}),
       path: targetPath,
     },
     overrides,

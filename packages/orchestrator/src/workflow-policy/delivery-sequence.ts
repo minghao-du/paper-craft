@@ -551,6 +551,60 @@ function findLatestCommitForIssue(
     : undefined;
 }
 
+export function resolveIntegratedCommit(params: {
+  workflow: WorkflowDefinition;
+  deliveryState: DeliveryState;
+  completedStages?: readonly CompletionRecordView[];
+}): string | undefined {
+  const { workflow, deliveryState, completedStages = [] } = params;
+  let bestStep = -1;
+  let bestCommit: string | undefined;
+
+  for (const record of completedStages) {
+    const def = tryResolveStage(workflow, record.stage);
+    const rawMergedCommit = record.result?.mergedCommit;
+    if (
+      def &&
+      isLandingStage(def) &&
+      record.execution_status === "succeeded" &&
+      record.result?.outcome === "landed" &&
+      isNonEmptyString(rawMergedCommit)
+    ) {
+      const candidateSha = String(rawMergedCommit).trim();
+      if (!isValidCommitSha(candidateSha)) continue;
+      const step = record.step_index ?? -1;
+      if (step >= bestStep) {
+        bestStep = step;
+        bestCommit = candidateSha.toLowerCase();
+      }
+    }
+  }
+
+  const noChangeList = [
+    ...(deliveryState.sequence?.items
+      .map((item) => item.no_change_evidence)
+      .filter(Boolean) ?? []),
+    ...(deliveryState.rootNoChangeEvidence
+      ? [deliveryState.rootNoChangeEvidence]
+      : []),
+  ];
+  for (const nc of noChangeList) {
+    if (!nc || !isNonEmptyString(nc.base_commit)) continue;
+    const candidateSha = nc.base_commit.trim();
+    if (!isValidCommitSha(candidateSha)) continue;
+    const ncRecord = completedStages.find(
+      (r) => r.dispatch_id === nc.dispatch_id,
+    );
+    const step = ncRecord?.step_index ?? 0;
+    if (step >= bestStep) {
+      bestStep = step;
+      bestCommit = candidateSha.toLowerCase();
+    }
+  }
+
+  return bestCommit;
+}
+
 export function computeEnvironmentIntent(params: {
   workflow: WorkflowDefinition;
   stageDef: WorkflowStage;
@@ -588,57 +642,26 @@ export function computeEnvironmentIntent(params: {
     task === "pipeline_refactor_audit" ||
     task === "research_record"
   ) {
-    return { kind: "primary_checkout" };
+    const minIntegratedCommit = resolveIntegratedCommit({
+      workflow,
+      deliveryState: deliveryStateBefore,
+      completedStages,
+    });
+    return {
+      kind: "primary_checkout",
+      ...(minIntegratedCommit ? { minIntegratedCommit } : {}),
+    };
   }
 
   if (task === "issue_verify") {
-    let targetHead = isNonEmptyString(request.commit)
-      ? request.commit.trim()
-      : undefined;
-
-    if (!targetHead) {
-      let bestStep = -1;
-      for (const record of completedStages) {
-        const def = tryResolveStage(workflow, record.stage);
-        if (
-          def &&
-          isLandingStage(def) &&
-          record.execution_status === "succeeded" &&
-          record.result?.outcome === "landed" &&
-          isNonEmptyString(record.result?.mergedCommit)
-        ) {
-          const step = record.step_index ?? -1;
-          if (step >= bestStep) {
-            bestStep = step;
-            targetHead = String(record.result!.mergedCommit).trim();
-          }
-        }
-      }
-
-      const noChangeList = [
-        ...(deliveryStateBefore.sequence?.items
-          .map((item) => item.no_change_evidence)
-          .filter(Boolean) ?? []),
-        ...(deliveryStateBefore.rootNoChangeEvidence
-          ? [deliveryStateBefore.rootNoChangeEvidence]
-          : []),
-      ];
-      for (const nc of noChangeList) {
-        if (!nc) continue;
-        const ncRecord = completedStages.find(
-          (r) => r.dispatch_id === nc.dispatch_id,
-        );
-        const step = ncRecord?.step_index ?? 0;
-        if (step >= bestStep && isNonEmptyString(nc.base_commit)) {
-          bestStep = step;
-          targetHead = nc.base_commit;
-        }
-      }
-    }
-
-    if (!targetHead && isNonEmptyString(context?.commit)) {
-      targetHead = context!.commit!.trim();
-    }
+    const targetHead =
+      (isNonEmptyString(request.commit) ? request.commit.trim() : undefined) ??
+      resolveIntegratedCommit({
+        workflow,
+        deliveryState: deliveryStateBefore,
+        completedStages,
+      }) ??
+      (isNonEmptyString(context?.commit) ? context!.commit!.trim() : undefined);
 
     const worktree = isNonEmptyString(request.parameters?.worktree)
       ? String(request.parameters!.worktree).trim()
@@ -646,7 +669,7 @@ export function computeEnvironmentIntent(params: {
 
     return {
       kind: "detached_commit",
-      commit: targetHead ?? "",
+      ...(targetHead ? { commit: targetHead } : {}),
       ...(worktree ? { worktree } : {}),
     };
   }
@@ -805,7 +828,15 @@ export function computeEnvironmentIntent(params: {
     };
   }
 
-  return { kind: "primary_checkout" };
+  const minIntegratedCommit = resolveIntegratedCommit({
+    workflow,
+    deliveryState: deliveryStateBefore,
+    completedStages,
+  });
+  return {
+    kind: "primary_checkout",
+    ...(minIntegratedCommit ? { minIntegratedCommit } : {}),
+  };
 }
 
 const PROTECTED_RUN_KEYS = [

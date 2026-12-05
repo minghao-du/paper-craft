@@ -64,15 +64,15 @@ before writing `<step_index>-input.json` and granting launch:
 
 | `EnvironmentIntent` | Target Stages | Kernel Behaviour |
 | --- | --- | --- |
-| `primary_checkout` | `issue_plan`, `pipeline_refactor_audit`, `research_record`, root `scope_replan` | Validates persistent primary checkout against base remote/branch without creating a disposable worktree. |
+| `primary_checkout` | `issue_plan`, `pipeline_refactor_audit`, `research_record`, root `scope_replan` | Best-effort fast-forwards clean `base_branch` from `base_remote` without creating a disposable worktree; post-delivery, enforces the run's integrated commit (failing fast on HEAD mismatch or dirty/wrong-branch primary state). |
 | `fresh_feature_branch` | Initial `issue_work`, post-merge `issue_work` rework, `pipeline_refactor_execute` | Creates/resets an isolated feature worktree and branch from the current integrated base, linking configured `shared_paths`. |
 | `reuse_unmerged_feature` | `issue_land`, `pipeline_refactor_redeliver`, pre-merge `issue_work` retry/rework, item-scoped `scope_replan` | Reuses and validates the active unmerged feature worktree, branch, and latest delivered SHA. |
-| `detached_commit` | `issue_verify` | Prepares an isolated detached worktree (`branch: null`) pinned to the integrated base commit SHA. |
+| `detached_commit` | `issue_verify` | Prepares an isolated detached worktree (`branch: null`) pinned to the integrated base commit SHA, auto-fetching `base_remote/base_branch` if that commit is not yet present locally. |
 
 ### Environment Invariants
 - **No Separate `workspace_prepare` Stage**: Specialists launched from a kernel-prepared Task Input Envelope receive an already-validated `environment` block and skip redundant `packages/workspace/src/cli.ts verify` calls.
 - **Explicit Context Preservation**: Request/envelope and completion records preserve `working_directory`, optional `primary_checkout`, `repository`, `base_branch`, `branch`, and `commit` so retries and resumptions restore the exact directory binding without a separate `context.workspaces` registry.
-- **Precondition Failures**: If automatic preparation detects dirty tracked/untracked conflicts, missing base commits, or branch collisions, `dispatch` fails fast before launch so the Orchestrator can halt to the Decision Board.
+- **Precondition Failures**: If automatic preparation detects dirty tracked/untracked conflicts, missing base commits, primary checkout HEAD mismatches post-delivery, or branch collisions, `dispatch` fails fast before launch so the Orchestrator can halt to the Decision Board.
 - **Manual Fallback**: Direct human or standalone skill invocations outside an orchestrated envelope still use [pc-workspace](../../pc-workspace/SKILL.md) `prepare` and `verify` directly.
 
 ---
@@ -170,7 +170,7 @@ and workspace cleanup (`cleanup` from `packages/workspace`) deterministically in
 
 ### Cleanup Resolution
 1. **Preflight Check**: Verify `inspect --field finish_check --json` (and `gate_dispositions` if any optional gate remains open) before invoking `resolve --decision finish`.
-2. **Deterministic Closure & Preservation**: The kernel closes accepted issues bottom-up with their verified acceptance receipts, preserves durable `processed/`, `results/`, `logs/`, `research-state/`, and configured `preserve_paths` under the primary checkout, and removes eligible worktrees plus merged/zero-diff local and remote task branches belonging to the root issue tree.
+2. **Deterministic Closure & Preservation**: The kernel closes accepted issues bottom-up with their verified acceptance receipts, preserves durable `processed/`, `results/`, `logs/`, `research-state/`, and configured `preserve_paths` under the primary checkout, removes eligible worktrees plus merged/zero-diff local and remote task branches belonging to the root issue tree, and best-effort fast-forwards the primary checkout's `base_branch` from `base_remote` when an integrated commit exists (recording `finalization.cleanup.primary_checkout` as `synced` or `skipped` with `reason`).
 3. **Checkpointed Recovery on `blocked` or `incomplete`**:
    - Each closed issue and removed worktree/branch is checkpointed in kernel state so retries never repeat completed operations.
    - If `finish` reports `blocked` or `incomplete` (e.g., dirty/unmerged worktree, destination file conflict, real `.venv` awaiting primary verification, unresolved resource ownership, or GitHub API failure), the kernel preserves diagnostics and retained resource reasons.

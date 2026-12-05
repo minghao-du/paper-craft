@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup } from '../src/cleanup.js';
 import { resolvePath } from '../src/git.js';
-import { mapToCleanupRequest } from '../src/task-io.js';
+import { mapCleanupResultToExternalReport, mapToCleanupRequest } from '../src/task-io.js';
 import { CleanupCandidate, type VenvConfirmation, WorkspaceError } from '../src/types.js';
 
 interface TestContext {
@@ -1383,5 +1383,111 @@ fi
     expect(result.candidates[0].localBranch?.status).toBe('removed');
     expect(fs.existsSync(worktreeDir)).toBe(false);
     expect(runGit(ctx.repoDir, 'ls-remote', '--refs', 'origin', 'refs/heads/issue-201')).toBe('');
+  });
+
+  it('reconciles primary checkout under lock on cleaned outcome and keeps cleaned outcome when primary is dirty', () => {
+    runGit(ctx.repoDir, 'checkout', '-b', 'issue-202');
+    fs.writeFileSync(path.join(ctx.repoDir, 'issue-202.txt'), 'content 202\n', 'utf-8');
+    runGit(ctx.repoDir, 'add', 'issue-202.txt');
+    runGit(ctx.repoDir, 'commit', '-m', 'Task 202 commit');
+    const taskCommit = runGit(ctx.repoDir, 'rev-parse', 'HEAD');
+    runGit(ctx.repoDir, 'push', '-u', 'origin', 'issue-202');
+
+    const worktreeDir = path.join(ctx.tempDir, 'worktrees', 'issue-202');
+    runGit(ctx.repoDir, 'checkout', 'main');
+    runGit(ctx.repoDir, 'worktree', 'add', worktreeDir, 'issue-202');
+
+    // Merge on origin via a separate clone so primary checkout remains behind origin/main
+    const mergerClone = path.join(ctx.tempDir, 'merger');
+    runGit(ctx.tempDir, 'clone', ctx.originBare, mergerClone);
+    runGit(mergerClone, 'config', 'user.name', 'Merger');
+    runGit(mergerClone, 'config', 'user.email', 'merger@example.com');
+    runGit(mergerClone, 'config', 'commit.gpgsign', 'false');
+    runGit(mergerClone, 'merge', '--no-ff', 'origin/issue-202', '-m', 'Merge PR #202');
+    const mergeCommit = runGit(mergerClone, 'rev-parse', 'HEAD');
+    runGit(mergerClone, 'push', 'origin', 'main');
+
+    const syncedResult = cleanup({
+      sourceCheckout: ctx.repoDir,
+      rootIssueId: '202',
+      candidates: [
+        {
+          kind: 'task_branch',
+          worktree: worktreeDir,
+          branch: 'issue-202',
+          commit: taskCommit,
+          baseBranch: 'main',
+          deliveryTarget: 'owner/test-repo',
+          baseRemote: 'origin',
+          pushRemote: 'origin',
+          verifiedMerge: { mergedCommit: mergeCommit, headRepository: 'owner/test-repo' },
+          created: true,
+          consumersFinished: true,
+        },
+      ],
+      protectedPaths: [],
+      reconcilePrimary: {
+        expectedRepository: 'owner/test-repo',
+        baseRemote: 'origin',
+        baseBranch: 'main',
+        targetCommit: mergeCommit,
+      },
+    });
+
+    expect(syncedResult.outcome).toBe('cleaned');
+    expect(syncedResult.primaryCheckout).toEqual({
+      status: 'synced',
+      branch: 'main',
+      commit: mergeCommit,
+      targetCommit: mergeCommit,
+    });
+    expect(fs.readFileSync(path.join(ctx.repoDir, 'issue-202.txt'), 'utf-8')).toBe('content 202\n');
+    expect(mapCleanupResultToExternalReport(syncedResult).primary_checkout).toEqual({
+      status: 'synced',
+      branch: 'main',
+      commit: mergeCommit,
+      target_commit: mergeCommit,
+    });
+
+    // Advance origin/main again while primary checkout has uncommitted changes -> cleaned + skipped
+    fs.writeFileSync(path.join(mergerClone, 'later.txt'), 'later\n', 'utf-8');
+    runGit(mergerClone, 'add', 'later.txt');
+    runGit(mergerClone, 'commit', '-m', 'Later merge');
+    const laterCommit = runGit(mergerClone, 'rev-parse', 'HEAD');
+    runGit(mergerClone, 'push', 'origin', 'main');
+
+    const detachedVerify = path.join(ctx.tempDir, 'worktrees', 'verify-202');
+    runGit(ctx.repoDir, 'worktree', 'add', '--detach', detachedVerify, mergeCommit);
+    fs.writeFileSync(path.join(ctx.repoDir, 'local-uncommitted.txt'), 'keep me\n', 'utf-8');
+
+    const skippedResult = cleanup({
+      sourceCheckout: ctx.repoDir,
+      rootIssueId: '202',
+      candidates: [
+        {
+          kind: 'detached',
+          worktree: detachedVerify,
+          commit: mergeCommit,
+          ownershipEvidence: { rootIssueId: '202', issue: '202', source: 'verify-receipt' },
+          consumersFinished: true,
+          verificationCompleted: true,
+        },
+      ],
+      protectedPaths: [],
+      reconcilePrimary: {
+        baseRemote: 'origin',
+        baseBranch: 'main',
+        targetCommit: laterCommit,
+      },
+    });
+
+    expect(skippedResult.outcome).toBe('cleaned');
+    expect(fs.existsSync(detachedVerify)).toBe(false);
+    expect(skippedResult.primaryCheckout?.status).toBe('skipped');
+    expect(skippedResult.primaryCheckout?.branch).toBe('main');
+    expect(skippedResult.primaryCheckout?.commit).toBe(mergeCommit);
+    expect(skippedResult.primaryCheckout?.targetCommit).toBe(laterCommit);
+    expect(skippedResult.primaryCheckout?.reason).toContain('Uncommitted or untracked changes');
+    expect(mapCleanupResultToExternalReport(skippedResult).primary_checkout?.status).toBe('skipped');
   });
 });

@@ -11,7 +11,7 @@
 export type PrepareTarget =
   | { kind: 'issue'; issue: number; branch?: string; path?: string; expectedHead?: string }
   | { kind: 'branch'; branch: string; path: string; expectedHead?: string }
-  | { kind: 'detached'; commit: string; path: string };
+  | { kind: 'detached'; commit?: string; path: string };
 
 export interface WorkspaceOverrides {
   deliveryTarget?: string;
@@ -153,18 +153,53 @@ export interface CandidateCleanupResult {
   remoteBranch?: ResourceDisposition;
 }
 
+export interface PrimarySyncOutcome {
+  status: 'synced' | 'skipped';
+  reason?: string;
+}
+
+export interface ReconcilePrimaryRequest {
+  workingDirectory: string;
+  expectedRepository?: string;
+  baseRemote?: string;
+  baseBranch?: string;
+  minIntegratedCommit?: string;
+  configPath?: string;
+}
+
+export interface ReconcilePrimaryResult {
+  workingDirectory: string;
+  repository: string;
+  baseRemote: string | null;
+  baseBranch: string;
+  branch: string | null;
+  commit: string;
+  sync: PrimarySyncOutcome;
+}
+
 export interface CleanupRequest {
   sourceCheckout: string;
   rootIssueId: string;
   candidates: CleanupCandidate[];
   unresolved?: string[];
   protectedPaths: string[];
+  reconcilePrimary?: {
+    expectedRepository?: string;
+    baseRemote?: string;
+    baseBranch?: string;
+    targetCommit?: string;
+  };
 }
 
 export interface CleanupResult {
   outcome: 'cleaned' | 'incomplete';
   candidates: CandidateCleanupResult[];
   unresolved: string[];
+  primaryCheckout?: PrimarySyncOutcome & {
+    branch: string | null;
+    commit: string;
+    targetCommit?: string;
+  };
 }
 
 // External 4-list contract compatible with Orchestrator/Workflow
@@ -181,6 +216,13 @@ export interface ExternalCleanupReport {
     already_absent?: boolean;
   }>;
   retained_branches: Array<{ branch: string | null; reason: string }>;
+  primary_checkout?: {
+    status: 'synced' | 'skipped';
+    branch: string | null;
+    commit: string;
+    target_commit?: string;
+    reason?: string;
+  };
 }
 
 // ============================================================================

@@ -39,6 +39,7 @@ import {
   stageCleanup,
   verifyPreservationDestination,
 } from './preservation.js';
+import { reconcilePrimaryCheckout } from './primary.js';
 import {
   type CandidateCleanupResult,
   type CleanupCandidate,
@@ -479,6 +480,31 @@ function validateRequest(request: CleanupRequest): {
 
   for (let i = 0; i < request.candidates.length; i++) {
     validateCleanupCandidate(request.candidates[i], i);
+  }
+
+  if (request.reconcilePrimary !== undefined) {
+    const rp = request.reconcilePrimary as unknown;
+    if (typeof rp !== 'object' || rp === null || Array.isArray(rp)) {
+      throw new WorkspaceError('INVALID_INPUT', 'reconcilePrimary must be an object if provided.');
+    }
+    const rpRecord = rp as Record<string, unknown>;
+    for (const field of ['expectedRepository', 'baseRemote', 'baseBranch'] as const) {
+      if (rpRecord[field] !== undefined && typeof rpRecord[field] !== 'string') {
+        throw new WorkspaceError(
+          'INVALID_INPUT',
+          `reconcilePrimary.${field} must be a string if provided; received ${typeof rpRecord[field]}.`,
+        );
+      }
+    }
+    if (
+      rpRecord.targetCommit !== undefined &&
+      (typeof rpRecord.targetCommit !== 'string' || !isValidCommitSha(rpRecord.targetCommit))
+    ) {
+      throw new WorkspaceError(
+        'INVALID_INPUT',
+        'reconcilePrimary.targetCommit must be a valid full commit SHA if provided.',
+      );
+    }
   }
 
   const primary = resolvePath(findPrimaryCheckout(source));
@@ -1345,9 +1371,48 @@ function executeCleanup(
 
   const outcome = hasRetained || unresolved.length > 0 ? 'incomplete' : 'cleaned';
 
+  let primaryCheckout: CleanupResult['primaryCheckout'];
+  if (outcome === 'cleaned' && request.reconcilePrimary) {
+    const targetCommit = request.reconcilePrimary.targetCommit?.toLowerCase();
+    try {
+      const reconciled = reconcilePrimaryCheckout({
+        workingDirectory: primary,
+        expectedRepository: request.reconcilePrimary.expectedRepository,
+        baseRemote: request.reconcilePrimary.baseRemote,
+        baseBranch: request.reconcilePrimary.baseBranch,
+      });
+      let status = reconciled.sync.status;
+      let reason = reconciled.sync.reason;
+      if (
+        targetCommit &&
+        status === 'synced' &&
+        !isAncestor(primary, targetCommit, reconciled.commit)
+      ) {
+        status = 'skipped';
+        reason = `Remote '${reconciled.baseRemote}/${reconciled.baseBranch}' (${reconciled.commit}) does not yet contain target commit ${targetCommit}.`;
+      }
+      primaryCheckout = {
+        status,
+        ...(reason ? { reason: boundedCleanupReason(reason) } : {}),
+        branch: reconciled.branch,
+        commit: reconciled.commit,
+        ...(targetCommit ? { targetCommit } : {}),
+      };
+    } catch (err: unknown) {
+      primaryCheckout = {
+        status: 'skipped',
+        reason: boundedCleanupReason(err instanceof Error ? err.message : String(err)),
+        branch: null,
+        commit: '',
+        ...(targetCommit ? { targetCommit } : {}),
+      };
+    }
+  }
+
   return {
     outcome,
     candidates: results,
     unresolved,
+    ...(primaryCheckout ? { primaryCheckout } : {}),
   };
 }

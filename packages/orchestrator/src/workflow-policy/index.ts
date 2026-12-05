@@ -26,6 +26,7 @@ export {
   evaluateDispatch,
   calculateDeliveryDispatch,
   computeEnvironmentIntent,
+  resolveIntegratedCommit,
   applyDeliveryDecision,
 } from "./delivery-sequence.js";
 export {

@@ -934,6 +934,20 @@ export function mapCleanupResultToExternalReport(
     retainedBranches.push({ branch: null, reason: boundedCleanupReason(unres) });
   }
 
+  const primaryCheckoutReport = result.primaryCheckout
+    ? {
+        status: result.primaryCheckout.status,
+        branch: result.primaryCheckout.branch,
+        commit: result.primaryCheckout.commit,
+        ...(result.primaryCheckout.targetCommit
+          ? { target_commit: result.primaryCheckout.targetCommit }
+          : {}),
+        ...(result.primaryCheckout.reason
+          ? { reason: result.primaryCheckout.reason }
+          : {}),
+      }
+    : undefined;
+
   return {
     outcome: result.outcome,
     ...(preservation ? { preservation } : {}),
@@ -941,6 +955,7 @@ export function mapCleanupResultToExternalReport(
     retained_paths: retainedPaths,
     removed_branches: removedBranches,
     retained_branches: retainedBranches,
+    ...(primaryCheckoutReport ? { primary_checkout: primaryCheckoutReport } : {}),
   };
 }
 
@@ -1052,7 +1067,7 @@ export function buildPrepareReceiptArtifacts(
   let commit: string;
   if (target.kind === 'detached') {
     branch = null;
-    commit = target.commit;
+    commit = target.commit ?? readNonEmptyString(envSection.commit) ?? 'N/A';
   } else if (target.kind === 'branch') {
     branch = target.branch;
     commit = target.expectedHead ?? readNonEmptyString(envSection.commit) ?? 'N/A';

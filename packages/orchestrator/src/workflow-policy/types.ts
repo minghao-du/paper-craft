@@ -113,7 +113,7 @@ export interface TaskBudgetView {
 }
 
 export type EnvironmentIntent =
-  | { kind: "primary_checkout" }
+  | { kind: "primary_checkout"; minIntegratedCommit?: string }
   | { kind: "fresh_feature_branch"; issueId: string; branch: string }
   | {
       kind: "reuse_unmerged_feature";
@@ -121,7 +121,7 @@ export type EnvironmentIntent =
       branch: string;
       expectedHead?: string;
     }
-  | { kind: "detached_commit"; commit: string; worktree?: string };
+  | { kind: "detached_commit"; commit?: string; worktree?: string };
 
 export interface GateDisposition {
   status: "mandatory" | "discretionary";
@@ -181,6 +181,13 @@ export interface FinalizationState {
       already_absent?: boolean;
     }>;
     retained_branches?: Array<{ branch: string | null; reason: string }>;
+    primary_checkout?: {
+      status: "synced" | "skipped";
+      branch: string | null;
+      commit: string;
+      target_commit?: string;
+      reason?: string;
+    };
     unresolved?: string[];
     completed_at: string;
   };

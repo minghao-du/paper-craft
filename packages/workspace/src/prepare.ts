@@ -62,6 +62,18 @@ function mapOverrides(overrides?: WorkspaceOverrides): Record<string, unknown> {
   return result;
 }
 
+function tryFetchBase(source: string, config: ResolvedWorkspaceConfig): void {
+  try {
+    fetchRef(
+      source,
+      config.base_remote,
+      `+refs/heads/${config.base_branch}:refs/remotes/${config.base_remote}/${config.base_branch}`,
+    );
+  } catch {
+    // May be offline or local bare repo without active fetch; proceed
+  }
+}
+
 /**
  * Prepare, create, or validate and reuse a git worktree.
  *
@@ -128,7 +140,10 @@ export function prepare(request: PrepareRequest): PreparedWorkspace {
     targetExplicitPath = target.path;
     expectedHead = target.expectedHead;
   } else if (target.kind === 'detached') {
-    if (typeof target.commit !== 'string' || !isValidCommitSha(target.commit)) {
+    if (
+      target.commit !== undefined &&
+      (typeof target.commit !== 'string' || !isValidCommitSha(target.commit))
+    ) {
       throw new WorkspaceError(
         'INVALID_INPUT',
         `Commit must be a 40-character or 64-character hex SHA, received: '${target.commit}'`,
@@ -266,6 +281,47 @@ export function prepare(request: PrepareRequest): PreparedWorkspace {
     );
   }
 
+  let resolvedDetachedCommit: string | undefined;
+  let detachedCommitAccessible = false;
+  if (target.kind === 'detached') {
+    if (target.commit !== undefined) {
+      const requestedCommit = target.commit.toLowerCase();
+      try {
+        resolvedDetachedCommit = getCommitSha(source, requestedCommit).toLowerCase();
+        detachedCommitAccessible = true;
+      } catch {
+        tryFetchBase(source, config);
+        try {
+          resolvedDetachedCommit = getCommitSha(source, requestedCommit).toLowerCase();
+          detachedCommitAccessible = true;
+        } catch {
+          resolvedDetachedCommit = requestedCommit;
+          detachedCommitAccessible = false;
+        }
+      }
+    } else {
+      tryFetchBase(source, config);
+      try {
+        resolvedDetachedCommit = getCommitSha(
+          source,
+          `${config.base_remote}/${config.base_branch}`,
+        ).toLowerCase();
+        detachedCommitAccessible = true;
+      } catch {
+        try {
+          resolvedDetachedCommit = getCommitSha(source, 'HEAD').toLowerCase();
+          detachedCommitAccessible = true;
+        } catch {
+          throw new WorkspaceError(
+            'VERIFICATION_FAILED',
+            `Could not resolve a base commit from '${config.base_remote}/${config.base_branch}' or HEAD in ${source}.`,
+            { source, baseRemote: config.base_remote, baseBranch: config.base_branch },
+          );
+        }
+      }
+    }
+  }
+
   let disposition: 'created' | 'reused';
   let finalCommit: string;
   let sharedPaths: SharedPathStatus[] | undefined;
@@ -297,10 +353,10 @@ export function prepare(request: PrepareRequest): PreparedWorkspace {
     // Verify branch or commit
     if (target.kind === 'detached') {
       const currentCommit = getHeadCommit(targetPath);
-      if (currentCommit !== target.commit) {
+      if (currentCommit.toLowerCase() !== resolvedDetachedCommit) {
         throw new WorkspaceError(
           'WORKTREE_CONFLICT',
-          `Worktree ${targetPath} HEAD does not match expected commit '${target.commit}'. Found: '${currentCommit}'.`,
+          `Worktree ${targetPath} HEAD does not match expected commit '${resolvedDetachedCommit}'. Found: '${currentCommit}'.`,
         );
       }
     } else {
@@ -376,30 +432,20 @@ export function prepare(request: PrepareRequest): PreparedWorkspace {
         }
         git(source, 'worktree', 'add', targetPath, targetBranch);
       } else {
-        try {
-          fetchRef(
-            source,
-            config.base_remote,
-            `+refs/heads/${config.base_branch}:refs/remotes/${config.base_remote}/${config.base_branch}`,
-          );
-        } catch {
-          // May be offline or local bare repo without active fetch; proceed
-        }
+        tryFetchBase(source, config);
         const startPoint = `${config.base_remote}/${config.base_branch}`;
         git(source, 'worktree', 'add', '--no-track', '-b', targetBranch, targetPath, startPoint);
       }
     } else if (target.kind === 'detached') {
       // Detached mode
-      try {
-        getCommitSha(source, target.commit);
-      } catch {
+      if (!detachedCommitAccessible || !resolvedDetachedCommit) {
         throw new WorkspaceError(
           'INVALID_INPUT',
           `Commit '${target.commit}' is not accessible in repository.`,
           { commit: target.commit },
         );
       }
-      git(source, 'worktree', 'add', '--detach', targetPath, target.commit);
+      git(source, 'worktree', 'add', '--detach', targetPath, resolvedDetachedCommit);
     }
 
     // Post-creation checks

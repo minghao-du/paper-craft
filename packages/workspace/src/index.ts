@@ -7,6 +7,7 @@
 export * from './types.js';
 export { prepare } from './prepare.js';
 export { cleanup } from './cleanup.js';
+export { reconcilePrimaryCheckout } from './primary.js';
 export { verifyAssignedEnvironment, type AssignedEnvironment, type VerifiedEnvironment } from './verify.js';
 export {
   collectDiffSummary,

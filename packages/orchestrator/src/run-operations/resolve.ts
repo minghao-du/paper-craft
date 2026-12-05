@@ -28,6 +28,7 @@ import {
   deriveCleanupCandidates,
   hasLegacyFinalizationWorkflow,
   resolveCanonicalStage,
+  resolveIntegratedCommit,
   tryResolveStage,
 } from "../workflow-policy/index.js";
 import type {
@@ -264,6 +265,21 @@ function summarizeCleanupResult(
     retained_paths,
     removed_branches,
     retained_branches,
+    ...(result.primaryCheckout
+      ? {
+          primary_checkout: {
+            status: result.primaryCheckout.status,
+            branch: result.primaryCheckout.branch,
+            commit: result.primaryCheckout.commit,
+            ...(result.primaryCheckout.targetCommit
+              ? { target_commit: result.primaryCheckout.targetCommit }
+              : {}),
+            ...(result.primaryCheckout.reason
+              ? { reason: result.primaryCheckout.reason }
+              : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -600,6 +616,11 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
       "origin";
 
     const hasGitRepo = isGitRepoDir(repoCheckout);
+    const integratedCommit = resolveIntegratedCommit({
+      workflow: state.workflow_snapshot,
+      deliveryState: nextDeliveryState,
+      completedStages,
+    });
     const closureApplies =
       state.workflow_snapshot.completion_policy === "issue_delivery" &&
       (Boolean(finishHooks?.closeTree) ||
@@ -610,8 +631,9 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     const cleanupApplies =
       Boolean(finishHooks?.cleanup) ||
       (!isLegacy &&
-        (state.prepared_workspaces?.length ?? 0) > 0 &&
-        hasGitRepo);
+        hasGitRepo &&
+        ((state.prepared_workspaces?.length ?? 0) > 0 ||
+          Boolean(integratedCommit)));
 
     let workingState: RuntimeState = {
       ...state,
@@ -719,6 +741,17 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
         candidates,
         unresolved: [],
         protectedPaths: [root],
+        ...(hasGitRepo && integratedCommit
+          ? {
+              reconcilePrimary: {
+                expectedRepository:
+                  deliveryTarget !== "local/repo" ? deliveryTarget : undefined,
+                baseRemote,
+                baseBranch,
+                targetCommit: integratedCommit,
+              },
+            }
+          : {}),
       };
 
       let cleanupRes: CleanupResult;
