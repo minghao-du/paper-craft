@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ALLOWED_PAPER_CRAFT_FILES,
   ALLOWED_WORKSPACE_CONFIG_KEYS,
+  DEFAULT_CLEANABLE_IGNORED,
   DEFAULT_DELIVERY_ATTEMPTS_MAX,
   DEFAULT_REPLANS_MAX,
   DEFAULT_WORKFLOW,
@@ -520,7 +521,14 @@ describe('workspace-config unit and CLI tests', () => {
       atomicWriteJson(configPath, saved);
 
       const snapshot = runCli(['artifact-policy', '--repo-dir', repoDir]);
-      expect(JSON.parse(snapshot.stdout).outputs).toEqual(['processed', 'results', 'logs', 'research-state', 'reports']);
+      expect(snapshot.status).toBe(0);
+      const policy = JSON.parse(snapshot.stdout);
+      expect(policy).toEqual({
+        outputs: ['processed', 'results', 'logs', 'research-state', 'reports'],
+        required: [],
+        disposable: [...DEFAULT_CLEANABLE_IGNORED, 'local/smoke', 'processed/*'],
+      });
+      expect(new Set(policy.disposable).size).toBe(policy.disposable.length);
       const review = prepareSnakemakeCleanup(repoDir, saved);
       expect(review.removedCleanupRules).toEqual(['./processed/*']);
       expect(prepareSnakemakeCleanup(repoDir, review.draft).removedCleanupRules).toEqual([]);

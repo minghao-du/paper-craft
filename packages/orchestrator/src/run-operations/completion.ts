@@ -10,8 +10,8 @@ import {
 } from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
 import {
+  evaluateWorkEvidence,
   missingFinalizationEvidence,
-  missingWorkEvidence,
   resolveCanonicalStage,
 } from "../workflow-policy/index.js";
 import { compareCompleteReports, parseResolveOptions } from "./requests.js";
@@ -28,6 +28,7 @@ interface IncompleteWork {
   action: "continue_same_dispatch";
   dispatch_id: string;
   missing_evidence: string[];
+  diagnostics?: string[];
   execution_status?: never;
 }
 
@@ -232,9 +233,14 @@ export function completeDispatch(
   }
 
   const stage = resolveCanonicalStage(state.workflow_snapshot, active.task_name);
-  const missing = missingWorkEvidence(stage, report);
+  const { missing, diagnostics } = evaluateWorkEvidence(stage, report);
   if (missing.length) {
-    return { action: "continue_same_dispatch", dispatch_id: dispatchId, missing_evidence: missing };
+    return {
+      action: "continue_same_dispatch",
+      dispatch_id: dispatchId,
+      missing_evidence: missing,
+      ...(diagnostics.length > 0 ? { diagnostics } : {}),
+    };
   }
 
   if (!fs.existsSync(assignedReceipt)) {

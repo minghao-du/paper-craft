@@ -67,52 +67,237 @@ function hasNonEmptyArtifactLocations(value: unknown): boolean {
   return isNonEmptyString(value);
 }
 
-/** New job handoffs include the durable root and how the current job produced or reused its outputs. */
-function hasDurableDelivery(job: Record<string, unknown>, checked: string[]): boolean {
-  const delivery = job.artifact_delivery;
-  if (
-    !isObject(delivery) ||
-    delivery.outcome !== "delivered" ||
-    !isNonEmptyString(delivery.provenance) ||
-    !Number.isSafeInteger(delivery.verified_files) ||
-    Number(delivery.verified_files) < 1
-  ) {
-    return false;
-  }
-  const root = delivery.project_root;
-  if (
-    !isNonEmptyString(root) ||
-    !path.posix.isAbsolute(root) ||
-    root === "/" ||
-    path.posix.normalize(root) !== root
-  ) {
-    return false;
-  }
-  return checked.every(
-    (file) =>
-      path.posix.isAbsolute(file) &&
-      file.startsWith(root + "/") &&
-      path.posix.normalize(file) === file,
+export interface WorkEvidenceEvaluation {
+  missing: string[];
+  diagnostics: string[];
+}
+
+function describeType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+function formatValue(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (value === undefined) return "undefined";
+  return String(value);
+}
+
+function isNonEmptyStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isNonEmptyString);
+}
+
+function isValidProjectRoot(root: unknown): root is string {
+  return (
+    isNonEmptyString(root) &&
+    path.posix.isAbsolute(root) &&
+    root !== "/" &&
+    path.posix.normalize(root) === root
   );
 }
 
-function hasVerifiedJob(job: unknown, recorded: boolean): boolean {
-  if (!isObject(job) || job.status !== "completed" || !isNonEmptyString(job.job_id)) {
+function evaluateExternalComputeJob(
+  job: unknown,
+  prefix: string,
+  recorded: boolean,
+  diagnostics: string[],
+): boolean {
+  if (!isObject(job)) {
+    diagnostics.push(`${prefix} must be a job object (got ${describeType(job)})`);
     return false;
   }
-  return (
-    (job.exit_code === 0 || job.exit_code === "0" || job.exit_code === "0:0") &&
-    Array.isArray(job.checked_artifacts) &&
-    job.checked_artifacts.length > 0 &&
-    job.checked_artifacts.every(isNonEmptyString) &&
-    ((recorded && job.artifact_delivery === undefined) ||
-      hasDurableDelivery(job, job.checked_artifacts))
+
+  let ok = true;
+  if (job.status !== "completed") {
+    diagnostics.push(
+      `${prefix}.status must be "completed" (got ${formatValue(job.status)})`,
+    );
+    ok = false;
+  }
+  if (!isNonEmptyString(job.job_id)) {
+    diagnostics.push(`${prefix}.job_id must be a non-empty string`);
+    ok = false;
+  }
+  if (job.exit_code !== 0 && job.exit_code !== "0" && job.exit_code !== "0:0") {
+    diagnostics.push(
+      `${prefix}.exit_code must be 0, "0", or "0:0" (got ${formatValue(job.exit_code)})`,
+    );
+    ok = false;
+  }
+
+  if (recorded && job.artifact_delivery === undefined) {
+    if (!isNonEmptyStringArray(job.checked_artifacts)) {
+      diagnostics.push(
+        `${prefix}.checked_artifacts must be a non-empty array of non-empty strings`,
+      );
+      ok = false;
+    }
+    return ok;
+  }
+
+  const delivery = job.artifact_delivery;
+  if (!isObject(delivery)) {
+    diagnostics.push(
+      `${prefix}.artifact_delivery must be a structured delivery object from deliver-artifacts.py (got ${describeType(delivery)})`,
+    );
+    return false;
+  }
+
+  if (delivery.outcome !== "delivered") {
+    diagnostics.push(
+      `${prefix}.artifact_delivery.outcome must be "delivered" (got ${formatValue(delivery.outcome)})`,
+    );
+    ok = false;
+  }
+
+  const root = delivery.project_root;
+  const validRoot = isValidProjectRoot(root);
+  if (!validRoot) {
+    diagnostics.push(
+      `${prefix}.artifact_delivery.project_root must be a normalized non-root POSIX absolute path (got ${formatValue(root)})`,
+    );
+    ok = false;
+  }
+
+  if (!Number.isSafeInteger(delivery.verified_files) || Number(delivery.verified_files) < 1) {
+    diagnostics.push(
+      `${prefix}.artifact_delivery.verified_files must be an integer >= 1 (got ${formatValue(delivery.verified_files)})`,
+    );
+    ok = false;
+  }
+
+  // Provenance: canonical job.provenance OR backward-compatible delivery.provenance;
+  // if both are present, both must be non-empty strings.
+  const hasJobProv = job.provenance !== undefined;
+  const hasDelivProv = delivery.provenance !== undefined;
+  if (!hasJobProv && !hasDelivProv) {
+    diagnostics.push(
+      `${prefix}.provenance (or ${prefix}.artifact_delivery.provenance) must be a non-empty string`,
+    );
+    ok = false;
+  } else {
+    if (hasJobProv && !isNonEmptyString(job.provenance)) {
+      diagnostics.push(`${prefix}.provenance must be a non-empty string`);
+      ok = false;
+    }
+    if (hasDelivProv && !isNonEmptyString(delivery.provenance)) {
+      diagnostics.push(`${prefix}.artifact_delivery.provenance must be a non-empty string`);
+      ok = false;
+    }
+  }
+
+  // Checked artifacts: delivery.checked_artifacts OR job.checked_artifacts;
+  // if both are present, both must be non-empty string arrays with identical path sets.
+  const hasJobChecked = job.checked_artifacts !== undefined;
+  const hasDelivChecked = delivery.checked_artifacts !== undefined;
+  if (!hasJobChecked && !hasDelivChecked) {
+    diagnostics.push(
+      `${prefix}.artifact_delivery.checked_artifacts (or ${prefix}.checked_artifacts) must be a non-empty array of durable paths`,
+    );
+    ok = false;
+  } else {
+    const jobCheckedValid = hasJobChecked && isNonEmptyStringArray(job.checked_artifacts);
+    const delivCheckedValid = hasDelivChecked && isNonEmptyStringArray(delivery.checked_artifacts);
+    if (hasJobChecked && !jobCheckedValid) {
+      diagnostics.push(
+        `${prefix}.checked_artifacts must be a non-empty array of non-empty strings`,
+      );
+      ok = false;
+    }
+    if (hasDelivChecked && !delivCheckedValid) {
+      diagnostics.push(
+        `${prefix}.artifact_delivery.checked_artifacts must be a non-empty array of non-empty strings`,
+      );
+      ok = false;
+    }
+    if (hasJobChecked && hasDelivChecked && jobCheckedValid && delivCheckedValid) {
+      const jobSet = new Set(job.checked_artifacts as string[]);
+      const delivSet = new Set(delivery.checked_artifacts as string[]);
+      const setsMatch =
+        jobSet.size === delivSet.size && [...jobSet].every((p) => delivSet.has(p));
+      if (!setsMatch) {
+        diagnostics.push(
+          `${prefix}.checked_artifacts and ${prefix}.artifact_delivery.checked_artifacts must contain identical path sets`,
+        );
+        ok = false;
+      }
+    }
+
+    const checkedField = delivCheckedValid
+      ? `${prefix}.artifact_delivery.checked_artifacts`
+      : `${prefix}.checked_artifacts`;
+    const checkedPaths = delivCheckedValid
+      ? (delivery.checked_artifacts as string[])
+      : jobCheckedValid
+        ? (job.checked_artifacts as string[])
+        : undefined;
+    if (checkedPaths) {
+      for (const [idx, file] of checkedPaths.entries()) {
+        const isNormalizedAbs =
+          path.posix.isAbsolute(file) && path.posix.normalize(file) === file;
+        if (!isNormalizedAbs || (validRoot && !file.startsWith(root + "/"))) {
+          diagnostics.push(
+            validRoot
+              ? `${checkedField}[${idx}] must be a durable path under project_root '${root}' (got ${formatValue(file)})`
+              : `${checkedField}[${idx}] must be a normalized POSIX absolute path (got ${formatValue(file)})`,
+          );
+          ok = false;
+        }
+      }
+    }
+  }
+
+  return ok;
+}
+
+function evaluateExternalCompute(
+  compute: unknown,
+  recorded: boolean,
+  diagnostics: string[],
+): boolean {
+  if (compute === "none") return true;
+  if (Array.isArray(compute)) {
+    if (compute.length === 0) {
+      diagnostics.push(
+        'result.external_compute must be "none", a job object, or a non-empty array of job objects (got empty array)',
+      );
+      return false;
+    }
+    let allValid = true;
+    for (const [idx, job] of compute.entries()) {
+      if (!evaluateExternalComputeJob(job, `result.external_compute[${idx}]`, recorded, diagnostics)) {
+        allValid = false;
+      }
+    }
+    return allValid;
+  }
+  if (isObject(compute)) {
+    return evaluateExternalComputeJob(compute, "result.external_compute", recorded, diagnostics);
+  }
+  diagnostics.push(
+    `result.external_compute must be "none", a job object, or a non-empty array of job objects (got ${describeType(compute)})`,
+  );
+  return false;
+}
+
+function hasDeliveredExternalCompute(compute: unknown): boolean {
+  if (compute === undefined || compute === "none") return false;
+  const jobs = Array.isArray(compute) ? compute : [compute];
+  if (jobs.length === 0) return false;
+  if (!evaluateExternalCompute(compute, true, [])) return false;
+  return jobs.some(
+    (job) =>
+      isObject(job) &&
+      isObject(job.artifact_delivery) &&
+      job.artifact_delivery.outcome === "delivered",
   );
 }
 
 function validateResearchImpactFields(
   result: Record<string, unknown>,
   missing: string[],
+  diagnostics: string[],
 ): void {
   if (result.research_state_impact === undefined) return;
   if (
@@ -120,6 +305,9 @@ function validateResearchImpactFields(
     result.research_state_impact !== "none"
   ) {
     missing.push("research_state_impact");
+    diagnostics.push(
+      `result.research_state_impact must be "required" or "none" (got ${formatValue(result.research_state_impact)})`,
+    );
     return;
   }
   if (
@@ -127,15 +315,18 @@ function validateResearchImpactFields(
     !isNonEmptyString(result.research_impact_reason)
   ) {
     missing.push("research_impact_reason");
+    diagnostics.push(
+      'result.research_impact_reason must be a non-empty string when research_state_impact is "none"',
+    );
   }
 }
 
-/** Evidence required to settle a successful implementation delivery. Other conclusions route normally. */
-export function missingWorkEvidence(
+/** Evaluate evidence required to settle a successful implementation delivery, returning missing keys and field-level diagnostics. */
+export function evaluateWorkEvidence(
   stage: WorkflowStage,
   report: Pick<CompactReport, "result" | "execution_status">,
   { recorded = false } = {},
-): string[] {
+): WorkEvidenceEvaluation {
   const result = report.result;
   if (
     stage.logical_task === "issue_verify" &&
@@ -143,8 +334,9 @@ export function missingWorkEvidence(
     result.outcome === "verified"
   ) {
     const verifyMissing: string[] = [];
-    validateResearchImpactFields(result, verifyMissing);
-    return verifyMissing;
+    const verifyDiagnostics: string[] = [];
+    validateResearchImpactFields(result, verifyMissing, verifyDiagnostics);
+    return { missing: verifyMissing, diagnostics: verifyDiagnostics };
   }
 
   if (
@@ -153,35 +345,53 @@ export function missingWorkEvidence(
     result.outcome === "rework_needed" ||
     result.outcome === "out_of_scope"
   ) {
-    return [];
+    return { missing: [], diagnostics: [] };
   }
 
   const missing: string[] = [];
+  const diagnostics: string[] = [];
   if (typeof result.outcome === "string" && inFlightOutcomes.has(result.outcome)) {
     missing.push("terminal_outcome");
+    diagnostics.push(
+      `result.outcome must be a terminal outcome, not in-flight '${result.outcome}'`,
+    );
   }
   if (!isNonEmptyString(result.commit) || !isValidCommitSha(result.commit)) {
     missing.push("commit");
+    diagnostics.push(
+      `result.commit must be a valid git commit SHA (got ${formatValue(result.commit)})`,
+    );
   }
   const gates = result.quality_gates;
   if (gates !== "passed" && !(isObject(gates) && gates.status === "passed")) {
     missing.push("quality_gates");
+    diagnostics.push(
+      'result.quality_gates must be "passed" or an object with status: "passed"',
+    );
   }
   if (
     result.self_review !== "completed" &&
     result.self_review !== "inline_docs_only"
   ) {
     missing.push("self_review");
+    diagnostics.push(
+      'result.self_review must be "completed" or "inline_docs_only"',
+    );
   }
-  const compute = result.external_compute;
-  if (compute !== "none") {
-    const jobs = Array.isArray(compute) ? compute : [compute];
-    if (!jobs.length || !jobs.every((job) => hasVerifiedJob(job, recorded))) {
-      missing.push("external_compute");
-    }
+  if (!evaluateExternalCompute(result.external_compute, recorded, diagnostics)) {
+    missing.push("external_compute");
   }
-  validateResearchImpactFields(result, missing);
-  return missing;
+  validateResearchImpactFields(result, missing, diagnostics);
+  return { missing, diagnostics };
+}
+
+/** Evidence required to settle a successful implementation delivery. Other conclusions route normally. */
+export function missingWorkEvidence(
+  stage: WorkflowStage,
+  report: Pick<CompactReport, "result" | "execution_status">,
+  options?: { recorded?: boolean },
+): string[] {
+  return evaluateWorkEvidence(stage, report, options).missing;
 }
 
 export interface ValidatedLandingRecord {
@@ -892,7 +1102,8 @@ export function evaluateDeliveryFacts(params: {
         task === "issue_land" ||
         task === "pipeline_refactor_execute" ||
         task === "pipeline_refactor_redeliver") &&
-      hasNonEmptyArtifactLocations(result.artifact_locations)
+      (hasNonEmptyArtifactLocations(result.artifact_locations) ||
+        (task === "issue_work" && hasDeliveredExternalCompute(result.external_compute)))
     ) {
       artifacts_delivered = true;
     }

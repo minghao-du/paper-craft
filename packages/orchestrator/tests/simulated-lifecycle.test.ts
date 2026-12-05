@@ -204,12 +204,23 @@ if __name__ == "__main__":
       external_compute: [checked, { job_id: '43', status: 'running' }] } };
     const progress = runLifecycleKernelCli(['complete', '--receipt-root', rootDir, '--report', JSON.stringify(stillRunning)]);
     expect(JSON.parse(progress.stdout)).toEqual({
-      action: 'continue_same_dispatch', dispatch_id: p2.dispatch_id, missing_evidence: ['external_compute'],
+      action: 'continue_same_dispatch',
+      dispatch_id: p2.dispatch_id,
+      missing_evidence: ['external_compute'],
+      diagnostics: expect.arrayContaining([
+        expect.stringContaining('result.external_compute[1].status must be "completed"'),
+      ]),
     });
     // A completed job and a pre-existing path alone cannot establish this delivery.
     report2.result.external_compute = checked;
     const noDelivery = runLifecycleKernelCli(['complete', '--receipt-root', rootDir, '--report', JSON.stringify(report2)]);
-    expect(JSON.parse(noDelivery.stdout)).toMatchObject({ action: 'continue_same_dispatch', missing_evidence: ['external_compute'] });
+    expect(JSON.parse(noDelivery.stdout)).toMatchObject({
+      action: 'continue_same_dispatch',
+      missing_evidence: ['external_compute'],
+      diagnostics: expect.arrayContaining([
+        expect.stringContaining('result.external_compute.artifact_delivery must be a structured delivery object from deliver-artifacts.py'),
+      ]),
+    });
     const delivered = { ...checked, artifact_delivery: { outcome: 'delivered', project_root: '/project',
       verified_files: 1, provenance: 'Job 42 produced results/output.tsv in fresh job scratch at the delivered revision.' } };
     report2.result.external_compute = [delivered, { ...delivered, job_id: '43', artifact_delivery: {

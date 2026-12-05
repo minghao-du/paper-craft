@@ -32,6 +32,7 @@ export {
 export {
   assertCanFinish,
   inspectDelivery,
+  evaluateWorkEvidence,
   missingWorkEvidence,
   missingFinalizationEvidence,
   evaluateDeliveryFacts,
@@ -39,3 +40,4 @@ export {
   assertStageSkipAllowed,
   deriveCleanupCandidates,
 } from "./evidence-and-completion.js";
+export type { WorkEvidenceEvaluation } from "./evidence-and-completion.js";

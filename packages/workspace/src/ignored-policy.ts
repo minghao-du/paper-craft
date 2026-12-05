@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DEFAULT_CLEANABLE_IGNORED,
   loadWorkspaceConfig,
   normalizeRelativePathList,
   resolvePreservePaths,
@@ -10,33 +11,7 @@ import {
 import { isParentDir, resolvePath } from './git.js';
 import { type SharedPathStatus, WorkspaceError } from './types.js';
 
-/**
- * Default regenerable runtime/tool cache, OS metadata, and disposable worktree
- * `_ignore` patterns safe to remove during verified worktree cleanup.
- */
-export const DEFAULT_CLEANABLE_IGNORED: readonly string[] = [
-  '.pytest_cache',
-  '__pycache__',
-  '*.pyc',
-  '*.pyo',
-  '.ruff_cache',
-  '.mypy_cache',
-  '.snakemake',
-  '.coverage',
-  '.coverage.*',
-  '.hypothesis',
-  '.nox',
-  '.tox',
-  '.tsbuildinfo',
-  '*.tsbuildinfo',
-  '.eslintcache',
-  '.vite',
-  '.turbo',
-  'coverage',
-  'node_modules',
-  '.DS_Store',
-  '_ignore',
-];
+export { DEFAULT_CLEANABLE_IGNORED };
 
 export interface IgnoredCleanupPolicy {
   sharedPaths: string[];

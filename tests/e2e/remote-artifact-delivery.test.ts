@@ -57,3 +57,72 @@ it('publishes job scratch without Git and holds unknown, stale and conflicting r
     fixture.cleanup();
   }
 });
+
+it('supports stdin declarations and disposable glob patterns while still blocking overlaps and unclassified files', () => {
+  const fixture = createTestDir();
+  try {
+    const project = path.join(fixture.dir, 'remote-project');
+    const scratch = path.join(fixture.dir, 'job-43');
+    fs.mkdirSync(project, { recursive: true });
+    fs.mkdirSync(path.join(scratch, 'results', '__pycache__'), { recursive: true });
+    fs.mkdirSync(path.join(scratch, '_ignore'), { recursive: true });
+    fs.mkdirSync(path.join(scratch, 'local'), { recursive: true });
+
+    fs.writeFileSync(path.join(scratch, 'results', 'table.tsv'), 'col1\tcol2\n1\t2\n');
+    fs.writeFileSync(path.join(scratch, 'results', '__pycache__', 'helper.cpython-312.pyc'), 'pyc');
+    fs.writeFileSync(path.join(scratch, '.coverage.worker1'), 'cov');
+    fs.writeFileSync(path.join(scratch, '_ignore', 'scratch.tmp'), 'tmp');
+    fs.writeFileSync(path.join(scratch, 'local', 'debug.tmp'), 'local-tmp');
+    fs.writeFileSync(path.join(scratch, 'run.slurm'), '#!/bin/bash\n');
+
+    const runStdin = (payload: Record<string, unknown>) => {
+      const result = spawnSync('python3', [
+        path.join(REPO_ROOT, 'skills/pc-workspace/scripts/deliver-artifacts.py'),
+        '--scratch', scratch, '--project', project, '--declaration', '-',
+      ], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 5_000 });
+      if (result.error) throw result.error;
+      return { status: result.status, body: JSON.parse(result.stdout) };
+    };
+
+    const baseDisposable = ['__pycache__', '*.pyc', '.coverage.*', '_ignore', 'local/*.tmp', '*.slurm'];
+
+    // Overlapping disposable glob and required file must block.
+    const overlap = runStdin({
+      outputs: ['results'],
+      required: ['results/out.pyc'],
+      disposable: baseDisposable,
+    });
+    expect(overlap.status).toBe(1);
+    expect(overlap.body).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('Overlapping') });
+
+    // Unclassified file inside a directory matching only a disposable glob prefix must block.
+    const unclassifiedNested = path.join(scratch, 'local', 'keep.txt');
+    fs.writeFileSync(unclassifiedNested, 'unexpected');
+    const blockedNested = runStdin({
+      outputs: ['results'],
+      required: ['results/table.tsv'],
+      disposable: baseDisposable,
+    });
+    expect(blockedNested.status).toBe(1);
+    expect(blockedNested.body).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('local/keep.txt') });
+    fs.unlinkSync(unclassifiedNested);
+
+    // Valid stdin delivery skips disposable globs/segments (including inside outputs) and delivers required files.
+    const delivered = runStdin({
+      outputs: ['results'],
+      required: ['results/table.tsv'],
+      disposable: baseDisposable,
+    });
+    expect(delivered.status).toBe(0);
+    expect(delivered.body).toEqual({
+      outcome: 'delivered',
+      project_root: fs.realpathSync(project),
+      verified_files: 1,
+      checked_artifacts: [path.join(fs.realpathSync(project), 'results', 'table.tsv')],
+    });
+    expect(fs.existsSync(path.join(project, 'results', '__pycache__'))).toBe(false);
+    expect(fs.existsSync(path.join(project, 'run.slurm'))).toBe(false);
+  } finally {
+    fixture.cleanup();
+  }
+});

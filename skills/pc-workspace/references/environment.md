@@ -50,18 +50,19 @@ via `pc-workspace` and route missing mappings through `/pc-config` for review an
 ### Worker delivery
 
 Before launch, identify the task's required files or output sets and the subset requested locally.
-Use an empty, task-owned output directory on the execution host. Keep inputs and the project
-environment outside that directory. The final destination is the same relative path in the host's
-persistent project root (the configured Remote workspace on HPC). Concurrent tasks publish to
-that destination after producing their own outputs. An existing destination alone cannot satisfy
-this task's acceptance criteria.
+Use an empty, task-owned output directory on the execution host, keeping inputs, environments, and
+control scripts outside it.
 
-For HPC work, follow [remote artifact delivery](remote-delivery.md) using the configured platform
-skill. For local work, verify each required output against the producing task before delivery.
-Apply the same publication procedure for early handoff from a local output directory; workspace
-cleanup also preserves remaining configured worktree files. Record absolute local or host-qualified
-remote destinations in `artifact_locations`, together with the job/revision, checks, and any
-approved reuse evidence. A missing result, conflict, or failed transfer keeps delivery incomplete.
+- **HPC / remote work:** Follow [remote artifact delivery](remote-delivery.md) (the canonical spec
+  for scratch isolation, `artifact-policy` + `deliver-artifacts.py`, and `ArtifactDeliveryReceipt`)
+  using the configured platform skill.
+- **Local work:** Verify each required output against the producing task before delivery, and
+  publish to the same relative path in the primary checkout using the same physical verification
+  rules; workspace cleanup also preserves remaining configured worktree files.
+
+Record absolute local or host-qualified remote destinations in `artifact_locations`, together with
+the job/revision, checks, and any approved reuse evidence. A missing result, conflict, or failed
+transfer keeps delivery incomplete.
 
 ### Independent verification
 

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -27,6 +28,66 @@ def path_list(request, key):
     if not isinstance(values, list):
         raise ValueError(f"{key} must be a list of relative paths")
     return {relative(value) for value in values}
+
+
+def pattern_list(request, key):
+    values = request.get(key, [])
+    if not isinstance(values, list):
+        raise ValueError(f"{key} must be a list of relative patterns")
+    return [relative(value).as_posix() for value in values]
+
+
+def has_glob_chars(pattern):
+    return "*" in pattern or "?" in pattern
+
+
+def glob_to_regex(pattern):
+    parts = ["^"]
+    for ch in pattern:
+        if ch == "*":
+            parts.append(".*")
+        elif ch == "?":
+            parts.append(".")
+        else:
+            parts.append(re.escape(ch))
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def matches_pattern(rel, pattern):
+    norm = rel.as_posix()
+    if not norm or norm == ".":
+        return False
+    if "/" in pattern:
+        if not has_glob_chars(pattern):
+            return norm == pattern or norm.startswith(f"{pattern}/")
+        return bool(glob_to_regex(pattern).match(norm))
+    segments = rel.parts
+    if not has_glob_chars(pattern):
+        return pattern in segments
+    regex = glob_to_regex(pattern)
+    return any(bool(regex.match(seg)) for seg in segments)
+
+
+def is_disposable(rel, patterns):
+    return any(matches_pattern(rel, pattern) for pattern in patterns)
+
+
+def could_contain_disposable(rel, patterns):
+    for pattern in patterns:
+        if "/" not in pattern:
+            continue
+        if not has_glob_chars(pattern):
+            if rel in Path(pattern).parents:
+                return True
+            continue
+        pat_parts = pattern.split("/")
+        if len(rel.parts) < len(pat_parts) and all(
+            bool(glob_to_regex(pat_part).match(rel_part))
+            for pat_part, rel_part in zip(pat_parts, rel.parts)
+        ):
+            return True
+    return False
 
 
 def covered(path, roots):
@@ -99,15 +160,24 @@ def deliver(scratch, project, request):
         raise ValueError("Declare the required outputs before execution")
     outputs = path_list(request, "outputs")
     required = path_list(request, "required")
-    disposable = path_list(request, "disposable")
+    disposable = pattern_list(request, "disposable")
     reuse = request.get("reuse", {})
     if not isinstance(reuse, dict):
         raise ValueError("reuse must map relative files to previously verified SHA-256 digests")
     reused = {relative(name): expected for name, expected in reuse.items()}
     durable = outputs | set(reused)
-    for root in disposable:
-        if covered(root, durable) or any(root in entry.parents for entry in durable):
-            raise ValueError(f"Overlapping output and disposable declarations: {root}")
+    for pattern in disposable:
+        if not has_glob_chars(pattern):
+            root = Path(pattern)
+            if covered(root, durable) or any(root in entry.parents for entry in durable):
+                raise ValueError(f"Overlapping output and disposable declarations: {pattern}")
+        else:
+            if any(matches_pattern(entry, pattern) for entry in durable | required):
+                raise ValueError(f"Overlapping output and disposable declarations: {pattern}")
+            if "/" in pattern and any(
+                pattern.startswith(f"{entry.as_posix()}/") for entry in durable
+            ):
+                raise ValueError(f"Overlapping output and disposable declarations: {pattern}")
 
     files = []
     folders = []
@@ -117,13 +187,16 @@ def deliver(scratch, project, request):
             rel = item.relative_to(scratch)
             if any(part.casefold() == ".git" for part in rel.parts):
                 raise ValueError(f"Unexpected Git metadata in job scratch: {rel}")
-            if covered(rel, disposable):
+            if is_disposable(rel, disposable):
                 continue
             mode = item.lstat().st_mode
             if stat.S_ISDIR(mode) and covered(rel, outputs):
                 folders.append(rel)
                 inspect(item)
-            elif stat.S_ISDIR(mode) and any(rel in root.parents for root in outputs | disposable):
+            elif stat.S_ISDIR(mode) and (
+                any(rel in root.parents for root in outputs)
+                or could_contain_disposable(rel, disposable)
+            ):
                 inspect(item)
             elif stat.S_ISREG(mode) and covered(rel, outputs):
                 files.append(rel)
@@ -168,11 +241,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--project", type=Path, required=True)
-    parser.add_argument("--declaration", type=Path, required=True)
+    parser.add_argument("--declaration", type=str, required=True)
     args = parser.parse_args()
     try:
+        raw_declaration = (
+            sys.stdin.read()
+            if args.declaration == "-"
+            else Path(args.declaration).read_text(encoding="utf-8")
+        )
         result = deliver(args.scratch.resolve(strict=True), args.project.resolve(strict=True),
-                         json.loads(args.declaration.read_text(encoding="utf-8")))
+                         json.loads(raw_declaration))
     except (ValueError, OSError, RecursionError, subprocess.CalledProcessError) as exc:
         message = str(exc).encode("utf-8", errors="replace")[:2048].decode("utf-8", errors="ignore")
         print(json.dumps({"outcome": "blocked", "reason": message}, ensure_ascii=True))

@@ -28,9 +28,43 @@ export const DEFAULT_REPLANS_MAX = 2;
 
 export const DEFAULT_PRESERVE_PATHS = ['processed', 'results', 'logs', 'research-state'] as const;
 
+/**
+ * Default regenerable runtime/tool cache, OS metadata, and disposable worktree
+ * `_ignore` patterns safe to remove during verified worktree cleanup and
+ * excluded from remote scratch delivery.
+ */
+export const DEFAULT_CLEANABLE_IGNORED: readonly string[] = [
+  '.pytest_cache',
+  '__pycache__',
+  '*.pyc',
+  '*.pyo',
+  '.ruff_cache',
+  '.mypy_cache',
+  '.snakemake',
+  '.coverage',
+  '.coverage.*',
+  '.hypothesis',
+  '.nox',
+  '.tox',
+  '.tsbuildinfo',
+  '*.tsbuildinfo',
+  '.eslintcache',
+  '.vite',
+  '.turbo',
+  'coverage',
+  'node_modules',
+  '.DS_Store',
+  '_ignore',
+];
+
 /** Project-specific non-Git outputs extend the standard durable roots. */
 export function resolvePreservePaths(additional: readonly string[]): string[] {
   return [...new Set([...DEFAULT_PRESERVE_PATHS, ...additional])];
+}
+
+/** Project-specific cleanable ignored patterns extend the standard regenerable cache defaults. */
+export function resolveCleanableIgnored(additional: readonly string[]): string[] {
+  return [...new Set([...DEFAULT_CLEANABLE_IGNORED, ...additional])];
 }
 
 export type SharedPathHygieneErrorCode =

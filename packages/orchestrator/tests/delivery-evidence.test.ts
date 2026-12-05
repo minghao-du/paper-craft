@@ -3,6 +3,8 @@ import {
   applyDeliveryDecision,
   assertCanFinish,
   calculateDeliveryDispatch,
+  evaluateDeliveryFacts,
+  evaluateWorkEvidence,
   inspectDelivery,
   WorkflowIntegrityError,
 } from "../src/workflow-policy/index.js";
@@ -1798,5 +1800,151 @@ it("settles no-change child rework in an unfinished sequence and accepts a norma
         { issue_id: "2", landed: true, land_dispatch_id: "d2" },
       ],
     },
+  });
+});
+
+describe("external_compute durable delivery & work evidence diagnostics", () => {
+  const workStage = workflow.stages[0];
+  const baseWorkResult = {
+    outcome: "implemented",
+    commit: "a".repeat(40),
+    quality_gates: "passed",
+    self_review: "completed",
+  };
+
+  it("rejects string artifact_delivery with field-path diagnostic", () => {
+    const evalRes = evaluateWorkEvidence(workStage, {
+      execution_status: "succeeded",
+      result: {
+        ...baseWorkResult,
+        external_compute: [
+          {
+            job_id: "42",
+            status: "completed",
+            exit_code: "0:0",
+            artifact_delivery: "retained_on_hpc",
+          },
+        ],
+      },
+    });
+    expect(evalRes.missing).toEqual(["external_compute"]);
+    expect(evalRes.diagnostics).toContain(
+      "result.external_compute[0].artifact_delivery must be a structured delivery object from deliver-artifacts.py (got string)",
+    );
+  });
+
+  it("accepts deliver-artifacts.py verbatim artifact_delivery with job-level provenance and nested checked_artifacts", () => {
+    const evalRes = evaluateWorkEvidence(workStage, {
+      execution_status: "succeeded",
+      result: {
+        ...baseWorkResult,
+        external_compute: [
+          {
+            job_id: "42",
+            status: "completed",
+            exit_code: 0,
+            provenance: "Produced fresh output in job scratch and delivered via deliver-artifacts.py.",
+            artifact_delivery: {
+              outcome: "delivered",
+              project_root: "/project",
+              verified_files: 1,
+              checked_artifacts: ["/project/results/output.tsv"],
+            },
+          },
+        ],
+      },
+    });
+    expect(evalRes).toEqual({ missing: [], diagnostics: [] });
+  });
+
+  it("rejects checked_artifacts outside project_root (e.g. scratch) and mismatched duplicate sets", () => {
+    const scratchRes = evaluateWorkEvidence(workStage, {
+      execution_status: "succeeded",
+      result: {
+        ...baseWorkResult,
+        external_compute: [
+          {
+            job_id: "42",
+            status: "completed",
+            exit_code: 0,
+            provenance: "Fresh run",
+            artifact_delivery: {
+              outcome: "delivered",
+              project_root: "/project",
+              verified_files: 1,
+              checked_artifacts: ["/scratch/job42/output.tsv"],
+            },
+          },
+        ],
+      },
+    });
+    expect(scratchRes.missing).toEqual(["external_compute"]);
+    expect(scratchRes.diagnostics).toContain(
+      "result.external_compute[0].artifact_delivery.checked_artifacts[0] must be a durable path under project_root '/project' (got \"/scratch/job42/output.tsv\")",
+    );
+
+    const mismatchRes = evaluateWorkEvidence(workStage, {
+      execution_status: "succeeded",
+      result: {
+        ...baseWorkResult,
+        external_compute: {
+          job_id: "42",
+          status: "completed",
+          exit_code: 0,
+          provenance: "Fresh run",
+          checked_artifacts: ["/project/results/a.tsv"],
+          artifact_delivery: {
+            outcome: "delivered",
+            project_root: "/project",
+            verified_files: 1,
+            checked_artifacts: ["/project/results/b.tsv"],
+          },
+        },
+      },
+    });
+    expect(mismatchRes.missing).toEqual(["external_compute"]);
+    expect(mismatchRes.diagnostics).toContain(
+      "result.external_compute.checked_artifacts and result.external_compute.artifact_delivery.checked_artifacts must contain identical path sets",
+    );
+  });
+
+  it("sets DeliveryFacts.artifacts_delivered when external_compute has verified artifact_delivery without artifact_locations", () => {
+    const facts = evaluateDeliveryFacts({
+      workflow,
+      deliveryState: defaultDeliveryState(),
+      completedStages: [
+        {
+          dispatch_id: "w1",
+          stage: "stage_2_work",
+          issue_id: "1",
+          execution_status: "succeeded",
+          result: {
+            ...baseWorkResult,
+            external_compute: [
+              {
+                job_id: "42",
+                status: "completed",
+                exit_code: 0,
+                provenance: "Delivered via deliver-artifacts.py",
+                artifact_delivery: {
+                  outcome: "delivered",
+                  project_root: "/project",
+                  verified_files: 2,
+                  checked_artifacts: [
+                    "/project/results/a.tsv",
+                    "/project/results/b.tsv",
+                  ],
+                },
+              },
+            ],
+          },
+          receipt_path: "/r/w1.md",
+          delivery_attempt: 1,
+          step_index: 1,
+        },
+      ],
+    });
+    expect(facts.external_compute_used).toBe(true);
+    expect(facts.artifacts_delivered).toBe(true);
   });
 });

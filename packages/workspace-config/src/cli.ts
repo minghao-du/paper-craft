@@ -10,6 +10,7 @@ import {
 import {
   findPrimaryCheckout,
   loadWorkspaceConfig,
+  resolveCleanableIgnored,
   resolveWorkspaceConfig,
   validateWorkspaceConfig,
   type SavedWorkspaceConfig,
@@ -331,7 +332,17 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     case 'artifact-policy': {
       try {
         const config = resolveWorkspaceConfig({ repoDir });
-        console.log(JSON.stringify({ outputs: config.preserve_paths, required: [] }, null, 2));
+        console.log(
+          JSON.stringify(
+            {
+              outputs: config.preserve_paths,
+              required: [],
+              disposable: resolveCleanableIgnored(config.cleanable_ignored),
+            },
+            null,
+            2,
+          ),
+        );
         return 0;
       } catch (err) {
         process.stderr.write(`Error: ${errorMessage(err)}\n`);
