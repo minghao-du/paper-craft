@@ -90,6 +90,8 @@ Keep the authored-file changes consistent with **Files to modify**, and distingu
 
 从对话、PR、focus file 及其所依赖的材料提取每项决定、约束、偏好、被排除的方案及理由、假设和待决问题。逐项核对哪些来源细节会改变实现或验收，将其具体内容分配到 [issue brief](../lib/issue-brief.md) 的对应正文章节；对超出范围的台账条目用一句话说明原因。
 
+Apply the [decision rationale](../lib/issue-brief.md#decision-rationale) to choices inherited from the source and choices introduced while drafting. Check commands, configurations, defaults, and acceptance gates for decisions the discussion left implicit. Carry each choice, its reason, and its evidence into the issue body. Route missing grounds that could change design or acceptance to the Decision Board.
+
 Collect open questions and unconfirmed assumptions that would change the design or acceptance into one Decision Board with a recommended answer for each. Ask the user before Step 4 and record the answers as **Decisions**; when the caller is another skill or agent, write a pending draft in Step 4 and return the board to the caller. Keep reversible or empirical assumptions in **Assumptions**.
 
 **Completion criterion**: Every ledger entry has a section or an irrelevance reason, and every design-changing question has an answer or keeps the draft pending.

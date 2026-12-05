@@ -4,6 +4,14 @@
 
 把影响实现或验收的来源内容写入对应章节。例如，若任务要求沿用父 issue 的去重规则，正文须给出判重字段、冲突处理方式和可核对的预期结果。已选定的方法、参数或命令写明其适用条件；留给实现者的选择写入 **Implementer latitude**。
 
+## Decision rationale
+
+Explain why each settled choice fits the task. For a method, identify the requirement it satisfies. Prefer the simplest established method that meets the requirements. For a specialized choice, name the closest common method and the specific requirement it cannot meet.
+
+Treat a number as a design choice whenever the design selects or inherits it and another plausible value could change implementation, interpretation, or acceptance. This includes consequential defaults even when omitted from the command. For each such value, explain why that magnitude fits this application. Check the available prior studies for direct precedent and cite the passage that supports the specific choice. A single passage and rationale can cover several choices when the mapping is explicit.
+
+If the examined literature gives no direct precedent, say so and give a checkable basis, such as a derivation from measurements or a documented constraint. A software default establishes what the tool does. Its suitability still needs a reason. For a Bayesian prior, for example, a paper may justify the distribution family while separate evidence determines its center and scale. Keep a choice open when its basis is missing.
+
 ## Sections
 
 Write an imperative H1 title, an opening paragraph starting with `🤖 **Goal.**`, and the remaining sections as `##` headings in order. Keep every required section; write `None.` when it has no content so an empty section reads as checked rather than forgotten.
@@ -11,7 +19,7 @@ Write an imperative H1 title, an opening paragraph starting with `🤖 **Goal.**
 1. **Goal.** (required) — A plain-language paragraph of three to five sentences for a scientist who knows the field but not the project: what we will be able to do afterwards. Keep symbols, issue numbers, and project jargon in the technical body unless the opening cannot stand without them.
 2. **Motivation** (required) — Two or three sentences linking to the source: the PR by number, the conversation, or the focus file. Include quantitative results where relevant.
 3. **Problem / Root cause** (required) — The gap that remains.
-4. **Decisions** (required) — Each settled choice with its rationale. For every alternative actually raised and rejected, name it and the reason it lost, so the implementer does not re-propose it.
+4. **Decisions** (required) — Each settled choice with its [decision rationale](#decision-rationale), stated in the body. For every alternative actually raised and rejected, name it and the reason it lost, so the implementer does not re-propose it.
 5. **Constraints & preferences** (required) — How the in-scope work must be done: tools, naming, conventions, and methods the user ruled out. Work excluded from the issue belongs in **Out of scope** instead.
 6. **Proposed implementation** (required) — Numbered phases with explicit gates when complex. Name exact file paths and function names. Add a **File structure** subsection when the work changes a Snakemake workflow.
 7. **Files to modify** (required) — Bullets with the intended change to each file.
@@ -35,7 +43,7 @@ Write an imperative H1 title, an opening paragraph starting with `🤖 **Goal.**
 - **Show the change site.** Quote the exact line or signature being changed, not its enclosing function.
 - **Write the final state.** Describe the finished artifact in the present tense, with no "Update:" notes or history. When the story changes, rewrite the body.
 - **Keep labels true.** After changing a section, re-read its heading and the title against the new content.
-- **Bind every number.** State the population, unit, and producing command in the same sentence, and re-derive numbers taken from a subagent or an earlier design round before citing them.
+- **Ground reported quantities.** Give the source of observed counts and measurements, including population, units, and producing command where applicable. Re-derive reported results taken from a subagent or an earlier design round before citing them.
 - **One line per paragraph.** Write each paragraph and bullet as a single line; newlines mark only structural breaks.
 
 ## Local reference index

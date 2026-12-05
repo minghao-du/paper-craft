@@ -29,7 +29,7 @@ Read the target file. If the file does not exist or cannot be read, fail fast wi
 
 让独立审查子代理分两步审查，始终不提供起草对话或台账。
 
-1. 首次只传去掉 `## Reference` 的草稿正文。子代理先不打开链接或其他文件，按 [issue brief](../lib/issue-brief.md) 的冷启动标准，仅凭正文复述实施和验收方案，返回影响实施或验收的具体缺口。正文明确授权实现者自行决定的事项属于实现自由度。
+1. 首次只传去掉 `## Reference` 的草稿正文。子代理先不打开链接或其他文件，按 [issue brief](../lib/issue-brief.md) 的冷启动标准，仅凭正文复述实施和验收方案，并说明各项方法和数值选择为何适用。列出影响实施或验收的具体缺口，包括缺少理由的选择。正文明确授权实现者自行决定的事项属于实现自由度。
 2. 收到并保留首次结果后，再提供完整草稿和仓库根目录，执行下列事实核查。如核查发现来源中另有决定实现或验收的要求，也须核对正文是否写全。来源中找到的答案用于建议修订，正文补齐后方可关闭缺口。
 
 The subagent executes the following concrete investigations:
@@ -41,6 +41,7 @@ The subagent executes the following concrete investigations:
    - Run `gh issue list --state all --search "<keywords>" --limit 30` using 3–5 key terms from the draft. Flag open duplicates, overlapping parent/child scopes, or closed issues that already solved the deliverable.
    - Run `gh pr list --state open --limit 50` to check for open PRs touching the same components or files.
 4. **Cost & Complexity Arithmetic**: For any algorithmic complexity claims (e.g., $O(N \log N)$), memory bounds, or execution runtime claims, calculate concrete numbers for expected real-world input scales. Flag claims that fail basic arithmetic by >2x or encounter scaling cliffs.
+5. **Decision rationale**: Apply the [decision rationale](../lib/issue-brief.md#decision-rationale) to the full draft, including consequential defaults found in referenced configurations or tools. For each choice, check what the cited passage actually supports or trace the stated derivation. Flag missing grounds, citations that support only part of a claim, and specialized methods whose stated requirement the common method already meets.
 
 The subagent returns a consolidated fact-check report citing exact file paths, lines, and commands executed.
 
