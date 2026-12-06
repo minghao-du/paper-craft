@@ -231,11 +231,8 @@ export interface ResolveOptions {
   next_stage?: string | null;
   plan_dispatch_id?: string;
   no_change_dispatch_id?: string;
-  current_issue?: string | number | null;
-  mark_landed?: string | number | null;
-  /** Dispatch id of the completed pc-pr-land record that proves mark_landed. */
+  /** Dispatch id of the completed pc-pr-land record to settle delivery. */
   landing_dispatch_id?: string | null;
-  complete_sequence?: boolean;
   skip_stages?: string[];
   hooks?: ResolveFinishHooks;
 }

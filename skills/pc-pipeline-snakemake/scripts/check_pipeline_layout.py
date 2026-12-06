@@ -36,7 +36,7 @@ FORBIDDEN_SMOKE_SUFFIXES = (
     ".npy",
     ".npz",
 )
-IGNORED_WALK_DIRS = {".git", ".snakemake", ".venv", "_ignore", "__pycache__", ".pytest_cache"}
+IGNORED_WALK_DIRS = {".git", ".snakemake", ".venv", "_ignore", "scratch", "experiments", "__pycache__", ".pytest_cache"}
 IGNORED_PLANE_ENTRIES = {"AGENTS.md", "__pycache__", ".pytest_cache"}
 ALLOWED_ROOT_DIR_KEYS = {
     "processed_dir": "processed",
@@ -184,7 +184,7 @@ def _check_slurm_profiles(repo_dir: Path, errors: list[Finding]) -> None:
 def _check_sbatch_scripts(repo_dir: Path, errors: list[Finding]) -> None:
     allowed_sbatch = "config/profiles/slurm/controller.sbatch"
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = sorted(d for d in dirs if d not in {".git", ".snakemake", ".venv", "_ignore"})
+        dirs[:] = sorted(d for d in dirs if d not in IGNORED_WALK_DIRS)
         for fname in sorted(files):
             if fname.lower().endswith(".sbatch"):
                 fpath = Path(root) / fname

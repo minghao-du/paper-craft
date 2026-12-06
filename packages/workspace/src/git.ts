@@ -306,6 +306,9 @@ export function removeWorktree(
   worktreePath: string,
   options?: { force?: boolean },
 ): void {
+  if (fs.lstatSync(path.join(worktreePath, '_ignore'), { throwIfNoEntry: false })) {
+    throw new WorkspaceError('WORKTREE_CONFLICT', 'Worktree contains the user-private _ignore path');
+  }
   const args = ['worktree', 'remove'];
   if (options?.force) args.push('--force');
   args.push(worktreePath);

@@ -311,7 +311,7 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
         } as unknown as Parameters<typeof resolveDecision>[0]),
       ).toThrow(/Resolve option 'child_issues' has been removed/);
 
-      // Forbidden combinations with plan_dispatch_id
+      // Removed legacy options rejected even when combined with plan_dispatch_id
       expect(() =>
         resolveDecision({
           receipt_root: env.dir,
@@ -320,8 +320,8 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
           plan_dispatch_id: "disp-1",
           next_stage: "stage_2_work",
           current_issue: "801",
-        }),
-      ).toThrow(/Field 'current_issue' cannot be combined with 'plan_dispatch_id'/);
+        } as unknown as Parameters<typeof resolveDecision>[0]),
+      ).toThrow(/Resolve option 'current_issue' has been removed/);
 
       expect(() =>
         resolveDecision({
@@ -331,8 +331,8 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
           plan_dispatch_id: "disp-1",
           next_stage: "stage_2_work",
           mark_landed: "801",
-        }),
-      ).toThrow(/Field 'mark_landed' cannot be combined with 'plan_dispatch_id'/);
+        } as unknown as Parameters<typeof resolveDecision>[0]),
+      ).toThrow(/Resolve option 'mark_landed' has been removed/);
 
       expect(() =>
         resolveDecision({
@@ -342,8 +342,19 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
           plan_dispatch_id: "disp-1",
           next_stage: "stage_2_work",
           complete_sequence: false,
+        } as unknown as Parameters<typeof resolveDecision>[0]),
+      ).toThrow(/Resolve option 'complete_sequence' has been removed/);
+
+      expect(() =>
+        resolveDecision({
+          receipt_root: env.dir,
+          decision: "continue",
+          reason: "Mixed with landing_dispatch_id",
+          plan_dispatch_id: "disp-1",
+          next_stage: "stage_2_work",
+          landing_dispatch_id: "land-1",
         }),
-      ).toThrow(/Field 'complete_sequence' cannot be combined with 'plan_dispatch_id'/);
+      ).toThrow(/mutually exclusive/);
 
       expect(() =>
         resolveDecision({

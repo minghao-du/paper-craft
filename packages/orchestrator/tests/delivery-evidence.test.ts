@@ -128,7 +128,7 @@ function defaultDeliveryState(
 function params(
   overState: Partial<DeliveryState> = {},
   decisionOver: Partial<
-    Extract<DeliveryDecision, { kind: "update_delivery" }>
+    Extract<DeliveryDecision, { kind: "accept_delivery" }>
   > = {},
   record: Partial<CompletionRecordView> = {},
 ): ApplyDeliveryDecisionParams {
@@ -137,8 +137,9 @@ function params(
     workflow,
     deliveryState,
     decision: {
-      kind: "update_delivery",
-      landing: { issueId: "1", dispatchId: "d1" },
+      kind: "accept_delivery",
+      mode: "landed",
+      dispatchId: "d1",
       ...decisionOver,
     },
     completedStages: [{ ...landed, ...record }],
@@ -146,66 +147,46 @@ function params(
 }
 
 describe("delivery landing evidence", () => {
-  it("lands with the evidence record's receipt and is idempotent", () => {
+  it("lands with the evidence record's receipt and advances cursor to next item", () => {
     const first = applyDeliveryDecision(params());
     const item = first.nextDeliveryState.sequence!.items[0];
     expect(item.landed).toBe(true);
     expect(item.land_receipt_path).toBe("/r/d1.json");
-    const again = applyDeliveryDecision({
-      workflow,
-      deliveryState: first.nextDeliveryState,
-      decision: {
-        kind: "update_delivery",
-        landing: { issueId: "1", dispatchId: "d1" },
-      },
-      completedStages: [landed],
-    });
-    expect(again.nextDeliveryState.sequence!.items[0].land_receipt_path).toBe(
-      "/r/d1.json",
-    );
+    expect(first.nextDeliveryState.currentIssueId).toBe("2");
+    expect(first.nextDeliveryState.sequence!.current_index).toBe(1);
+    expect(first.nextDeliveryState.sequence!.completed).toBe(false);
+    expect(first.nextStage).toBe("stage_2_work");
   });
 
   it.each([
-    ["missing dispatch id", { landing: { issueId: "1", dispatchId: "" } }, {}],
-    ["unknown dispatch", { landing: { issueId: "1", dispatchId: "nope" } }, {}],
-    [
-      "other issue",
-      { landing: { issueId: "1", dispatchId: "d1" } },
-      { issue_id: "2" },
-    ],
+    ["missing dispatch id", { dispatchId: "" }, {}],
+    ["unknown dispatch", { dispatchId: "nope" }, {}],
+    ["other issue", { dispatchId: "d1" }, { issue_id: "2" }],
     [
       "legacy record without issue_id",
-      { landing: { issueId: "1", dispatchId: "d1" } },
+      { dispatchId: "d1" },
       { issue_id: undefined },
     ],
-    [
-      "non-landing stage",
-      { landing: { issueId: "1", dispatchId: "d1" } },
-      { stage: "stage_2_work" },
-    ],
+    ["non-landing stage", { dispatchId: "d1" }, { stage: "stage_2_work" }],
     [
       "failed execution",
-      { landing: { issueId: "1", dispatchId: "d1" } },
+      { dispatchId: "d1" },
       { execution_status: "failed" },
     ],
     [
       "rework outcome",
-      { landing: { issueId: "1", dispatchId: "d1" } },
+      { dispatchId: "d1" },
       { result: { outcome: "rework_needed", merged: false } },
     ],
     [
       "unmerged",
-      { landing: { issueId: "1", dispatchId: "d1" } },
+      { dispatchId: "d1" },
       { result: { outcome: "landed", merged: false } },
     ],
-    [
-      "unknown issue",
-      { landing: { issueId: "9", dispatchId: "d1" } },
-      { issue_id: "9" },
-    ],
+    ["unknown issue", { dispatchId: "d1" }, { issue_id: "9" }],
     [
       "missing delivery attempt (F16)",
-      { landing: { issueId: "1", dispatchId: "d1" } },
+      { dispatchId: "d1" },
       { delivery_attempt: undefined },
     ],
   ])("rejects %s without mutating state", (_n, decOver, record) => {
@@ -217,13 +198,22 @@ describe("delivery landing evidence", () => {
 
   it("rejects different evidence for an already-landed issue in same attempt", () => {
     const first = applyDeliveryDecision(params());
+    const rewound: DeliveryState = {
+      ...first.nextDeliveryState,
+      currentIssueId: "1",
+      sequence: {
+        ...first.nextDeliveryState.sequence!,
+        current_index: 0,
+      },
+    };
     expect(() =>
       applyDeliveryDecision({
         workflow,
-        deliveryState: first.nextDeliveryState,
+        deliveryState: rewound,
         decision: {
-          kind: "update_delivery",
-          landing: { issueId: "1", dispatchId: "d2" },
+          kind: "accept_delivery",
+          mode: "landed",
+          dispatchId: "d2",
         },
         completedStages: [
           landed,
@@ -264,8 +254,9 @@ describe("delivery landing evidence", () => {
         workflow,
         deliveryState: reworkDispatch.nextDeliveryState,
         decision: {
-          kind: "update_delivery",
-          landing: { issueId: "1", dispatchId: "d1" },
+          kind: "accept_delivery",
+          mode: "landed",
+          dispatchId: "d1",
         },
         completedStages: [
           { ...landed, dispatch_id: "d1", delivery_attempt: 1 },
@@ -278,8 +269,9 @@ describe("delivery landing evidence", () => {
       workflow,
       deliveryState: reworkDispatch.nextDeliveryState,
       decision: {
-        kind: "update_delivery",
-        landing: { issueId: "1", dispatchId: "d2" },
+        kind: "accept_delivery",
+        mode: "landed",
+        dispatchId: "d2",
       },
       completedStages: [
         {
@@ -301,45 +293,19 @@ describe("delivery landing evidence", () => {
     ).toBeNull();
   });
 
-  it("completes only when every item landed; completion is idempotent", () => {
+  it("completes automatically when the final item lands", () => {
     const partial = applyDeliveryDecision(params());
-    expect(() =>
-      applyDeliveryDecision({
-        workflow,
-        deliveryState: partial.nextDeliveryState,
-        decision: {
-          kind: "update_delivery",
-          completeSequence: true,
-        },
-        completedStages: [landed],
-      }),
-    ).toThrow(/2/);
-
-    const second = applyDeliveryDecision({
-      workflow,
-      deliveryState: partial.nextDeliveryState,
-      decision: {
-        kind: "update_delivery",
-        landing: { issueId: "2", dispatchId: "d2" },
-      },
-      completedStages: [
-        landed,
-        {
-          ...landed,
-          dispatch_id: "d2",
-          issue_id: "2",
-          receipt_path: "/r/d2.json",
-          delivery_attempt: 1,
-        },
-      ],
-    });
+    expect(partial.nextDeliveryState.sequence!.completed).toBe(false);
+    expect(partial.nextDeliveryState.currentIssueId).toBe("2");
 
     const done = applyDeliveryDecision({
       workflow,
-      deliveryState: second.nextDeliveryState,
+      deliveryState: partial.nextDeliveryState,
       decision: {
-        kind: "update_delivery",
-        completeSequence: true,
+        kind: "accept_delivery",
+        mode: "landed",
+        dispatchId: "d2",
+        nextStage: "issue_verify",
       },
       completedStages: [
         landed,
@@ -1134,13 +1100,13 @@ describe("F07: root budget contamination prevention", () => {
       sequence: seq,
     };
 
-    // Switch current issue to "1"
+    // Route stage on child "1"
     const result = applyDeliveryDecision({
       workflow,
       deliveryState: state,
       decision: {
-        kind: "update_delivery",
-        currentIssueId: "1",
+        kind: "route_stage",
+        nextStage: "stage_2_work",
       },
       completedStages: [],
     });
@@ -1167,8 +1133,8 @@ describe("F07: root budget contamination prevention", () => {
   });
 });
 
-describe("F08: switching current issue cannot abandon active rework", () => {
-  it("rejects switching current issue away from active rework without landing it", () => {
+describe("F08: landing active rework advances cursor atomically", () => {
+  it("rejects settling a different issue while active rework is in progress, then advances when rework lands", () => {
     const seq = makeTestDeliverySequence(["1", "2"], 3);
     seq.active_rework_issue_id = "1";
 
@@ -1179,22 +1145,21 @@ describe("F08: switching current issue cannot abandon active rework", () => {
       sequence: seq,
     };
 
-    // Attempting to switch to issue "2" without landing issue "1" must be rejected
+    // Attempting to settle issue "2" while active rework is in progress for "1" must be rejected
     expect(() =>
       applyDeliveryDecision({
         workflow,
         deliveryState: state,
         decision: {
-          kind: "update_delivery",
-          currentIssueId: "2",
+          kind: "accept_delivery",
+          mode: "landed",
+          dispatchId: "d2",
         },
-        completedStages: [],
+        completedStages: [{ ...landed, dispatch_id: "d2", issue_id: "2" }],
       }),
-    ).toThrow(
-      /Cannot switch current issue to '2': active rework is in progress for issue '1'/,
-    );
+    ).toThrow(/active rework issue/);
 
-    // Atomically landing issue "1" AND switching to issue "2" succeeds
+    // Atomically landing issue "1" clears rework and advances cursor to issue "2"
     const landRecord: CompletionRecordView = {
       ...landed,
       dispatch_id: "d1",
@@ -1205,9 +1170,9 @@ describe("F08: switching current issue cannot abandon active rework", () => {
       workflow,
       deliveryState: state,
       decision: {
-        kind: "update_delivery",
-        landing: { issueId: "1", dispatchId: "d1" },
-        currentIssueId: "2",
+        kind: "accept_delivery",
+        mode: "landed",
+        dispatchId: "d1",
       },
       completedStages: [landRecord],
     });
@@ -1652,8 +1617,9 @@ describe("F16: reject landing record missing delivery_attempt", () => {
         workflow,
         deliveryState: state,
         decision: {
-          kind: "update_delivery",
-          landing: { issueId: "1", dispatchId: "d1" },
+          kind: "accept_delivery",
+          mode: "landed",
+          dispatchId: "d1",
         },
         completedStages: [missingAttemptRecord],
       }),
@@ -1685,15 +1651,32 @@ describe("F17: dangling accepted landing reference validation", () => {
       }),
     ).toThrow(WorkflowIntegrityError);
 
+    const seq2 = makeTestDeliverySequence(["1", "2"], 3);
+    seq2.items[0].landed = true;
+    seq2.items[0].land_dispatch_id = "d-dangling";
+    seq2.items[0].land_receipt_path = "/r/d-dangling.json";
+    seq2.current_index = 1;
+    const d2Record: CompletionRecordView = {
+      ...landed,
+      dispatch_id: "d2",
+      issue_id: "2",
+      receipt_path: "/r/d2.json",
+      delivery_attempt: 1,
+    };
     expect(() =>
       applyDeliveryDecision({
         workflow,
-        deliveryState: { ...state, sequence: { ...seq, completed: false } },
-        decision: {
-          kind: "update_delivery",
-          completeSequence: true,
+        deliveryState: {
+          ...state,
+          currentIssueId: "2",
+          sequence: seq2,
         },
-        completedStages: [],
+        decision: {
+          kind: "accept_delivery",
+          mode: "landed",
+          dispatchId: "d2",
+        },
+        completedStages: [d2Record],
       }),
     ).toThrow(WorkflowIntegrityError);
   });
@@ -1733,10 +1716,11 @@ describe("F18: invalid sequence cursor validation", () => {
         workflow,
         deliveryState: state,
         decision: {
-          kind: "update_delivery",
-          nextStage: "stage_2_work",
+          kind: "accept_delivery",
+          mode: "landed",
+          dispatchId: "d1",
         },
-        completedStages: [],
+        completedStages: [landed],
       }),
     ).toThrow(WorkflowIntegrityError);
   });
@@ -1763,8 +1747,9 @@ it("settles no-change child rework in an unfinished sequence and accepts a norma
     step_index: 3,
   };
   const decision: DeliveryDecision = {
-    kind: "accept_no_change",
-    workDispatchId: "w1",
+    kind: "accept_delivery",
+    mode: "no_change",
+    dispatchId: "w1",
     reason: "The clean worktree has an empty PR diff and the baseline passes child acceptance.",
   };
   expect(() => applyDeliveryDecision({
@@ -1784,9 +1769,9 @@ it("settles no-change child rework in an unfinished sequence and accepts a norma
   const advanced = applyDeliveryDecision({
     workflow, deliveryState: accepted.nextDeliveryState,
     decision: {
-      kind: "update_delivery",
-      landing: { issueId: "2", dispatchId: "d2" },
-      completeSequence: true,
+      kind: "accept_delivery",
+      mode: "landed",
+      dispatchId: "d2",
       nextStage: "issue_verify",
     },
     completedStages: [work, otherLanding],

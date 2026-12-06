@@ -7,7 +7,8 @@ export function migrateOutputDeletionRules<T extends Record<string, unknown>>(co
   if (!Array.isArray(existing)) return { draft: config, removedCleanupRules, addedCleanupRules: [] };
   const retained = existing.filter((entry: unknown) => {
     const { items } = normalizeRelativePathList([entry], 'cleanable_ignored', { allowGlobs: true });
-    if (DEFAULT_PRESERVE_PATHS.some(root => items[0] === root || items[0] === `${root}/*`)) {
+    if (items[0]?.split('/').includes('_ignore') ||
+        [...DEFAULT_PRESERVE_PATHS, 'scratch'].some(root => items[0] === root || items[0] === `${root}/*`)) {
       removedCleanupRules.push(String(entry));
       return false;
     }

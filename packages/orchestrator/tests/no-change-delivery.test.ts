@@ -95,6 +95,7 @@ it.each([
     const cli = runLifecycleKernelCli([
       "resolve", "--receipt-root", receipt_root, "--decision", "continue",
       "--no-change-dispatch-id", work.dispatch_id, "--reason", accept.reason,
+      ...(initialStage === "stage_3_verify" ? ["--next-stage", "stage_3_verify"] : []),
     ]);
     expect(cli.status, cli.stderr).toBe(0);
     const record = JSON.parse(cli.stdout);
@@ -147,8 +148,11 @@ it.each([
     expect(retry.attempt).toBe(3);
     expect(inspectState({ receipt_root, field: "delivery_sequence.items.0" })).not.toHaveProperty("no_change_evidence");
     settle(retry, { ...workResult, no_change_base: "c".repeat(40) });
-    expect(resolveDecision({ ...accept, no_change_dispatch_id: retry.dispatch_id }))
-      .toMatchObject({ next_stage: "stage_3_verify", no_change_base: "c".repeat(40) });
+    expect(resolveDecision({
+      ...accept,
+      no_change_dispatch_id: retry.dispatch_id,
+      next_stage: "stage_3_verify",
+    })).toMatchObject({ next_stage: "stage_3_verify", no_change_base: "c".repeat(40) });
     expect(() => resolveDecision({ receipt_root, decision: "finish", reason: "Finish" }))
       .toThrow(/repeat verification is required/);
 
@@ -206,8 +210,8 @@ it("routes a mixed delivery sequence from its final landing to the root audit", 
     settle(land, { outcome: "landed", merged: true, mergedCommit: "c".repeat(40) });
     const cli = runLifecycleKernelCli([
       "resolve", "--receipt-root", receipt_root, "--decision", "continue",
-      "--mark-landed", "102", "--landing-dispatch-id", land.dispatch_id,
-      "--complete-sequence", "--reason", "Both children have accepted delivery evidence.",
+      "--landing-dispatch-id", land.dispatch_id,
+      "--reason", "Both children have accepted delivery evidence.",
     ]);
     expect(cli.status, cli.stderr).toBe(0);
     expect(JSON.parse(cli.stdout)).toMatchObject({

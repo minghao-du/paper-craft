@@ -85,7 +85,7 @@ Issue 发布负责原样提交草稿，并在创建成功后归档。规划和�
 
 新的 `dispatch` 推导 `EnvironmentIntent`、准备/核验目标环境，并将输入信封、尝试次数与 `handed_off` 状态一并提交，授予技能一次在平台上启动 agent 的权限。调用方须串行执行同一次运行内的操作。每个 JSON 请求的 `request_id` 在同一次运行内唯一。`init --force` 仅用于替换尚无派发产物的未使用运行目录（含初始化阶段损坏的状态）；一旦已经派发过任务，新的运行必须使用新的 receipt root。显式指定 receipt root 的 `init` 直接基于已保存的快照与 `workflow_locator` 恢复，不再重新读取外部工作流文件或当前项目配置。内核在准许新工作前检查请求历史。重放原始请求内容会返回已有派发或其完成记录（即使后续派发已处于活动状态），且不会再次授予启动权限。内核拒绝使用同一 ID 提交不同内容。暂停会阻止授予新的启动权限，已有授权与完成记录仍然有效。`inspect` 在业务路由上保持只读观察语义，同时完成未结束的存储 pending commit 恢复并暴露 `gate_dispositions`。
 
-技能负责对外履行阶段输入与回执契约。辅助模块实现确定性操作，不选择下一个专业阶段；Orchestrator 通过 `complete` + `resolve` 显式作出该决策。`init` 严格负责创建或恢复运行，明确拒绝快捷计划输入。规划接受统一通过 `plan_dispatch_id` 进行路由。`run-operations` 负责请求身份、新鲜度校验与幂等重放（重放返回历史决策记录，不改变控制状态、不倒退阶段），`workflow-policy` 在内部校验依赖顺序并构造单根或拆分序列，相关辅助函数保持为内部实现不对外导出。更换实现时须保留生命周期操作语义、持久化 JSON 格式、中断恢复和回执校验行为。
+技能负责对外履行阶段输入与回执契约。辅助模块实现确定性操作，不选择下一个专业阶段；Orchestrator 通过 `complete` + `resolve` 显式作出该决策。`init` 严格负责创建或恢复运行，明确拒绝快捷计划输入。规划接受、PR 合并结算与无变更交付结算统一通过显式且互斥的派发 ID 锚点（`plan_dispatch_id`、`landing_dispatch_id`、`no_change_dispatch_id`）进行路由，不对外暴露命令式游标操作标志（`--mark-landed`、`--current-issue`、`--complete-sequence`）。`run-operations` 负责请求身份、新鲜度校验与幂等重放（重放返回历史决策记录，不改变控制状态、不倒退阶段），`workflow-policy` 在内部校验依赖顺序、构造单根或拆分序列（相关辅助函数保持为内部实现不对外导出），并独占交付序列游标不变量与阶段-游标一致性不变量。更换实现时须保留生命周期操作语义、持久化 JSON 格式、中断恢复和回执校验行为。
 
 ## 统一回执协议
 
@@ -121,4 +121,4 @@ Orchestrator 负责阶段推进，而 `dispatch` 自动推导状态驱动的 `En
 
 运行状态（RuntimeState）采用模式版本 `1.1`。`run-operations` 协调执行授权、自动环境准备、活动派发跟踪、内联 `complete`+`resolve` 结算、检查点式 `finish` 与原子存储提交；`workflow-policy` 纯函数式地求值阶段语义、`EnvironmentIntent`、`GateDisposition`（针对 `stage_4_refactor_audit`、`stage_3_verify` 和 `stage_6_research_record` 的 `mandatory` 与 `discretionary` 判定）、任务参数、按 Issue 隔离的交付与重规划预算、交付凭证有效性以及完成策略断言。早期 1.0 运行在 inspect 下保持只读，并拒绝写入与恢复。
 
-议题交付策略接受经核实的合并回执，或绑定当前成功工作派发的无变更决策。工作专家记录配置所指定的目标基线提交 SHA 和 PR 差异为空的证据。编排器据工作回执判断该基线是否满足议题验收条件，并通过 `resolve`（或内联 `complete`）记录理由。内核校验议题与尝试标识，并以原子操作推进交付游标。无变更项跳过合并，并将 `stage_3_verify` 标记为 `mandatory`。必选门禁拒绝 `--skip-stage`；可选门禁遵循正确性高于省 token 原则，随后由 `resolve --decision finish` 执行检查点式议题树关闭与工作空间清理。
+议题交付策略将已合并（`issue_land`）与无变更（`issue_work`）两类交付项结算统一在对称且互斥的派发 ID 锚点（`landing_dispatch_id` 与 `no_change_dispatch_id`，以及用于规划验收的 `plan_dispatch_id`）之后，不暴露命令式游标操作标志（`--mark-landed`、`--current-issue`、`--complete-sequence`）。`workflow-policy` 负责维护交付序列游标不变量与阶段-游标一致性不变量：对于无变更项，工作专家记录配置所指定的目标基线提交 SHA 和 PR 差异为空的证据，编排器据工作回执判断该基线是否满足议题验收条件。显式 `resolve`（或内联 `complete`）记录理由、校验派发/议题与尝试标识，并以原子操作完成条目结算——将 `current_issue_id` 推进至拓扑序中的下一个未结算子议题，或在全部计划条目结算后标记序列完成并将 `current_issue_id` 恢复为 `root_issue_id`（初始序列完成时默认路由至 `delivery_complete_stage`，定向返工完成时须显式指定 `--next-stage`）。无变更项跳过合并，并将 `stage_3_verify` 标记为 `mandatory`。必选门禁拒绝 `--skip-stage`；可选门禁遵循正确性高于省 token 原则，随后由 `resolve --decision finish` 执行检查点式议题树关闭与工作空间清理。

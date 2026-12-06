@@ -39,5 +39,6 @@ export {
   evaluateGateDispositions,
   assertStageSkipAllowed,
   deriveCleanupCandidates,
+  isLandingInvalidatedBySubsequentWork,
 } from "./evidence-and-completion.js";
 export type { WorkEvidenceEvaluation } from "./evidence-and-completion.js";

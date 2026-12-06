@@ -1,5 +1,9 @@
 # Private data (not for commit)
-_ignore/
+/_ignore/
+
+# Exploration
+/scratch/*
+!/scratch/AGENTS.md
 .beads/
 .last-checkin.json
 .env

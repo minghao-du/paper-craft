@@ -787,15 +787,15 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
         }),
       ).toThrow(/Field 'options' must be an array of strings/i);
 
-      // Non-boolean complete_sequence rejected
+      // Removed legacy flag complete_sequence rejected
       expect(() =>
         resolveDecision({
           receipt_root: env.dir,
           decision: 'continue',
           reason: 'Valid reason',
-          complete_sequence: 'true' as unknown as boolean,
-        }),
-      ).toThrow(/Field 'complete_sequence' must be a boolean/i);
+          complete_sequence: true,
+        } as unknown as Parameters<typeof resolveDecision>[0]),
+      ).toThrow(/Resolve option 'complete_sequence' has been removed/i);
 
       // InspectState returns typed RunInspection
       const inspection = inspectState({ receipt_root: env.dir });

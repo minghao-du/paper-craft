@@ -28,7 +28,7 @@ For the supplied target and scope, apply these constraints.
 - **Out-of-scope guardrail:** If computational logic changes or scientific parameter alterations are required, do NOT alter them or expand the task. Report `out_of_scope` with the rationale.
 - **Professional conclusions:**
   - `completed`: Pipeline files reorganized and paths synced with verification evidence (`changedFiles`, `verificationEvidence`).
-  - `plan_ready`: Audit completed and migration ledger generated for caller/human review (`ledgerPath` defaulting to `<repo-root>/_ignore/migration-ledger.md`, `proposedChanges`, `summary`). No files moved or modified.
+  - `plan_ready`: Audit completed and migration ledger generated for caller/human review (`ledgerPath` defaulting to `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md`, `proposedChanges`, `summary`). No files moved or modified.
   - `no_change`: The supplied scope contains no pipeline work or its layout already conforms. Record the evidence for that finding in `verificationEvidence`.
   - `out_of_scope`: Computational or scientific logic changes required. Identify affected objectives, rationale, changes already made, current consistency, and remaining recovery work.
   - `blocked`: Environment, dependency, or permissions barrier.
@@ -40,13 +40,13 @@ For an orchestrated audit, start with the accepted delivery receipts and integra
 When the scope contains pipeline work, ensure the following inputs are available:
 1. **Target pipeline & repository path:** Directory root of the target workflow (e.g. `workflow/`, `Snakefile`, `config/`).
 2. **Refactoring brief & scope:** Specific stages, rules, scripts, or structural debt targeted for migration.
-3. **Approved migration ledger (optional for execution pass):** Pre-approved migration ledger path (defaults to `<repo-root>/_ignore/migration-ledger.md`) or predecessor receipt when executing a previously confirmed plan.
+3. **Approved migration ledger (optional for execution pass):** Pre-approved migration ledger path (defaults to `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md`) or predecessor receipt when executing a previously confirmed plan.
 4. **Compute environment:** Local workstation environment and remote HPC connection details specified in `.paper-craft/compute.md` or configuration.
 5. **Migration ledger template:** Template located at [templates/migration-ledger.md](templates/migration-ledger.md).
 
 ## Core Principles
 
-- **`ledger`**: The explicit source-to-target path mapping that gates every filesystem operation, saved by default at `<repo-root>/_ignore/migration-ledger.md`.
+- **`ledger`**: The explicit source-to-target path mapping that gates every filesystem operation, saved by default at `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md`.
   Never move, rename, or delete files without an approved ledger.
   The ledger is a working file: delete it once the migration is `completed`.
 - **`cutover`**: One-way, complete migration with no backward compatibility.
@@ -84,7 +84,7 @@ Inspect both local repository structure and remote HPC working directories for s
 2. **Module Depth, Temporal Subfolders & Import Debt**: Modules deeper than 2 semantic levels (`<stage>[/<substage>]`), mixed-depth collisions (`<stage>.smk` alongside `<stage>/`), temporal-step subfolders (`prepared_data/`, `models/`, `summary/`, `export/`) inside leaf script directories, `workflow/**/__init__.py` files, or cross-stage Python shared utilities inside `workflow/` instead of `src/<pkg>/`.
 3. **6-Plane Asymmetry & Partitioning Debt**: `<stage>[/<substage>]` mismatches across `workflow/rules/`, `workflow/scripts/`, `tests/`, `processed/`, `results/`, and `logs/`; missing Hive `key=value` leaf partitioning (e.g., `track=raw/trait={trait}/`) on multi-axis outputs; stale `workflow/AGENTS.md` Stage Registry entries.
 4. **Contracts, Config & Profile Bloat**: Monolithic `workflow/rules/common.smk` instead of `workflow/rules/_contracts.smk` and stage-local helpers; hardcoded `processed/`/`results/` paths or scalar flags in `config/config.yaml` instead of derived stage paths and list-driven axes; scattered `config/test-*.yaml` files instead of a single `config/test.yaml`; multiple `config/profiles/*-slurm/` directories instead of a single `config/profiles/slurm/config.yaml`.
-5. **Non-Canonical Roots & Data Hygiene**: Legacy `resources/` or `workflow/report/` directories; outputs or scratch files in `data/`; singular/plural root mismatches; missing `_ignore/` in `.gitignore`; missing `workflow/AGENTS.md`, `config/AGENTS.md`, `data/AGENTS.md` (when local `data/` exists, plus `!/data/AGENTS.md` when `/data/*` is ignored), or `tests/AGENTS.md`.
+5. **Non-Canonical Roots & Data Hygiene**: Legacy `resources/` or `workflow/report/` directories; outputs or scratch files in `data/`; singular/plural root mismatches; missing `/.paper-craft/pipeline-refactor/` in `.gitignore`; missing `workflow/AGENTS.md`, `config/AGENTS.md`, `data/AGENTS.md` (when local `data/` exists, plus `!/data/AGENTS.md` when `/data/*` is ignored), or `tests/AGENTS.md`.
 6. **Log Smells & Abandoned Scratch**: Unpartitioned logs in repository root or parent `logs/` without `<stage>[/<substage>]/` and rule/wildcard partitioning; obsolete scratch directories on remote hosts. Return Git worktree cleanup candidates to the caller for `pc-workspace`.
 7. **Cluster Orchestration Debt**: Standalone `.sbatch` scripts, shell submission loops, or monolithic allocations wrapping local `snakemake -j` execution instead of `config/profiles/slurm/config.yaml`.
 
@@ -97,7 +97,7 @@ If an audit finds that the reviewed layout conforms, return `no_change` with the
 ### Phase 2: Migration Ledger Generation
 
 Synthesize audit findings into an explicit migration contract before touching code or filesystem structures.
-Ensure `_ignore/` exists under the target repository root (`mkdir -p _ignore`), then populate the migration ledger at `<repo-root>/_ignore/migration-ledger.md` (or caller-supplied ledger path) following the template in [templates/migration-ledger.md](templates/migration-ledger.md).
+Ensure `.paper-craft/pipeline-refactor/` exists under the target repository root, then populate the migration ledger at `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md` (or caller-supplied ledger path) following the template in [templates/migration-ledger.md](templates/migration-ledger.md).
 
 The ledger must specify:
 1. **Source-to-Target Mappings**: Full path pairs for every rule, script, directory, output artifact, and configuration reference.
@@ -110,7 +110,7 @@ The ledger must specify:
 **Completion Criterion**:
 The migration ledger is reviewed and confirmed with the user or caller.
 When invoked for audit, return `plan_ready` with the ledger path and summary, then stop before applying the migration.
-When invoked with an approved ledger (caller-supplied path or `<repo-root>/_ignore/migration-ledger.md`) or when confirmed by the interactive caller, proceed to Phase 3.
+When invoked with an approved ledger (caller-supplied path or `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md`) or when confirmed by the interactive caller, proceed to Phase 3.
 No file is moved, converted, or deleted until the ledger is settled.
 
 ---
@@ -126,7 +126,7 @@ Execution steps:
 3. **Scripts & Shared Python (`src/<pkg>/`)**: Move cross-stage Python shared code out of `workflow/` into `src/<pkg>/`, remove temporal-step subfolders (`prepared_data/`, `models/`, `summary/`, `export/`) inside leaf script directories and any `workflow/**/__init__.py`, and update rule `script:` or `shell: "uv run ..."` paths to `workflow/scripts/<stage>[/<substage>]/<script>.py`.
 4. **Tests & Nested Guidance**: Update unit test paths (`tests/<stage>[/<substage>]/`) and smoke/contract fixtures (`tests/data/smoke/{raw,contracts}/<stage>/`). Update `workflow/AGENTS.md` Stage Registry and ensure `config/AGENTS.md`, `data/AGENTS.md`, and `tests/AGENTS.md` match current templates.
 5. **Cluster Scheduling Extraction**: Extract Slurm directives (`#SBATCH`) from legacy submission scripts into rule `threads:` and `resources:` (e.g., `mem_mb`, `runtime`). Mark legacy `.sbatch` scripts, `workflow/report/`, and non-canonical `resources/` files for relocation or removal in Phase 4.
-6. **Target Git Hygiene**: Ensure `.gitignore` includes `_ignore/` (and `!/data/AGENTS.md` when `/data/*` is ignored) so migration ledgers stay uncommitted and nested `AGENTS.md` stays tracked.
+6. **Target Git Hygiene**: Ensure `.gitignore` includes `/.paper-craft/pipeline-refactor/` (and `!/data/AGENTS.md` when `/data/*` is ignored) so migration ledgers stay uncommitted and nested `AGENTS.md` stays tracked.
 
 **Completion Criterion**:
 Zero references to legacy paths, `common.smk`, `test-*.yaml`, `resources/`, `workflow/report/`, or `workflow/**/__init__.py` remain in `workflow/`, `config/`, `src/`, and `tests/`.
@@ -180,7 +180,7 @@ Verification steps:
    - Commit changes with a descriptive message summarizing structural changes, unnumbered 6-plane `<stage>[/<substage>]` modules, `_contracts.smk`, `src/<pkg>/` extraction, and profile/config consolidation. When the ledger's Breaking Changes section lists external consumers (`!= None`), include those Breaking Changes in the commit message body so they remain in Git history.
    - Push changes to remote repository tracking branch.
 5. **Ledger Cleanup (`completed` only)**:
-   - Once all verification gates pass, changes are pushed, and the outcome is `completed`, delete the temporary migration ledger file at `ledgerPath` (whether at `<repo-root>/_ignore/migration-ledger.md`, a caller-supplied path, or in the audit worktree), leaving the `_ignore/` directory, `.gitignore` entry, and Git status clean.
+   - Once all verification gates pass, changes are pushed, and the outcome is `completed`, delete the temporary migration ledger generated by this run at `ledgerPath`. Preserve caller-supplied ledgers unless their cleanup was authorized.
    - Keep the ledger intact when returning `plan_ready`, `out_of_scope`, or `blocked`, or when any check remains incomplete.
 
 **Completion Criterion**:

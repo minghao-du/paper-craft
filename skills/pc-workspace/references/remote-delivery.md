@@ -21,8 +21,8 @@ node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-r
 
 This exports `{ "outputs": [...], "required": [], "disposable": [...] }`, where `outputs` comes
 from `preserve_paths` and `disposable` combines the standard regenerable cache/ignore defaults
-(`DEFAULT_CLEANABLE_IGNORED`, such as `__pycache__`, `*.pyc`, `.snakemake`, `_ignore`) with
-`cleanable_ignored`.
+(`DEFAULT_CLEANABLE_IGNORED`, such as `__pycache__`, `*.pyc`, `.snakemake`) with
+`cleanable_ignored`. Keep the user-private `_ignore/` outside artifact delivery. A job scratch directory containing it blocks delivery without traversing it.
 
 Keep its `outputs` and `disposable`, add any task-specific output roots or disposable patterns
 (for example, `"tmp"`, `"*.slurm"`), and set `required` from the task's acceptance criteria (for

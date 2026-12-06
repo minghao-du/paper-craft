@@ -65,13 +65,11 @@ it('supports stdin declarations and disposable glob patterns while still blockin
     const scratch = path.join(fixture.dir, 'job-43');
     fs.mkdirSync(project, { recursive: true });
     fs.mkdirSync(path.join(scratch, 'results', '__pycache__'), { recursive: true });
-    fs.mkdirSync(path.join(scratch, '_ignore'), { recursive: true });
     fs.mkdirSync(path.join(scratch, 'local'), { recursive: true });
 
     fs.writeFileSync(path.join(scratch, 'results', 'table.tsv'), 'col1\tcol2\n1\t2\n');
     fs.writeFileSync(path.join(scratch, 'results', '__pycache__', 'helper.cpython-312.pyc'), 'pyc');
     fs.writeFileSync(path.join(scratch, '.coverage.worker1'), 'cov');
-    fs.writeFileSync(path.join(scratch, '_ignore', 'scratch.tmp'), 'tmp');
     fs.writeFileSync(path.join(scratch, 'local', 'debug.tmp'), 'local-tmp');
     fs.writeFileSync(path.join(scratch, 'run.slurm'), '#!/bin/bash\n');
 
@@ -84,7 +82,23 @@ it('supports stdin declarations and disposable glob patterns while still blockin
       return { status: result.status, body: JSON.parse(result.stdout) };
     };
 
-    const baseDisposable = ['__pycache__', '*.pyc', '.coverage.*', '_ignore', 'local/*.tmp', '*.slurm'];
+    const baseDisposable = ['__pycache__', '*.pyc', '.coverage.*', 'local/*.tmp', '*.slurm'];
+
+    const privateDir = path.join(scratch, '_ignore');
+    fs.mkdirSync(privateDir);
+    const privateFile = path.join(privateDir, 'private.tsv');
+    fs.writeFileSync(privateFile, 'private data');
+    const blockedPrivate = runStdin({
+      outputs: ['results'],
+      required: ['results/table.tsv'],
+      disposable: [...baseDisposable, '_ign*'],
+    });
+    expect(blockedPrivate.status).toBe(1);
+    expect(blockedPrivate.body).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('_ignore') });
+    expect(JSON.stringify(blockedPrivate.body)).not.toContain('private.tsv');
+    expect(fs.readFileSync(privateFile, 'utf8')).toBe('private data');
+    expect(fs.existsSync(path.join(project, 'results'))).toBe(false);
+    fs.rmSync(privateDir, { recursive: true });
 
     // Overlapping disposable glob and required file must block.
     const overlap = runStdin({

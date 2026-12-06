@@ -82,5 +82,5 @@ Run the **4-Axis Future-Perturbation Pre-Check** before creating any stage or mo
 ## Workspace Roots and Sandbox Hygiene
 
 - **`data/` immutability**: `data/<source>/` stores strictly read-only external/uncomputable raw inputs and external databases. Code-built reference indexes, pruned trees, and background universes belong in `processed/<stage>/`, never in `data/` or a top-level `resources/` directory.
-- **`_ignore/<topic>/` sandbox**: gitignored space for disposable scratch work. Retained method trials live in `experiments/<stage>/<question>/`. The formal workflow and its tests must run independently of both locations.
+- **Exploration** uses `scratch/<stage>/<topic>/` for quick runs and `experiments/<stage>/<topic>/` for retained evidence. The formal workflow and its tests run independently of both. The user-private `_ignore/` is outside workflow operations.
 - **`scripts/` vs. `workflow/scripts/`**: top-level `scripts/` holds repository engineering and gate helpers only (e.g., `check_quality_gates.sh`); pipeline step scripts live in `workflow/scripts/`.

@@ -283,16 +283,16 @@ export type DeliveryDecision =
       nextStage: string;
     }
   | {
-      kind: "accept_no_change";
-      workDispatchId: string;
-      reason: string;
+      kind: "accept_delivery";
+      mode: "landed" | "no_change";
+      dispatchId: string;
+      reason?: string;
+      nextStage?: string;
+      skipStages?: string[];
     }
   | {
-      kind: "update_delivery";
+      kind: "route_stage";
       nextStage?: string;
-      currentIssueId?: string;
-      landing?: { issueId: string; dispatchId: string };
-      completeSequence?: boolean;
       skipStages?: string[];
     };
 

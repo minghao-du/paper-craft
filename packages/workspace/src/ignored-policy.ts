@@ -166,7 +166,7 @@ export function loadIgnoredCleanupPolicy(repoDir: string): IgnoredCleanupPolicy 
 export function listWorktreeStatus(worktreeDir: string, pathspecs: string[] = []): WorktreeStatusEntries {
   const res = spawnSync(
     'git',
-    ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '--ignored', '-z', '--', ...pathspecs],
+    ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '--ignored', '-z', '--', ...pathspecs, ':(top,exclude)_ignore'],
     { cwd: worktreeDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   );
   const entries: WorktreeStatusEntries = {

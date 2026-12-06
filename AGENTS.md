@@ -11,6 +11,10 @@ Applies to all tests across `packages/*/tests/`, `scripts/**/tests/`, and `tests
 
 Provide a skill entry point for every user-facing task. Users may also run CLI commands directly when those commands can complete the task. The orchestrator dispatches only skills to execute workflow stages and routes their results. Fixed TypeScript helpers maintain lifecycle state and enforce input and receipt contracts. Project-defined configuration and structured snapshots use JSON; append-only logs and keyed reference catalogs (`refs.jsonl`) may use JSONL. External tool formats follow their own contracts.
 
+## Project paths
+
+`_ignore/` is user-private. Skip it during discovery, audits, execution, and cleanup. Access only a path the user explicitly names for the current task. For managed project layout, use the [project path contract](skills/pc-config/templates/project-paths.md).
+
 ## Code layout
 
 - `docs/design/DESIGN.md` and `DESIGN.zh.md`: paired architecture decisions; `DESIGN.i18n.json` records reviewed section hashes.

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ALLOWED_PAPER_CRAFT_FILES,
+  ALLOWED_PAPER_CRAFT_RUNTIME_DIRS,
   CONFIG_REL_PATH,
   findPrimaryCheckout,
   findRepoRoot,
@@ -198,7 +199,8 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
         name: dirent.name,
         relPath,
         kind,
-        allowed: allowedFilesSet.has(dirent.name),
+        allowed: allowedFilesSet.has(dirent.name) || (kind === 'directory' &&
+          ALLOWED_PAPER_CRAFT_RUNTIME_DIRS.some((name) => name === dirent.name)),
         gitTracked: isGitTracked(primaryCheckout, relPath),
         gitIgnored: ignoreInfo.gitIgnored,
         ignoreSource: ignoreInfo.ignoreSource,
@@ -259,7 +261,7 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
 
   const rootEntries: RootEntryAudit[] = [];
   for (const dirent of fs.readdirSync(primaryCheckout, { withFileTypes: true })) {
-    if (dirent.name === '.git') continue;
+    if (dirent.name === '.git' || dirent.name === '_ignore') continue;
     const kind = classifyDirent(dirent);
     rootEntries.push({
       name: dirent.name,

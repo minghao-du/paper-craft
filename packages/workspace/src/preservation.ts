@@ -232,6 +232,9 @@ export function planPreservation(
   primary: string,
   policy: IgnoredCleanupPolicy,
 ): { plan?: PreservationPlan; reason?: string } {
+  if (lstat(path.join(source, '_ignore'))) {
+    return { reason: 'Worktree contains the user-private _ignore path' };
+  }
   const status = listWorktreeStatus(source);
   // Older project configurations protect the entire research-state directory.
   // Its durable contents now have a destination, while explicit descendants
@@ -239,7 +242,7 @@ export function planPreservation(
   const legacyResearchState = policy.protectedIgnored.filter((pattern) => pattern !== 'research-state');
   const isProtected = (name: string): boolean => matchesAnyPattern(
     name, within(name, 'research-state') ? legacyResearchState : policy.protectedIgnored,
-  ) !== null;
+  ) !== null || within(name, 'scratch');
   const protectedPaths = status.ignored.filter(isProtected);
   if (status.incomplete && protectedPaths.length < 3 && policy.protectedIgnored.length) {
     // Large ordinary inventories can fill Git's output buffer before ignored

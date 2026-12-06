@@ -50,8 +50,9 @@ Separate version-controlled orchestration (`config/`, `workflow/`, `src/`, `test
 ├── processed/<stage>[/<substage>]/  # Intermediates & code-built indexes/universes (gitignored)
 ├── results/<stage>[/<substage>]/    # Terminal deliverables: figures, tables, reports (gitignored)
 ├── logs/<stage>[/<substage>]/       # Per-rule, per-wildcard logs (gitignored)
-├── experiments/<stage>/<question>/ # Optional retained method trials (outside the formal DAG)
-├── _ignore/<topic>/                 # Disposable scratch space
+├── scratch/<stage>/<topic>/         # Quick trials, with only scratch/AGENTS.md tracked
+├── experiments/<stage>/<topic>/     # Retained experiment evidence and sources outside the formal DAG
+├── _ignore/                         # User-private directory, excluded from agent work
 ├── scripts/                         # Repo-level engineering/gate scripts (distinct from workflow/scripts/)
 ├── manuscript/                      # (Optional) Paper source
 └── research-state/RESEARCH-STATE.local.md # Fixed research entry when home is local (gitignored)
@@ -59,7 +60,7 @@ Separate version-controlled orchestration (`config/`, `workflow/`, `src/`, `test
 
 Read [architecture reference](references/architecture.md) as the single source of truth before designing, modifying, or auditing modules—it specifies **Six-Plane Isomorphism**, **Stage vs. Substage Selection (4-Axis Pre-Check)**, **Output Axis Governance & Hive Partitioning**, **Dual-Mode `_contracts.smk`**, **3-Track Script Execution**, and **Config Purity**.
 
-Maintain documentation strictly in the four scoped `AGENTS.md` files (`workflow/`, `config/`, `data/`, `tests/`) rather than scattering per-subdirectory `README.md` caches. Preserve `processed/`, `results/`, and `logs/` at the execution host's persistent paths; record extra roots via `preserve_paths` in [project configuration](../pc-config/SKILL.md) and follow [worker delivery](../pc-workspace/references/environment.md#worker-delivery) and [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff) before releasing scratch worktrees.
+Use the scoped `AGENTS.md` files for formal workflow guidance and a topic README for retained experimental evidence. Preserve `processed/`, `results/`, and `logs/` at the execution host's persistent paths; record extra roots via `preserve_paths` in [project configuration](../pc-config/SKILL.md) and follow [worker delivery](../pc-workspace/references/environment.md#worker-delivery) and [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff) before releasing scratch worktrees.
 
 For a feasibility trial, candidate comparison, or authorized method adoption, use [pc-method-trial](../pc-method-trial/SKILL.md). For its Snakemake execution, follow [method trials](references/method-trials.md).
 
@@ -99,7 +100,7 @@ When fixing a failed Snakemake run:
 ### Branch 1: Workflow Scaffolding (Authoring)
 
 When scaffolding a new workflow or adding a stage:
-1. **Scaffold Roots & Hygiene**: Create the Standard Directory Layout incrementally and apply [gitignore.template](templates/gitignore.template). Initialize minimal root `pyproject.toml` (`snakemake`, `snakefmt`, `ruff`, `pytest`) and `uv.lock`, and resolve the fixed `/pc-research-state` entry from `AGENTS.md`.
+1. **Scaffold Roots & Hygiene**: Create the Standard Directory Layout incrementally and apply [gitignore.template](templates/gitignore.template). For projects using exploration roots, apply the [root path contract](../pc-config/templates/project-paths.md), [scratch guidance](../pc-config/templates/scratch-agents.md), and [experiment guidance](../pc-config/templates/experiments-agents.md). Initialize minimal root `pyproject.toml` (`snakemake`, `snakefmt`, `ruff`, `pytest`) and `uv.lock`, and resolve the fixed `/pc-research-state` entry from `AGENTS.md`.
 2. **Establish Scoped `AGENTS.md` Files**: Populate `workflow/AGENTS.md` from [workflow-agents.md](templates/workflow-agents.md) (Stage Registry + global Hive axis order), `config/AGENTS.md` from [config-agents.md](templates/config-agents.md), `data/AGENTS.md` from [data-agents.md](templates/data-agents.md), and `tests/AGENTS.md` from [tests-agents.md](../pc-test-budget/templates/tests-agents.md).
 3. **Configure Schema & Contracts**: Author `config/schema.json` from [schema.json](templates/schema.json), `config/config.yaml`, `config/test.yaml`, and `workflow/rules/_contracts.smk` from [contracts.smk](templates/contracts.smk).
 4. **Author Modules & Scripts**: Construct `workflow/Snakefile` (startup `validate`, `_contracts.smk` first, rule includes, `all`/`<stage>`/`<stage>__<substage>` targets). Author rules and pure-CLI scripts matching [rule.smk](templates/rule.smk) and [script.py](templates/script.py). For HPC, configure `config/profiles/slurm/config.yaml` per [Slurm profiles](references/slurm.md).

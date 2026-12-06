@@ -831,7 +831,7 @@ describe('Workspace Cleanup (cleanup)', () => {
     expect(result.unresolved).toEqual(['stale-worktree-outside-scope']);
   });
 
-  it('auto-cleans regenerable caches, OS metadata, and worktree _ignore while unlinking shared_paths symlinks without touching primary targets', () => {
+  it('auto-cleans caches and unlinks shared paths while retaining a worktree with user-private contents', () => {
     fs.writeFileSync(
       path.join(ctx.repoDir, '.gitignore'),
       '.paper-craft/\n.venv\n.venv/\n.pytest_cache/\n__pycache__/\n*.pyc\n.snakemake/\n.custom_cache/\n.DS_Store\n/_ignore/\n',
@@ -861,7 +861,7 @@ describe('Workspace Cleanup (cleanup)', () => {
           base_branch: 'main',
           worktree_container: '../worktrees',
           shared_paths: ['.venv'],
-          cleanable_ignored: ['.custom_cache'],
+          cleanable_ignored: ['.custom_cache', '_ignore'],
         },
         null,
         2,
@@ -886,8 +886,6 @@ describe('Workspace Cleanup (cleanup)', () => {
     fs.writeFileSync(path.join(worktreeDir, 'src', '__pycache__', 'mod.pyc'), 'pyc', 'utf-8');
     fs.writeFileSync(path.join(worktreeDir, '.DS_Store'), 'finder', 'utf-8');
     fs.writeFileSync(path.join(worktreeDir, 'src', '.DS_Store'), 'finder', 'utf-8');
-    fs.mkdirSync(path.join(worktreeDir, '_ignore'), { recursive: true });
-    fs.writeFileSync(path.join(worktreeDir, '_ignore', 'migration-ledger.md'), '# ledger\n', 'utf-8');
     fs.mkdirSync(path.join(worktreeDir, '.snakemake', 'metadata'), { recursive: true });
     fs.writeFileSync(path.join(worktreeDir, '.snakemake', 'metadata', 'm'), 'meta', 'utf-8');
     fs.mkdirSync(path.join(worktreeDir, '.custom_cache'), { recursive: true });
@@ -903,7 +901,8 @@ describe('Workspace Cleanup (cleanup)', () => {
     fs.mkdirSync(path.join(detachedDir, '.pytest_cache'), { recursive: true });
     fs.writeFileSync(path.join(detachedDir, '.pytest_cache', 'README.md'), 'cache', 'utf-8');
     fs.mkdirSync(path.join(detachedDir, '_ignore'), { recursive: true });
-    fs.writeFileSync(path.join(detachedDir, '_ignore', 'audit.md'), '# audit\n', 'utf-8');
+    const detachedPrivateFile = path.join(detachedDir, '_ignore', 'audit.md');
+    fs.writeFileSync(detachedPrivateFile, '# audit\n', 'utf-8');
 
     const ghRunner = (args: string[]) => {
       if (args[0] === 'pr' && args[1] === 'view') {
@@ -958,9 +957,10 @@ describe('Workspace Cleanup (cleanup)', () => {
       { ghRunner },
     );
 
-    expect(result.outcome).toBe('cleaned');
+    expect(result.outcome).toBe('incomplete');
     expect(fs.existsSync(worktreeDir)).toBe(false);
-    expect(fs.existsSync(detachedDir)).toBe(false);
+    expect(fs.readFileSync(detachedPrivateFile, 'utf8')).toBe('# audit\n');
+    expect(JSON.stringify(result)).not.toContain('audit.md');
     // Primary checkout's .venv target and _ignore/ must remain untouched
     expect(fs.existsSync(primaryPython)).toBe(true);
     expect(fs.existsSync(primaryIgnoreDoc)).toBe(true);
@@ -1276,7 +1276,7 @@ exec "$real_git" "$@"
     // Answer the targeted status query with real Git while exercising
     // the buffer limit without creating tens of thousands of files.
     withGitShim(`
-if [ "$#" -eq 7 ] && [ "$3" = "--porcelain=v1" ]; then
+if [ "$#" -eq 8 ] && [ "$3" = "--porcelain=v1" ]; then
   exec "${process.execPath}" -e 'process.stdout.write(("?? unknown/other" + String.fromCharCode(0)).repeat(1100000))'
 fi
 `, () => {

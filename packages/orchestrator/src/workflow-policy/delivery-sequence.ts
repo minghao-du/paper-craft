@@ -15,6 +15,7 @@ import {
 } from "./definition.js";
 import {
   assertStageSkipAllowed,
+  evaluateCompletion,
   isLandingInvalidatedBySubsequentWork,
   validateItemDelivery,
   validateLandingRecord,
@@ -32,6 +33,7 @@ import type {
   EvaluatedTask,
   IssueBudgets,
   PreparedWorkspaceRecord,
+  SkippedStageRecord,
   WorkflowDefinition,
   WorkflowStage,
 } from "./types.js";
@@ -1086,6 +1088,44 @@ export function evaluateDispatch(
   };
 }
 
+function validateDecisionSkips(params: {
+  workflow: WorkflowDefinition;
+  deliveryState: DeliveryState;
+  completedStages: readonly CompletionRecordView[];
+  skipStages: readonly string[] | undefined;
+  existingSkippedStages: readonly SkippedStageRecord[];
+  reason: string;
+}): {
+  decisionSkippedIds: Set<string>;
+  effectiveSkippedStages: SkippedStageRecord[];
+} {
+  const decisionSkippedIds = new Set<string>();
+  const effectiveSkippedStages = [...params.existingSkippedStages];
+  const afterStepIndex = Math.max(
+    -1,
+    ...params.completedStages.map((entry) => entry.step_index ?? -1),
+  );
+  for (const stageRef of params.skipStages ?? []) {
+    const validated = assertStageSkipAllowed(
+      params.workflow,
+      params.deliveryState,
+      params.completedStages,
+      stageRef,
+      params.reason,
+      effectiveSkippedStages,
+    );
+    decisionSkippedIds.add(validated.stage);
+    effectiveSkippedStages.push({
+      stage: validated.stage,
+      logical_task: validated.logical_task,
+      reason: params.reason,
+      after_step_index: afterStepIndex,
+      timestamp: "",
+    });
+  }
+  return { decisionSkippedIds, effectiveSkippedStages };
+}
+
 /**
  * Applies a delivery decision atomically.
  * Returns nextDeliveryState and optional nextStage.
@@ -1253,96 +1293,19 @@ export function applyDeliveryDecision(
     };
   }
 
-  if (decision.kind === "accept_no_change") {
+  if (decision.kind === "accept_delivery") {
     if (workflow.completion_policy !== "issue_delivery") {
       throw new Error(
-        "No-change acceptance requires the issue_delivery completion policy.",
+        "Delivery acceptance requires the issue_delivery completion policy.",
       );
     }
     const next = structuredClone(deliveryState);
-    const issueId = next.currentIssueId;
+    const rootIssueId = String(next.rootIssueId).trim();
     const sequence = next.sequence;
-    const rework = Boolean(sequence?.active_rework_issue_id);
-    const item = sequence?.items.find(
-      (entry) => String(entry.issue_id) === issueId,
-    );
-    if (
-      !sequence ||
-      (sequence.active_rework_issue_id
-        ? sequence.active_rework_issue_id !== issueId
-        : sequence.completed ||
-          sequence.items[sequence.current_index] !== item ||
-          !item)
-    ) {
-      throw new Error(
-        `No-change acceptance requires the current delivery item or active rework issue, got '${issueId}'.`,
-      );
+    if (!sequence) {
+      throw new Error("Cannot accept delivery: no delivery sequence exists.");
     }
-    if (
-      item?.landed ||
-      item?.no_change_evidence ||
-      (issueId === next.rootIssueId &&
-        (next.rootLandingEvidence || next.rootNoChangeEvidence))
-    ) {
-      throw new Error(
-        `Issue '${issueId}' already has accepted delivery evidence.`,
-      );
-    }
-
-    const record = completedStages.findLast((entry) => {
-      if (entry.issue_id !== issueId) return false;
-      const stage = resolveCanonicalStage(workflow, entry.stage ?? "");
-      return !isAuxiliaryStage(stage);
-    });
-    const budgets =
-      issueId === next.rootIssueId ? next.rootBudgets : item!.budgets;
-    const evidence = validateNoChangeWork(
-      workflow,
-      record,
-      issueId,
-      budgets.delivery_attempts_used,
-      decision.workDispatchId,
-      decision.reason,
-    );
-    if (item) {
-      item.no_change_evidence = evidence;
-      item.status = "no_change";
-      item.stage = "no_change";
-    } else {
-      next.rootNoChangeEvidence = evidence;
-    }
-
-    if (sequence.active_rework_issue_id) sequence.active_rework_issue_id = null;
-    const nextItem = sequence.items.find(
-      (entry) => !entry.landed && !entry.no_change_evidence,
-    );
-    const verifyOnCompletion = rework || !workflow.delivery_complete_stage;
-    return applyDeliveryDecision({
-      ...params,
-      deliveryState: next,
-      decision: {
-        kind: "update_delivery",
-        currentIssueId: nextItem?.issue_id ?? next.rootIssueId,
-        nextStage: nextItem
-          ? "issue_work"
-          : verifyOnCompletion
-            ? "issue_verify"
-            : undefined,
-        completeSequence: !nextItem,
-      },
-    });
-  }
-
-  if (decision.kind === "update_delivery") {
-    const rootIssueId = String(deliveryState.rootIssueId).trim();
-    let currentIssueId = String(
-      deliveryState.currentIssueId ?? rootIssueId,
-    ).trim();
-    const nextDeliveryState: DeliveryState = structuredClone(deliveryState);
-    const sequence = nextDeliveryState.sequence;
-    let nextStage = decision.nextStage;
-
-    if (sequence && !sequence.completed) {
+    if (!sequence.completed) {
       const curIdx = sequence.current_index;
       if (
         typeof curIdx !== "number" ||
@@ -1355,27 +1318,11 @@ export function applyDeliveryDecision(
       }
     }
 
-    let nextRootLandingEvidence = nextDeliveryState.rootLandingEvidence;
-    if (decision.landing) {
-      const issue = String(decision.landing.issueId).trim();
-      const dispatchId = String(decision.landing.dispatchId).trim();
-      if (!sequence) {
-        throw new Error(
-          `Cannot mark issue '${issue}' landed: no delivery sequence exists.`,
-        );
-      }
-      const item = sequence.items.find((i) => String(i.issue_id) === issue);
-      const isRoot = issue === rootIssueId;
-      if (!item && !isRoot) {
-        throw new Error(
-          `Cannot mark issue '${issue}' landed: issue not found in delivery sequence.`,
-        );
-      }
+    const wasCompletedBefore = Boolean(sequence.completed);
+    const wasRework = Boolean(sequence.active_rework_issue_id);
 
-      const currentAttempt = item
-        ? (item.budgets?.delivery_attempts_used ?? 1)
-        : (nextDeliveryState.rootBudgets.delivery_attempts_used ?? 1);
-
+    if (decision.mode === "landed") {
+      const dispatchId = String(decision.dispatchId).trim();
       const record = (completedStages ?? []).find(
         (e) => e.dispatch_id === dispatchId,
       );
@@ -1384,19 +1331,61 @@ export function applyDeliveryDecision(
           `Landing dispatch '${dispatchId}' not found in completed stages.`,
         );
       }
+      if (
+        record.issue_id == null ||
+        !isNonEmptyString(String(record.issue_id))
+      ) {
+        throw new Error(
+          `Landing dispatch '${dispatchId}' lacks issue_id; use a completed record that carries issue_id.`,
+        );
+      }
+      const issueId = String(record.issue_id).trim();
+      const stageDef = resolveCanonicalStage(
+        workflow,
+        record.stage ?? "stage_2_land",
+      );
+      if (stageDef.logical_task !== "issue_land") {
+        throw new Error(
+          `Landing settlement dispatch '${dispatchId}' must be an 'issue_land' stage, got '${stageDef.logical_task}' ('${stageDef.id}'). Use --next-stage for '${stageDef.id}'.`,
+        );
+      }
+
+      const item = sequence.items.find(
+        (i) => String(i.issue_id) === issueId,
+      );
+      const isRoot = issueId === rootIssueId;
+      if (!item && !isRoot) {
+        throw new Error(
+          `Cannot mark issue '${issueId}' landed: issue not found in delivery sequence.`,
+        );
+      }
+      if (
+        sequence.active_rework_issue_id
+          ? sequence.active_rework_issue_id !== issueId
+          : sequence.completed ||
+            sequence.items[sequence.current_index] !== item ||
+            !item
+      ) {
+        throw new Error(
+          `Landing acceptance requires the current delivery item or active rework issue, got '${issueId}'.`,
+        );
+      }
+
+      const currentAttempt = item
+        ? (item.budgets?.delivery_attempts_used ?? 1)
+        : (next.rootBudgets.delivery_attempts_used ?? 1);
 
       const validated = validateLandingRecord(
         workflow,
         record,
-        issue,
+        issueId,
         currentAttempt,
       );
-
       const invalidated = isLandingInvalidatedBySubsequentWork(
         workflow,
         completedStages ?? [],
         record,
-        issue,
+        issueId,
         currentAttempt,
       );
       if (invalidated) {
@@ -1407,17 +1396,17 @@ export function applyDeliveryDecision(
 
       if (
         item?.no_change_evidence ||
-        (isRoot && nextDeliveryState.rootNoChangeEvidence)
+        (isRoot && next.rootNoChangeEvidence)
       ) {
         throw new Error(
-          `Issue '${issue}' already has accepted no-change evidence.`,
+          `Issue '${issueId}' already has accepted no-change evidence.`,
         );
       }
       if (item) {
         if (item.landed) {
           if (item.land_dispatch_id !== dispatchId) {
             throw new Error(
-              `Issue '${issue}' is already landed by dispatch '${String(item.land_dispatch_id)}'; refusing different landing evidence from dispatch '${dispatchId}'.`,
+              `Issue '${issueId}' is already landed by dispatch '${String(item.land_dispatch_id)}'; refusing different landing evidence from dispatch '${dispatchId}'.`,
             );
           }
         } else {
@@ -1430,100 +1419,205 @@ export function applyDeliveryDecision(
         }
       }
       if (isRoot) {
-        nextRootLandingEvidence = {
+        next.rootLandingEvidence = {
           dispatch_id: dispatchId,
           receipt_path: validated.receiptPath,
           delivery_attempt: currentAttempt,
         };
       }
+      if (sequence.active_rework_issue_id === issueId) {
+        sequence.active_rework_issue_id = null;
+      }
+    } else {
+      const dispatchId = String(decision.dispatchId).trim();
+      const issueId = String(next.currentIssueId).trim();
+      const item = sequence.items.find(
+        (entry) => String(entry.issue_id) === issueId,
+      );
+      if (
+        sequence.active_rework_issue_id
+          ? sequence.active_rework_issue_id !== issueId
+          : sequence.completed ||
+            sequence.items[sequence.current_index] !== item ||
+            !item
+      ) {
+        throw new Error(
+          `No-change acceptance requires the current delivery item or active rework issue, got '${issueId}'.`,
+        );
+      }
+      if (
+        item?.landed ||
+        item?.no_change_evidence ||
+        (issueId === rootIssueId &&
+          (next.rootLandingEvidence || next.rootNoChangeEvidence))
+      ) {
+        throw new Error(
+          `Issue '${issueId}' already has accepted delivery evidence.`,
+        );
+      }
 
-      if (sequence.active_rework_issue_id === issue) {
+      const record = (completedStages ?? []).findLast((entry) => {
+        if (entry.issue_id !== issueId) return false;
+        const stage = resolveCanonicalStage(workflow, entry.stage ?? "");
+        return !isAuxiliaryStage(stage);
+      });
+      const budgets =
+        issueId === rootIssueId ? next.rootBudgets : item!.budgets;
+      const evidence = validateNoChangeWork(
+        workflow,
+        record,
+        issueId,
+        budgets.delivery_attempts_used,
+        dispatchId,
+        decision.reason ?? "",
+      );
+      if (item) {
+        item.no_change_evidence = evidence;
+        item.status = "no_change";
+        item.stage = "no_change";
+      } else {
+        next.rootNoChangeEvidence = evidence;
+      }
+      if (sequence.active_rework_issue_id === issueId) {
         sequence.active_rework_issue_id = null;
       }
     }
 
-    if (decision.currentIssueId != null) {
-      const targetIssue = String(decision.currentIssueId).trim();
-      if (
-        sequence?.active_rework_issue_id &&
-        sequence.active_rework_issue_id !== targetIssue
-      ) {
-        throw new Error(
-          `Cannot switch current issue to '${targetIssue}': active rework is in progress for issue '${sequence.active_rework_issue_id}'.`,
-        );
-      }
-      currentIssueId = targetIssue;
-      if (sequence) {
-        const index = sequence.items.findIndex(
-          (i) => String(i.issue_id) === targetIssue,
-        );
-        if (index >= 0) {
-          sequence.current_index = index;
-        } else if (targetIssue === rootIssueId) {
-          // Returning to root is valid
-        } else {
+    const nextUnsettledIndex = sequence.items.findIndex(
+      (entry) => !entry.landed && !entry.no_change_evidence,
+    );
+
+    if (nextUnsettledIndex >= 0) {
+      const nextItem = sequence.items[nextUnsettledIndex];
+      sequence.completed = false;
+      sequence.current_index = nextUnsettledIndex;
+      next.currentIssueId = String(nextItem.issue_id).trim();
+
+      const { decisionSkippedIds } = validateDecisionSkips({
+        workflow,
+        deliveryState: next,
+        completedStages,
+        skipStages: decision.skipStages,
+        existingSkippedStages: skippedStages ?? [],
+        reason: decision.reason ?? "Stage skip validated via accept_delivery",
+      });
+
+      let resolvedNextStage: string;
+      if (decision.nextStage) {
+        resolvedNextStage = resolveCanonicalStage(
+          workflow,
+          decision.nextStage,
+        ).id;
+        if (decisionSkippedIds.has(resolvedNextStage)) {
           throw new Error(
-            `Cannot switch to issue '${targetIssue}': issue not found in delivery sequence.`,
+            `Cannot route to stage '${resolvedNextStage}' because it is being skipped in the same decision.`,
           );
         }
-      }
-    }
-
-    if (decision.completeSequence) {
-      if (!sequence) {
-        throw new Error("Cannot complete delivery sequence: none exists.");
-      }
-      if (sequence.active_rework_issue_id) {
-        throw new Error(
-          `Cannot complete delivery sequence: active rework is in progress for issue '${sequence.active_rework_issue_id}'.`,
-        );
-      }
-      if (
-        decision.currentIssueId != null &&
-        String(decision.currentIssueId).trim() !== rootIssueId
-      ) {
-        throw new Error(
-          `Cannot combine completeSequence with non-root currentIssue '${String(decision.currentIssueId).trim()}'. Expected root issue '${rootIssueId}'.`,
-        );
-      }
-
-      for (const item of sequence.items) {
-        validateItemDelivery(workflow, completedStages, item);
-      }
-
-      if (
-        !sequence.completed &&
-        !deliveryState.sequence?.active_rework_issue_id
-      ) {
-        nextStage ??= workflow.delivery_complete_stage;
-      }
-      sequence.completed = true;
-      currentIssueId = rootIssueId;
-    }
-
-    nextDeliveryState.currentIssueId = currentIssueId;
-    nextDeliveryState.rootLandingEvidence = nextRootLandingEvidence;
-
-    if (decision.skipStages?.length) {
-      for (const stageRef of decision.skipStages) {
-        assertStageSkipAllowed(
+      } else {
+        resolvedNextStage = resolveCanonicalStage(
           workflow,
-          nextDeliveryState,
-          completedStages,
-          stageRef,
-          "Stage skip validated via update_delivery",
-          skippedStages ?? [],
+          nextItem.stage || "issue_work",
+        ).id;
+      }
+
+      return {
+        nextDeliveryState: next,
+        nextStage: resolvedNextStage,
+      };
+    }
+
+    for (const seqItem of sequence.items) {
+      validateItemDelivery(workflow, completedStages, seqItem);
+    }
+    sequence.completed = true;
+    next.currentIssueId = rootIssueId;
+
+    const { decisionSkippedIds, effectiveSkippedStages } =
+      validateDecisionSkips({
+        workflow,
+        deliveryState: next,
+        completedStages,
+        skipStages: decision.skipStages,
+        existingSkippedStages: skippedStages ?? [],
+        reason: decision.reason ?? "Stage skip validated via accept_delivery",
+      });
+
+    let resolvedNextStage: string | undefined;
+    if (decision.nextStage) {
+      resolvedNextStage = resolveCanonicalStage(
+        workflow,
+        decision.nextStage,
+      ).id;
+      if (decisionSkippedIds.has(resolvedNextStage)) {
+        throw new Error(
+          `Cannot route to stage '${resolvedNextStage}' because it is being skipped in the same decision.`,
+        );
+      }
+    } else if (
+      !wasCompletedBefore &&
+      !wasRework &&
+      workflow.delivery_complete_stage
+    ) {
+      const deliveryCompleteId = resolveCanonicalStage(
+        workflow,
+        workflow.delivery_complete_stage,
+      ).id;
+      if (!decisionSkippedIds.has(deliveryCompleteId)) {
+        resolvedNextStage = deliveryCompleteId;
+      }
+    }
+
+    if (resolvedNextStage === undefined) {
+      const evalResult = evaluateCompletion({
+        workflow,
+        deliveryState: next,
+        completedStages,
+        skippedStages: effectiveSkippedStages,
+      });
+      if (evalResult.blockingReasons.length > 0) {
+        throw new Error(
+          `Cannot infer next_stage after delivery settlement: ${evalResult.blockingReasons[0]} Provide an explicit --next-stage.`,
         );
       }
     }
 
-    const resolvedNextStage = nextStage
-      ? resolveCanonicalStage(workflow, nextStage).id
-      : undefined;
+    return {
+      nextDeliveryState: next,
+      ...(resolvedNextStage !== undefined
+        ? { nextStage: resolvedNextStage }
+        : {}),
+    };
+  }
+
+  if (decision.kind === "route_stage") {
+    const nextDeliveryState: DeliveryState = structuredClone(deliveryState);
+    const { decisionSkippedIds } = validateDecisionSkips({
+      workflow,
+      deliveryState: nextDeliveryState,
+      completedStages,
+      skipStages: decision.skipStages,
+      existingSkippedStages: skippedStages ?? [],
+      reason: "Stage skip validated via route_stage",
+    });
+
+    let resolvedNextStage: string | undefined;
+    if (decision.nextStage) {
+      resolvedNextStage = resolveCanonicalStage(
+        workflow,
+        decision.nextStage,
+      ).id;
+      if (decisionSkippedIds.has(resolvedNextStage)) {
+        throw new Error(
+          `Cannot route to stage '${resolvedNextStage}' because it is being skipped in the same decision.`,
+        );
+      }
+    }
 
     return {
       nextDeliveryState,
-      nextStage: resolvedNextStage,
+      ...(resolvedNextStage !== undefined
+        ? { nextStage: resolvedNextStage }
+        : {}),
     };
   }
 

@@ -74,7 +74,7 @@ Use the repo to fill in concrete details:
 1. **Code context**: Read key source files mentioned in the PR to understand current state after the PR merges.
 2. **Experiment results**: If the PR includes benchmark numbers or experiment outcomes, note them as motivation / baseline.
 3. **Existing issues**: Run `gh issue list -R <repo> --limit 20 --json number,title` to check for duplicates or related open issues.
-4. **Project docs**: Check for `CONSTITUTION.md`, `DESIGN.md`, or `experiments/CLAUDE.md` in the repo for conventions.
+4. **Project docs**: Check for `CONSTITUTION.md`, `DESIGN.md`, or `experiments/AGENTS.md` in the repo for conventions.
 
 ### Step 3b: Settle the Snakemake file structure (conditional)
 
@@ -98,7 +98,7 @@ Collect open questions and unconfirmed assumptions that would change the design 
 
 ### Step 4: Draft the issue file
 
-Write `ISSUE-<slug>.md` in the current working directory.
+Write the draft to the caller-supplied destination or `.paper-craft/issues/drafts/ISSUE-<slug>.md` under the project root, creating the directory if needed.
 The slug should be a short kebab-case summary (e.g., `ISSUE-quartet-timing-instrumentation.md`).
 
 Follow the [issue brief](../lib/issue-brief.md) for sections, writing rules, and the local reference index. Place every ledger entry in its assigned section.
@@ -118,18 +118,18 @@ Report the collision and ask the user whether to close/link the draft against th
 
 ### Step 5: Review the draft and prepare for filing
 
-Review the drafted file against the issue brief (or run `/pc-issue-check ISSUE-<slug>.md` in an interactive session).
+Review the drafted file against the issue brief (or run `/pc-issue-check <draft-path>` in an interactive session).
 审后将最终正文与台账和引用索引核对，再按 issue brief 做冷启动检查。凡需打开引用才能确定的任务要求，先从来源补入正文；来源无法解决的关键问题按 Step 3c 处理，草稿保留待定。
-When the issue is ready to be published, use `/pc-issue-file ISSUE-<slug>.md` (or `gh issue create --body-file ISSUE-<slug>.md`).
+When the issue is ready to be published, use `/pc-issue-file <draft-path>` (or `gh issue create --body-file <draft-path>`).
 
 ## Quality Requirements & Completion Criteria
 
 1. **Brief conformance:** Every required section of the issue brief is present, with `None.` where empty.
 2. **Ledger coverage:** Every ledger entry appears in its assigned section or carries an irrelevance reason.
 3. **Duplicate safety:** Pre-drafting and pre-filing duplicate searches confirm no collision with recent open issues.
-4. **Checked draft:** Issue draft created as `ISSUE-<slug>.md` and verified for completeness.
+4. **Checked draft:** Issue draft saved at the resolved destination and verified for completeness.
 
 ## Task Outputs
 
-1. **Issue specification draft:** Saved as `ISSUE-<slug>.md` in the working directory.
+1. **Issue specification draft:** Saved at the resolved destination.
 2. **Summary report:** Trigger source, drafted file path, the discussion ledger with each entry's section or irrelevance reason, and any pending Decision Board.

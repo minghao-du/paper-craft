@@ -6,6 +6,7 @@ import path from 'node:path';
 export const SCHEMA_VERSION = '1.0';
 export const CONFIG_REL_PATH = '.paper-craft/workspace-config.json';
 export const ALLOWED_PAPER_CRAFT_FILES = ['workspace-config.json', 'compute.md', 'refs.jsonl', 'knowledge.json'] as const;
+export const ALLOWED_PAPER_CRAFT_RUNTIME_DIRS = ['issues', 'pipeline-refactor'] as const;
 export const ALLOWED_WORKSPACE_CONFIG_KEYS = [
   'schema_version',
   'delivery_target',
@@ -29,9 +30,8 @@ export const DEFAULT_REPLANS_MAX = 2;
 export const DEFAULT_PRESERVE_PATHS = ['processed', 'results', 'logs', 'research-state'] as const;
 
 /**
- * Default regenerable runtime/tool cache, OS metadata, and disposable worktree
- * `_ignore` patterns safe to remove during verified worktree cleanup and
- * excluded from remote scratch delivery.
+ * Regenerable runtime/tool caches and OS metadata that verified worktree cleanup
+ * may remove and remote delivery may skip.
  */
 export const DEFAULT_CLEANABLE_IGNORED: readonly string[] = [
   '.pytest_cache',
@@ -54,7 +54,6 @@ export const DEFAULT_CLEANABLE_IGNORED: readonly string[] = [
   'coverage',
   'node_modules',
   '.DS_Store',
-  '_ignore',
 ];
 
 /** Project-specific non-Git outputs extend the standard durable roots. */
@@ -69,6 +68,7 @@ export function resolveCleanableIgnored(additional: readonly string[]): string[]
 
 export type SharedPathHygieneErrorCode =
   | 'OUTSIDE_REPO'
+  | 'PRIVATE_PATH'
   | 'TRACKED'
   | 'NOT_IGNORED'
   | 'TRAILING_SLASH_ONLY';
@@ -316,6 +316,14 @@ export function validateSharedPathGitHygiene(
   }
   normalized = normalized.replace(/\/+$/, '');
   const segments = normalized ? normalized.split('/') : [];
+  if (segments.some((segment) => segment.toLowerCase() === '_ignore')) {
+    return {
+      ok: false,
+      relPath: normalized,
+      code: 'PRIVATE_PATH',
+      message: 'Shared paths cannot use the user-private _ignore directory.',
+    };
+  }
 
   if (
     !normalized ||

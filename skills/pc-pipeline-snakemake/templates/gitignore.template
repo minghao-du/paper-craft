@@ -1,5 +1,9 @@
-# Exploration and ablation sandbox
-_ignore/
+# User-private
+/_ignore/
+
+# Quick trials and scratch outputs
+/scratch/*
+!/scratch/AGENTS.md
 
 # Snakemake runtime cache and metadata
 .snakemake/
@@ -19,3 +23,7 @@ logs/
 
 # Local paper-craft workspace configuration
 /.paper-craft/workspace-config.json
+
+# Local paper-craft drafts, publication records, and migration ledgers
+/.paper-craft/issues/
+/.paper-craft/pipeline-refactor/

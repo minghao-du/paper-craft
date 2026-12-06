@@ -100,10 +100,7 @@ const COMPLETE_OPTIONS: Record<string, ArgOption> = {
   "next-stage": { type: "string", valueLabel: "stage" },
   "plan-dispatch-id": { type: "string", valueLabel: "id" },
   "no-change-dispatch-id": { type: "string", valueLabel: "id" },
-  "current-issue": { type: "string", valueLabel: "issue-id" },
-  "mark-landed": { type: "string", valueLabel: "issue-id" },
   "landing-dispatch-id": { type: "string", valueLabel: "id" },
-  "complete-sequence": { type: "boolean" },
   "skip-stage": { type: "string", valueLabel: "stage", multiple: true },
   option: { type: "string", valueLabel: "text", multiple: true },
   json: { type: "boolean" },
@@ -120,10 +117,7 @@ const RESOLVE_OPTIONS: Record<string, ArgOption> = {
   "next-stage": { type: "string", valueLabel: "stage" },
   "plan-dispatch-id": { type: "string", valueLabel: "id" },
   "no-change-dispatch-id": { type: "string", valueLabel: "id" },
-  "current-issue": { type: "string", valueLabel: "issue-id" },
-  "mark-landed": { type: "string", valueLabel: "issue-id" },
   "landing-dispatch-id": { type: "string", valueLabel: "id" },
-  "complete-sequence": { type: "boolean" },
   "skip-stage": { type: "string", valueLabel: "stage", multiple: true },
   option: { type: "string", valueLabel: "text", multiple: true },
   json: { type: "boolean" },
@@ -285,10 +279,7 @@ export async function main(
         o.next_stage !== undefined ||
         o.plan_dispatch_id !== undefined ||
         o.no_change_dispatch_id !== undefined ||
-        o.current_issue !== undefined ||
-        o.mark_landed !== undefined ||
         o.landing_dispatch_id !== undefined ||
-        o.complete_sequence !== undefined ||
         o.skip_stage !== undefined ||
         o.options !== undefined;
 
@@ -311,10 +302,7 @@ export async function main(
           next_stage: o.next_stage ?? null,
           plan_dispatch_id: o.plan_dispatch_id,
           no_change_dispatch_id: o.no_change_dispatch_id,
-          current_issue: o.current_issue,
-          mark_landed: o.mark_landed,
           landing_dispatch_id: o.landing_dispatch_id,
-          complete_sequence: o.complete_sequence,
           ...(o.skip_stage ? { skip_stages: o.skip_stage } : {}),
         };
       }
@@ -342,10 +330,7 @@ export async function main(
         next_stage: o.next_stage ?? null,
         plan_dispatch_id: o.plan_dispatch_id,
         no_change_dispatch_id: o.no_change_dispatch_id,
-        current_issue: o.current_issue,
-        mark_landed: o.mark_landed,
         landing_dispatch_id: o.landing_dispatch_id,
-        complete_sequence: o.complete_sequence,
         ...(o.skip_stage ? { skip_stages: o.skip_stage } : {}),
       } as ResolveOptions);
     } else if (command === "inspect") {

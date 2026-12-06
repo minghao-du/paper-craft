@@ -16,11 +16,18 @@ import sys
 import tempfile
 
 
+def is_private(path):
+    return any(part.casefold() == "_ignore" for part in path.parts)
+
+
 def relative(value):
     if (not isinstance(value, str) or not value or "\x00" in value or
             any(part in ("", ".", "..") or part.casefold() == ".git" for part in value.split("/"))):
         raise ValueError(f"Expected a project-relative path: {value!r}")
-    return Path(value)
+    path = Path(value)
+    if is_private(path):
+        raise ValueError("Artifact declarations cannot use the user-private _ignore directory")
+    return path
 
 
 def path_list(request, key):
@@ -151,6 +158,8 @@ def digest(path):
 
 
 def deliver(scratch, project, request):
+    if is_private(scratch) or is_private(project):
+        raise ValueError("Artifact delivery cannot use the user-private _ignore directory")
     if not isinstance(request, dict) or set(request) - {"outputs", "required", "disposable", "reuse"}:
         raise ValueError("Expected an artifact declaration with outputs, required, disposable or reuse")
     if (not scratch.is_dir() or not project.is_dir() or project == project.parent or
@@ -187,6 +196,8 @@ def deliver(scratch, project, request):
             rel = item.relative_to(scratch)
             if any(part.casefold() == ".git" for part in rel.parts):
                 raise ValueError(f"Unexpected Git metadata in job scratch: {rel}")
+            if is_private(rel):
+                raise ValueError("Job scratch contains the user-private _ignore directory")
             if is_disposable(rel, disposable):
                 continue
             mode = item.lstat().st_mode

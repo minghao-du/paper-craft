@@ -247,9 +247,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       inline_resolve: {
         decision: "continue",
         reason: "Mark landed and complete sequence",
-        mark_landed: "100",
         landing_dispatch_id: land2.dispatch_id,
-        complete_sequence: true,
         next_stage: "stage_3_verify",
       },
     });
@@ -569,9 +567,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       inline_resolve: {
         decision: "continue",
         reason: "Complete sequence",
-        mark_landed: "20",
         landing_dispatch_id: land.dispatch_id,
-        complete_sequence: true,
       },
     });
 
@@ -734,9 +730,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       inline_resolve: {
         decision: "continue",
         reason: "Skip discretionary gates after self-reviewed direct code change",
-        mark_landed: "300",
         landing_dispatch_id: land.dispatch_id,
-        complete_sequence: true,
         skip_stages: [
           "stage_4_refactor_audit",
           "stage_3_verify",
@@ -1112,9 +1106,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       inline_resolve: {
         decision: "continue",
         reason: "Complete sequence",
-        mark_landed: "101",
         landing_dispatch_id: land.dispatch_id,
-        complete_sequence: true,
       },
     });
 
@@ -1368,9 +1360,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
         inline_resolve: {
           decision: "continue",
           reason: "Skip discretionary gates after pure-code direct delivery",
-          mark_landed: "202",
           landing_dispatch_id: land.dispatch_id,
-          complete_sequence: true,
           skip_stages: [
             "stage_4_refactor_audit",
             "stage_3_verify",
