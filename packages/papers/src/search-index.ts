@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { compileQuery, formatFtsPhrase, matchQuery } from '../../search-query/src/query.js'
 import { inspectNoteFile, loadCleanNoteText } from './markdown.js'
 import type { Reference } from './types.js'
 
@@ -378,56 +379,8 @@ function createTokenizerProbe(): TokenizerProbe {
   }
 }
 
-function splitRawSegments(input: string): string[] {
-  const segments: string[] = []
-  let index = 0
-  const length = input.length
-
-  while (index < length) {
-    while (index < length && /\s/.test(input[index])) index++
-    if (index >= length) break
-
-    if (input[index] === '"') {
-      const closeIndex = input.indexOf('"', index + 1)
-      if (closeIndex !== -1) {
-        const phrase = input.slice(index + 1, closeIndex).trim()
-        if (phrase.length > 0) segments.push(phrase)
-        index = closeIndex + 1
-        continue
-      }
-      const remainder = input.slice(index + 1).trim()
-      if (remainder.length > 0) {
-        segments.push(...remainder.split(/\s+/))
-      }
-      break
-    }
-
-    const nextQuote = input.indexOf('"', index)
-    const end = nextQuote === -1 ? length : nextQuote
-    const chunk = input.slice(index, end).trim()
-    if (chunk.length > 0) {
-      segments.push(...chunk.split(/\s+/))
-    }
-    index = end
-  }
-
-  return segments
-}
-
 function compileSearchClauses(probe: TokenizerProbe, raw: string, kind: 'query' | 'title'): string[][] {
-  const clauses: string[][] = []
-  const seen = new Set<string>()
-
-  for (const segment of splitRawSegments(raw)) {
-    const terms = probe.tokenize(segment)
-    if (terms.length === 0) continue
-    const key = terms.join('\u0000')
-    if (!seen.has(key)) {
-      seen.add(key)
-      clauses.push(terms)
-    }
-  }
-
+  const clauses = compileQuery(raw, probe.tokenize, { unquoted: 'phrase' })
   if (clauses.length === 0) {
     throw new Error(
       kind === 'query'
@@ -437,43 +390,6 @@ function compileSearchClauses(probe: TokenizerProbe, raw: string, kind: 'query' 
   }
 
   return clauses
-}
-
-function formatPhrase(terms: string[]): string {
-  return `"${terms.map((t) => t.replaceAll('"', '""')).join(' ')}"`
-}
-
-function formatQueryClause(terms: string[]): string {
-  return formatPhrase(terms)
-}
-
-function formatTitleClause(terms: string[]): string {
-  return `title : ${formatPhrase(terms)}`
-}
-
-function buildMatchExpressions(
-  queryClauses: string[][],
-  titleClauses: string[][],
-): { phase1: string; phase2?: string } {
-  const titleAndExpr =
-    titleClauses.length > 0 ? titleClauses.map(formatTitleClause).join(' AND ') : undefined
-  const queryAndExpr =
-    queryClauses.length > 0 ? queryClauses.map(formatQueryClause).join(' AND ') : undefined
-
-  const phase1 =
-    titleAndExpr && queryAndExpr
-      ? `(${titleAndExpr}) AND (${queryAndExpr})`
-      : (titleAndExpr ?? queryAndExpr ?? '')
-
-  let phase2: string | undefined
-  if (queryClauses.length >= 2) {
-    const queryOrExpr = queryClauses.map(formatQueryClause).join(' OR ')
-    phase2 = titleAndExpr ? `(${titleAndExpr}) AND (${queryOrExpr})` : queryOrExpr
-  } else if (queryClauses.length === 0 && titleClauses.length >= 2) {
-    phase2 = titleClauses.map(formatTitleClause).join(' OR ')
-  }
-
-  return { phase1, ...(phase2 !== undefined ? { phase2 } : {}) }
 }
 
 function runFtsQuery(db: DatabaseSync, matchExpr: string, candidateIds: Set<string>): MatchedFtsRow[] {
@@ -684,14 +600,18 @@ export function executeCatalogSearch(options: {
         return { hits: [], matchMode: 'all_terms', notePresence }
       }
 
-      const { phase1, phase2 } = buildMatchExpressions(queryClauses, titleClauses)
-      let matchMode: 'all_terms' | 'partial_fallback' = 'all_terms'
-      let matchedRows = runFtsQuery(db, phase1, options.candidateIds)
-
-      if (matchedRows.length === 0 && phase2 !== undefined) {
-        matchMode = 'partial_fallback'
-        matchedRows = runFtsQuery(db, phase2, options.candidateIds)
-      }
+      const titleConditions = titleClauses.map((clause) => `title : ${formatFtsPhrase(clause)}`)
+      const conditions = queryClauses.length > 0 ? queryClauses.map(formatFtsPhrase) : titleConditions
+      const requiredTitle = queryClauses.length > 0 ? titleConditions.join(' AND ') : ''
+      const { matches: matchedRows, matchMode } = matchQuery(
+        conditions.length,
+        (join) => {
+          const expression = conditions.join(` ${join} `)
+          const match = requiredTitle ? `(${requiredTitle}) AND (${expression})` : expression
+          return runFtsQuery(db, match, options.candidateIds)
+        },
+        { reportEmptyFallback: true },
+      )
 
       if (matchedRows.length === 0) {
         return { hits: [], matchMode, notePresence }

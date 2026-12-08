@@ -15,6 +15,8 @@ Modules follow these principles:
 
 Both packages use SQLite FTS5 and BM25 for lexical search. Each owns its searchable fields, ranking policy, and result contract. The paper catalog retrieves references. Knowledge retrieves topics within the selected domains and uses the same Markdown interpretation as topic reads to identify sections and excerpts.
 
+Both stores use a shared query contract. Double quotes group consecutive tokens in order. Each search first requires every clause within the selected scope. Only when that yields no hits may a search with multiple clauses accept any whole clause. Each store owns tokenization and applies its result limit after matching.
+
 Knowledge Markdown is authoritative. A search reflects edits completed before the query and reuses a derived index stored outside the knowledge library across queries. Callers supply a query and scope. The knowledge package owns index freshness and keeps each hit's section, excerpt, and content digest consistent.
 
 ## Skill and execution boundaries

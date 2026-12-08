@@ -498,6 +498,49 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     expect(partial.hits[0].fullRelPath).toBe('ml/optimizers.md');
   });
 
+  it('keeps positional phrases intact in scoped matching, fallback, and excerpts', () => {
+    const libraryDir = makeTempDir('pc-know-phrase-search-');
+    for (const [domain, topics] of [
+      ['stats', {
+        'tradeoff': '# Risk\n\n## Variance in Practice\n\nCompare bias with variance and a tradeoff.\n\n'
+          + '## Model Selection\n\n' + 'Compare the choices. '.repeat(30)
+          + 'The BIAS-variance\ntradeoff matters. Canary canary values vary.\n',
+        'headings': '# Choices\n\n## Bias\n\n## Variance Tradeoff\n\nCanary values vary.\n',
+        'paragraphs': '# Choices\n\nThe bias\n\nvariance tradeoff matters.\n',
+        'latency': '# Latency\n\nOnly bias is measured.\n',
+      }],
+      ['systems', { 'pipeline': '# Latency\n\nWe measured the bias variance tradeoff.\n' }],
+    ] as const) {
+      const dir = join(libraryDir, domain);
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'README.md'), validDomainReadme(domain));
+      for (const [name, content] of Object.entries(topics)) {
+        writeFileSync(join(dir, `${name}.md`), content);
+      }
+    }
+
+    const store = new KnowledgeStore({ libraryDir });
+    const query = '"bias-variance tradeoff" latency';
+    const scope = { domains: ['stats'] };
+    expect(store.search(query, { all: true })).toMatchObject({
+      matchMode: 'all_terms',
+      totalMatched: 1,
+      hits: [{ fullRelPath: 'systems/pipeline.md' }],
+    });
+    const scoped = store.search(query, scope);
+    expect(scoped).toMatchObject({ matchMode: 'partial_fallback', totalMatched: 2 });
+    expect(scoped.hits.map(({ fullRelPath }) => fullRelPath).sort()).toEqual([
+      'stats/latency.md', 'stats/tradeoff.md',
+    ]);
+    const exact = scoped.hits.find(({ fullRelPath }) => fullRelPath === 'stats/tradeoff.md');
+    expect(exact?.section).toBe('Model Selection');
+    expect(exact?.snippet).toContain('BIAS-variance tradeoff');
+    expect(store.search('"canary canary"', scope).hits.map(({ fullRelPath }) => fullRelPath))
+      .toEqual(['stats/tradeoff.md']);
+    expect(store.search('"bias-variance bias" "tradeoff variance"', scope).hits).toEqual([]);
+    expect(store.search('bias variance tradeoff', scope).totalMatched).toBe(3);
+  });
+
   it('reuses the persisted index and refreshes external edits, renames, additions, and deletions', () => {
     const libraryDir = makeTempDir('pc-know-search-refresh-');
     const cacheHome = makeTempDir('pc-know-search-cache-');

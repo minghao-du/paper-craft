@@ -34,7 +34,8 @@ node --import "<installation-root>/node_modules/tsx/dist/loader.mjs" \
 | `export` | `[--bibtex]` `--all\|--project <dir>\|<id>...` | Export records or `.bib` (`--bibtex`) to stdout or `--output <file>` |
 
 Key CLI semantics:
-- `search` ranks Zotero metadata and per-paper summary notes via Porter-stemmed BM25 across `title`, `authors`, `notes`, `abstract`, and `venue`, supports `--title` and `--sort relevance|date`, and returns `totalMatched` plus `matchMode` (`all_terms`, `partial_fallback` when 0 papers match every query term, or `filter_only`).
+- `search` ranks Zotero metadata and per-paper summary notes via Porter-stemmed BM25 across `title`, `authors`, `notes`, `abstract`, and `venue`. It supports `--title` and `--sort relevance|date` and returns `totalMatched` plus `matchMode` (`all_terms`, `partial_fallback` when a zero-hit search retries with broader matching, or `filter_only`).
+- Use double quotes inside the query argument for consecutive tokens in order within one field, as in `search --all --query '"species distribution" calibration'`. Each quoted phrase acts as one clause. Search first requires every query clause within the requested scope. If a query with multiple clauses yields zero hits, it retries with any whole query clause.
 - `read <id>` reads bounded 1-based line ranges of the source Markdown; `read <id> --notes` returns summary notes up to 64 KB in a single call (paginating via `nextLine` only if larger) when `hasNote` is `true`.
 - `write-note <id>` writes a UTF-8 summary note from `stdin` or `--file` to `~/papers/notes/<id>.md` and refreshes the search index, refusing to replace an existing note unless `--overwrite` is passed.
 - Check both exit status and stdout JSON (`{ "ok": true, "result": ... }` or `{ "ok": false, "error": { "code", "message" } }`). Report missing Node dependencies as a setup error.
@@ -73,7 +74,7 @@ For an explicit ASTA request, use [pc-asta](../pc-asta/SKILL.md) directly. For l
 ### Recommend (`search`)
 
 1. Search the requested collection or named papers. For open discovery, run `search --all` with focused query terms and the user's title, author, year, venue, or DOI filters.
-2. Inspect `totalMatched` and `matchMode` (flag `partial_fallback` when 0 papers match every query term).
+2. Inspect `totalMatched` and `matchMode` and report `partial_fallback` when the search broadened after zero hits.
 3. Deduplicate candidates by paper ID. When recommending additions to a project, omit current members using `list --project <dir>`.
 4. Inspect top candidates with `read <id> --notes` (when `hasNote` is `true`) and/or source `.md` via `read`, leaving `.paper-craft/refs.jsonl` unmodified.
 

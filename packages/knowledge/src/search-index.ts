@@ -3,12 +3,13 @@ import { lstatSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { compileQuery, formatFtsPhrase, matchQuery } from '../../search-query/src/query.js';
 import { canonicalPath, containsPath } from './fs-utils.js';
 import { computeDigest } from './model.js';
-import { prepareSearchTopic, queryTerms, shapeSearchHit } from './search.js';
+import { countWeightedPhrase, prepareSearchTopic, shapeSearchHit, tokenizeQuery } from './search.js';
 import { SearchKnowledgeResult } from './types.js';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const BM25_K1 = 1.2;
 const BM25_B = 0.75;
 
@@ -81,7 +82,7 @@ function ensureSchema(db: DatabaseSync): boolean {
     CREATE INDEX topics_domain ON topics(domain);
 
     CREATE VIRTUAL TABLE topic_terms USING fts5(
-      title, headings, summary, body, tokenize = "ascii tokenchars '-'"
+      title, headings, summary, body, positions, tokenize = "ascii tokenchars '-'"
     );
     CREATE VIRTUAL TABLE term_instances USING fts5vocab(topic_terms, instance);
     PRAGMA user_version = ${SCHEMA_VERSION};
@@ -105,7 +106,10 @@ function synchronizeTopics(db: DatabaseSync, domains: string, files: Iterable<Se
       token_count = excluded.token_count, topic = excluded.topic
     RETURNING id
   `);
-  const insertTerms = db.prepare('INSERT INTO topic_terms(rowid, title, headings, summary, body) VALUES (?, ?, ?, ?, ?)');
+  const insertTerms = db.prepare(`
+    INSERT INTO topic_terms(rowid, title, headings, summary, body, positions)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
 
   for (const file of files) {
     const path = `${file.domain}/${file.topicPath}`;
@@ -127,7 +131,7 @@ function synchronizeTopics(db: DatabaseSync, domains: string, files: Iterable<Se
     const prepared = prepareSearchTopic(file.domain, file.topicPath, content);
     const updated = saveTopic.get(file.domain, path, file.fingerprint, digest, prepared.tokenCount, prepared.topic);
     if (existing) deleteTerms.run(existing.id);
-    insertTerms.run(Number(updated?.id), ...prepared.fields);
+    insertTerms.run(Number(updated?.id), ...prepared.fields, prepared.positionStream);
   }
 
   for (const { id } of previous.values()) {
@@ -146,18 +150,18 @@ interface TermPosting {
 interface Candidate {
   id: number;
   path: string;
-  matchedTerms: string[];
+  matchedClauses: string[][];
   score: number;
 }
 
-function rankTopics(db: DatabaseSync, domains: string, terms: string[], options: SearchOptions): SearchKnowledgeResult {
+function rankTopics(db: DatabaseSync, domains: string, clauses: string[][], options: SearchOptions): SearchKnowledgeResult {
   const stats = db.prepare(`
     SELECT count(*) AS docs, avg(token_count) AS average_length
     FROM topics WHERE domain IN (SELECT value FROM json_each(?))
   `).get(domains);
   const totalDocs = Number(stats?.docs);
   const averageLength = Number(stats?.average_length) || 1;
-  const postings = db.prepare(`
+  const termPostings = db.prepare(`
     SELECT topics.id, topics.path, topics.token_count,
       sum(CASE term_instances.col
         WHEN 'title' THEN 4.0
@@ -167,33 +171,47 @@ function rankTopics(db: DatabaseSync, domains: string, terms: string[], options:
       END) AS weighted_count
     FROM term_instances
     JOIN topics ON topics.id = term_instances.doc
-    WHERE term_instances.term = ? AND topics.domain IN (SELECT value FROM json_each(?))
+    WHERE term_instances.term = ? AND term_instances.col != 'positions'
+      AND topics.domain IN (SELECT value FROM json_each(?))
     GROUP BY topics.id
   `);
+  const phraseTopics = db.prepare(`
+    SELECT topics.id, topics.path, topics.token_count, topics.topic
+    FROM topic_terms
+    JOIN topics ON topics.id = topic_terms.rowid
+    WHERE topic_terms MATCH ? AND topics.domain IN (SELECT value FROM json_each(?))
+  `);
 
-  // FTS5 supplies exact postings. Compute BM25 over the selected corpus because
+  // FTS5 supplies candidates for each intact clause. Compute BM25 over the selected corpus because
   // SQLite's built-in bm25() uses the entire FTS table for corpus statistics.
   const candidates = new Map<number, Candidate>();
-  for (const term of terms) {
-    const rows = postings.all(term, domains) as unknown as TermPosting[];
+  for (const clause of clauses) {
+    const rows = clause.length === 1
+      ? termPostings.all(clause[0], domains) as unknown as TermPosting[]
+      : (phraseTopics.all(`positions : ${formatFtsPhrase(clause)}`, domains) as unknown as
+        Array<Omit<TermPosting, 'weighted_count'> & { topic: string }>
+      ).map(({ topic, ...row }) => ({
+        ...row,
+        weighted_count: countWeightedPhrase(topic, clause),
+      })).filter((row) => row.weighted_count > 0);
     const idf = Math.log1p((totalDocs - rows.length + 0.5) / (rows.length + 0.5));
     for (const row of rows) {
       let candidate = candidates.get(row.id);
       if (!candidate) {
-        candidate = { id: row.id, path: row.path, matchedTerms: [], score: 0 };
+        candidate = { id: row.id, path: row.path, matchedClauses: [], score: 0 };
         candidates.set(row.id, candidate);
       }
       const norm = BM25_K1 * (1 - BM25_B + BM25_B * row.token_count / averageLength);
       candidate.score += idf * (row.weighted_count * (BM25_K1 + 1)) / (row.weighted_count + norm);
-      candidate.matchedTerms.push(term);
+      candidate.matchedClauses.push(clause);
     }
   }
 
-  const allTerms = [...candidates.values()].filter((candidate) => candidate.matchedTerms.length === terms.length);
-  const partial = allTerms.length === 0 && candidates.size > 0;
-  const selected = partial ? [...candidates.values()] : allTerms;
+  const { matches: selected, matchMode } = matchQuery(clauses.length, (join) =>
+    [...candidates.values()].filter(({ matchedClauses }) => join === 'OR' || matchedClauses.length === clauses.length),
+  );
   selected.sort((a, b) =>
-    b.matchedTerms.length - a.matchedTerms.length ||
+    b.matchedClauses.length - a.matchedClauses.length ||
     b.score - a.score ||
     a.path.localeCompare(b.path) ||
     (a.path < b.path ? -1 : Number(a.path > b.path)),
@@ -201,17 +219,17 @@ function rankTopics(db: DatabaseSync, domains: string, terms: string[], options:
 
   const fetchTopic = db.prepare('SELECT topic FROM topics WHERE id = ?');
   return {
-    hits: selected.slice(0, options.limit ?? 20).map(({ id, matchedTerms, score }) => {
+    hits: selected.slice(0, options.limit ?? 20).map(({ id, matchedClauses, score }) => {
       const row = fetchTopic.get(id) as { topic: string };
-      return shapeSearchHit(row.topic, matchedTerms, score);
+      return shapeSearchHit(row.topic, matchedClauses, score);
     }),
     totalMatched: selected.length,
     domainsSearched: options.domainsSearched,
-    matchMode: partial ? 'partial_fallback' : 'all_terms',
+    matchMode,
   };
 }
 
-function searchIndex(path: string, options: SearchOptions, terms: string[]): SearchKnowledgeResult | null {
+function searchIndex(path: string, options: SearchOptions, clauses: string[][]): SearchKnowledgeResult | null {
   const db = new DatabaseSync(path);
   try {
     db.exec('PRAGMA busy_timeout = 10000; BEGIN IMMEDIATE;');
@@ -224,7 +242,7 @@ function searchIndex(path: string, options: SearchOptions, terms: string[]): Sea
     // cannot overwrite a newer snapshot with a file list it took earlier.
     const domains = JSON.stringify(options.domainsSearched);
     synchronizeTopics(db, domains, options.listTopics());
-    const result = rankTopics(db, domains, terms, options);
+    const result = rankTopics(db, domains, clauses, options);
     db.exec('COMMIT;');
     return result;
   } finally {
@@ -233,19 +251,19 @@ function searchIndex(path: string, options: SearchOptions, terms: string[]): Sea
 }
 
 export function searchKnowledgeIndex(query: string, options: SearchOptions): SearchKnowledgeResult {
-  const terms = queryTerms(query);
-  if (terms.length === 0) {
+  const clauses = compileQuery(query, tokenizeQuery);
+  if (clauses.length === 0) {
     return { hits: [], totalMatched: 0, domainsSearched: options.domainsSearched, matchMode: 'all_terms' };
   }
 
   try {
     const path = cachePath(options.libraryRoot);
-    const result = path && searchIndex(path, options, terms);
+    const result = path && searchIndex(path, options, clauses);
     if (result) return result;
   } catch (error) {
     if (!cacheUnavailable(error)) throw error;
   }
-  const transientResult = searchIndex(':memory:', options, terms);
+  const transientResult = searchIndex(':memory:', options, clauses);
   if (!transientResult) throw new Error('Cannot initialize the transient knowledge search index');
   return transientResult;
 }
