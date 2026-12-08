@@ -1,8 +1,20 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   KnowledgeError,
   KnowledgeStore,
@@ -56,7 +68,12 @@ function runCli(args: string[], env: Record<string, string> = {}): {
   };
 }
 
+beforeEach(() => {
+  vi.stubEnv('XDG_CACHE_HOME', makeTempDir('pc-know-cache-'));
+});
+
 afterEach(() => {
+  vi.unstubAllEnvs();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     rmSync(dir, { recursive: true, force: true });
@@ -479,6 +496,103 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     expect(partial.matchMode).toBe('partial_fallback');
     expect(partial.hits.length).toBe(2);
     expect(partial.hits[0].fullRelPath).toBe('ml/optimizers.md');
+  });
+
+  it('reuses the persisted index and refreshes external edits, renames, additions, and deletions', () => {
+    const libraryDir = makeTempDir('pc-know-search-refresh-');
+    const cacheHome = makeTempDir('pc-know-search-cache-');
+    vi.stubEnv('XDG_CACHE_HOME', cacheHome);
+    const topicDir = join(libraryDir, 'stats');
+    const topicPath = join(topicDir, 'estimators.md');
+    const original = '# Estimators\n\n## Calibration\n\nIsotonic calibration adjusts predicted probabilities.\n';
+    const edited = original.replace('Isotonic', 'Monotone');
+    const sentinel = new Date('2000-01-01T00:00:00Z');
+    mkdirSync(topicDir);
+    writeFileSync(join(topicDir, 'README.md'), validDomainReadme('Statistics'));
+    writeFileSync(topicPath, original);
+    utimesSync(topicPath, sentinel, sentinel);
+    const openStore = () => new KnowledgeStore({ libraryDir });
+
+    const cold = openStore().search('isotonic', { all: true });
+    expect(cold.hits).toHaveLength(1);
+    expect(cold.hits[0].baselineDigest).toBe(computeDigest(original));
+
+    expect(readdirSync(libraryDir)).toEqual(['stats']);
+    const cacheDir = join(cacheHome, 'paper-craft');
+    const dbFiles = readdirSync(cacheDir).filter((file) => file.endsWith('.sqlite'));
+    expect(dbFiles).toHaveLength(1);
+    const cachePath = join(cacheDir, dbFiles[0]);
+    utimesSync(cachePath, sentinel, sentinel);
+    const persisted = statSync(cachePath);
+    expect(openStore().search('isotonic', { all: true })).toEqual(cold);
+    const reused = statSync(cachePath);
+    expect(reused.ino).toBe(persisted.ino);
+    expect(reused.mtimeMs).toBe(persisted.mtimeMs);
+
+    // Preserve size and mtime across the edit, as when restoring a file from a synchronized copy.
+    writeFileSync(topicPath, edited);
+    utimesSync(topicPath, sentinel, sentinel);
+    expect(openStore().search('isotonic', { all: true }).hits).toEqual([]);
+    const fresh = openStore().search('monotone', { all: true });
+    expect(fresh.hits).toMatchObject([{
+      fullRelPath: 'stats/estimators.md',
+      section: 'Calibration',
+      snippet: 'Monotone calibration adjusts predicted probabilities.',
+      baselineDigest: computeDigest(edited),
+    }]);
+    const readable = openStore().read(fresh.hits[0].fullRelPath, { section: fresh.hits[0].section });
+    expect(readable.baselineDigest).toBe(fresh.hits[0].baselineDigest);
+    expect(readable.content).toContain(fresh.hits[0].snippet);
+
+    const movedPath = join(topicDir, 'probabilities.md');
+    renameSync(topicPath, movedPath);
+    writeFileSync(join(topicDir, 'validation.md'), '# Monotone Validation\n');
+    expect(openStore().search('monotone', { all: true }).hits.map((hit) => hit.fullRelPath).sort()).toEqual([
+      'stats/probabilities.md',
+      'stats/validation.md',
+    ]);
+
+    rmSync(movedPath);
+    expect(openStore().search('monotone', { all: true }).hits.map((hit) => hit.fullRelPath)).toEqual([
+      'stats/validation.md',
+    ]);
+  });
+
+  it('keeps scoped fallback local and ranks greater query-term coverage first when the cache cannot be written', () => {
+    const libraryDir = makeTempDir('pc-know-search-uncached-');
+    mkdirSync(join(libraryDir, 'stats'));
+    writeFileSync(join(libraryDir, 'stats', 'README.md'), validDomainReadme('Statistics'));
+    writeFileSync(join(libraryDir, 'stats', 'resampling.md'), '# Resampling\n\nUse stratified bootstrap.\n');
+    writeFileSync(join(libraryDir, 'stats', 'bootstrap.md'), '# Bootstrap\n\nBootstrap bootstrap.\n');
+    const query = 'stratified bootstrap latency';
+    const scope = { domains: ['stats'], limit: 1 };
+    const store = new KnowledgeStore({ libraryDir });
+    const scoped = store.search(query, scope);
+    expect(scoped).toMatchObject({
+      matchMode: 'partial_fallback',
+      domainsSearched: ['stats'],
+      totalMatched: 2,
+      hits: [{ fullRelPath: 'stats/resampling.md' }],
+    });
+
+    mkdirSync(join(libraryDir, 'systems'));
+    writeFileSync(join(libraryDir, 'systems', 'README.md'), validDomainReadme('Systems'));
+    writeFileSync(
+      join(libraryDir, 'systems', 'pipeline.md'),
+      '# Latency Budget\n\nRun stratified bootstrap on latency samples.\n',
+    );
+    expect(store.search(query, { all: true })).toMatchObject({
+      matchMode: 'all_terms',
+      totalMatched: 1,
+      hits: [{ fullRelPath: 'systems/pipeline.md' }],
+    });
+    expect(store.search(query, scope)).toEqual(scoped);
+
+    // A file in place of the cache directory makes this failure deterministic even when tests run as root.
+    const blockedCacheHome = join(makeTempDir('pc-know-unavailable-cache-'), 'blocked');
+    writeFileSync(blockedCacheHome, 'Unwritable cache location');
+    vi.stubEnv('XDG_CACHE_HOME', blockedCacheHome);
+    expect(new KnowledgeStore({ libraryDir }).search(query, scope)).toEqual(scoped);
   });
 
   it('enforces forbidden_private_reference and cross-domain inbound link protection', () => {

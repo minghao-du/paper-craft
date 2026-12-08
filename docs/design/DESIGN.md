@@ -11,6 +11,12 @@ Modules follow these principles:
 - **Orthogonality and low coupling**: Minimize inter-module dependencies and keep responsibilities strictly orthogonal, preventing intertwined webs of coupling even when interfaces are small, and strictly containing the blast radius of changes.
 - **Deep modules and high leverage**: Expose minimal interface surface area (seams) while encapsulating complex implementation and state internally, providing high leverage for callers, ensuring locality for maintainers, and eliminating pass-through layers.
 
+## Knowledge and paper retrieval
+
+Both packages use SQLite FTS5 and BM25 for lexical search. Each owns its searchable fields, ranking policy, and result contract. The paper catalog retrieves references. Knowledge retrieves topics within the selected domains and uses the same Markdown interpretation as topic reads to identify sections and excerpts.
+
+Knowledge Markdown is authoritative. A search reflects edits completed before the query and reuses a derived index stored outside the knowledge library across queries. Callers supply a query and scope. The knowledge package owns index freshness and keeps each hit's section, excerpt, and content digest consistent.
+
 ## Skill and execution boundaries
 
 Users must be able to complete every supported task through a skill without running CLI commands themselves. When one or more CLI commands can complete the same task, users may also run them directly. Invoking the skill lets the agent sequence the commands, check their results, and handle recoverable errors within its authorization. Tasks that require professional judgment may be available exclusively through a skill.

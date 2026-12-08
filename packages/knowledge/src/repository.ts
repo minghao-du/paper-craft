@@ -24,7 +24,7 @@ import {
   validateKnowledgeRelPath,
   validateVirtualSnapshot,
 } from './model.js';
-import { SearchDocument, searchKnowledgeDocuments } from './search.js';
+import { SearchTopicFile, searchKnowledgeIndex } from './search-index.js';
 import {
   ApplyResult,
   AssessStatusResult,
@@ -94,7 +94,7 @@ export class KnowledgeStore {
   private walkDirectoryMarkdown(
     canonicalRoot: string,
     relSegments: string[],
-    out: Map<string, string>,
+    visit: (relPath: string, absPath: string) => void,
     visitedRealDirs: Set<string>,
   ): void {
     const absDir = join(this.libraryDir, ...relSegments);
@@ -115,10 +115,9 @@ export class KnowledgeStore {
 
       if (effectiveStat.isDirectory()) {
         if (entry.startsWith('.')) continue;
-        this.walkDirectoryMarkdown(canonicalRoot, entrySegments, out, visitedRealDirs);
+        this.walkDirectoryMarkdown(canonicalRoot, entrySegments, visit, visitedRealDirs);
       } else if (effectiveStat.isFile() && entry.endsWith('.md')) {
-        const content = decodeUtf8Strict(readFileSync(absEntry), absEntry);
-        out.set(entrySegments.join('/'), content);
+        visit(entrySegments.join('/'), absEntry);
       }
     }
   }
@@ -148,7 +147,9 @@ export class KnowledgeStore {
       if (effectiveStat.isDirectory()) {
         if (entry.startsWith('.')) continue;
         topLevelDirs.push(entry);
-        this.walkDirectoryMarkdown(canonicalRoot, [entry], files, visitedRealDirs);
+        this.walkDirectoryMarkdown(canonicalRoot, [entry], (relPath, absPath) => {
+          files.set(relPath, decodeUtf8Strict(readFileSync(absPath), absPath));
+        }, visitedRealDirs);
       } else if (effectiveStat.isFile() && entry.endsWith('.md')) {
         files.set(entry, decodeUtf8Strict(readFileSync(absEntry), absEntry));
       }
@@ -173,25 +174,51 @@ export class KnowledgeStore {
     return domains;
   }
 
-  private loadDomainFiles(canonicalRoot: string, domain: string): Map<string, string> {
-    const files = new Map<string, string>();
+  private visitDomainMarkdown(
+    canonicalRoot: string,
+    domain: string,
+    visit: (relPath: string, absPath: string) => void,
+  ): void {
     assertSymlinkContainment(this.libraryDir, canonicalRoot, [domain]);
     const absDomain = join(this.libraryDir, domain);
     let stat;
     try {
       stat = lstatSync(absDomain);
     } catch (error) {
-      if (hasErrnoCode(error, 'ENOENT')) {
-        return files;
-      }
+      if (hasErrnoCode(error, 'ENOENT')) return;
       throw error;
     }
     const effectiveStat = stat.isSymbolicLink() ? statSync(realpathSync(absDomain)) : stat;
-    if (!effectiveStat.isDirectory()) {
-      return files;
-    }
-    this.walkDirectoryMarkdown(canonicalRoot, [domain], files, new Set<string>());
+    if (!effectiveStat.isDirectory()) return;
+    this.walkDirectoryMarkdown(canonicalRoot, [domain], visit, new Set<string>());
+  }
+
+  private loadDomainFiles(canonicalRoot: string, domain: string): Map<string, string> {
+    const files = new Map<string, string>();
+    this.visitDomainMarkdown(canonicalRoot, domain, (relPath, absPath) => {
+      files.set(relPath, decodeUtf8Strict(readFileSync(absPath), absPath));
+    });
     return files;
+  }
+
+  private *listSearchTopics(canonicalRoot: string, domains: string[]): Iterable<SearchTopicFile> {
+    for (const domain of domains) {
+      const files: SearchTopicFile[] = [];
+      this.visitDomainMarkdown(canonicalRoot, domain, (relPath, absPath) => {
+        const topicPath = relPath.slice(domain.length + 1);
+        if (topicPath === 'README.md') return;
+        const stat = statSync(absPath, { bigint: true, throwIfNoEntry: false });
+        if (!stat?.isFile()) return;
+        const { dev, ino, size, mtimeNs, ctimeNs } = stat;
+        files.push({
+          domain,
+          topicPath,
+          fingerprint: [dev, ino, size, mtimeNs, ctimeNs].join(':'),
+          read: () => readFileUtf8Contained(this.libraryDir, canonicalRoot, relPath.split('/')),
+        });
+      });
+      yield* files;
+    }
   }
 
   private resolvePrimaryCheckout(projectDir: string): string {
@@ -503,22 +530,10 @@ export class KnowledgeStore {
       };
     }
 
-    const documents: SearchDocument[] = [];
-    for (const domain of domainsSearched) {
-      const files = this.loadDomainFiles(canonicalRoot, domain);
-      const readmePath = `${domain}/README.md`;
-      for (const [relPath, content] of files.entries()) {
-        if (relPath === readmePath) continue;
-        const subPath = relPath.slice(domain.length + 1);
-        documents.push({
-          overview: parseMarkdownTopic(domain, subPath, content),
-          content,
-        });
-      }
-    }
-
-    return searchKnowledgeDocuments(documents, query, {
+    return searchKnowledgeIndex(query, {
+      libraryRoot: canonicalRoot,
       domainsSearched,
+      listTopics: () => this.listSearchTopics(canonicalRoot, domainsSearched),
       limit: options.limit,
     });
   }

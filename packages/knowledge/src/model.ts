@@ -320,8 +320,12 @@ function extractSummary(scanned: readonly ScannedLine[]): string {
   return `${collapsed.slice(0, 397).trimEnd()}...`;
 }
 
-export function parseMarkdownTopic(domain: string, topicPath: string, content: string): TopicOverview {
-  const scanned = scanMarkdownLines(content);
+export function parseMarkdownTopic(
+  domain: string,
+  topicPath: string,
+  content: string,
+  scanned = scanMarkdownLines(content),
+): TopicOverview {
   const totalLines = scanned.length;
   const headings: HeadingOutline[] = [];
   const linksSet = new Set<string>();
