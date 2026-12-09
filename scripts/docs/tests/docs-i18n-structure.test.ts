@@ -1,22 +1,15 @@
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { test, expect } from 'vitest';
-import { REPO_ROOT, TSX_LOADER_PATH } from '../../../tests/support/index.js';
-
-const script = resolve(REPO_ROOT, 'scripts/docs/docs-i18n.ts');
-const tsx = TSX_LOADER_PATH;
+import { executeInProcessCli } from '../../../tests/support/index.js';
+import { runCli as runDocsI18nCli } from '../docs-i18n.js';
 
 test('record and check reject structural drift before accepting confirmations', () => {
   const root = mkdtempSync(join(tmpdir(), 'pc-doc-structure-'));
   const put = (p: string, text: string) => writeFileSync(join(root, p), text);
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, ['--import', tsx, script, ...args], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
+    executeInProcessCli(() => runDocsI18nCli(args), { cwd: root });
   try {
     put('docs-i18n.json', JSON.stringify({ include: ['*.md'], exclude: [], backlog: {} }));
     const en = '# Project\n\n[简体中文](README.zh.md)\n\n';

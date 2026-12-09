@@ -160,7 +160,7 @@ function buildRunInspection(state: RuntimeState): RunInspection {
         typeof err === "object" &&
         (err as { code?: string }).code === "WORKFLOW_INTEGRITY_ERROR")
     ) {
-      domainIntegrityError = `State integrity error: ${(err as Error).message ?? String(err)}`;
+      domainIntegrityError = `State integrity error: ${err instanceof Error ? err.message : JSON.stringify(err)}`;
       reasons.push(domainIntegrityError);
     } else {
       throw err;

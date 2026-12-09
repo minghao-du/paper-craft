@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { executeInProcessCli } from '../../../tests/support/in-process-cli.js';
+import { runNonInteractiveCli } from '../src/cli.js';
 import {
   ALLOWED_PAPER_CRAFT_FILES,
   ALLOWED_WORKSPACE_CONFIG_KEYS,
@@ -28,13 +28,58 @@ import {
 } from '../src/index.js';
 import { atomicWriteJson, getConfigFilePath } from '../src/config.js';
 
-const require = createRequire(import.meta.url);
-const tsxLoader = require.resolve('tsx');
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_PATH = path.resolve(__dirname, '../src/cli.ts');
-
 describe('workspace-config unit and CLI tests', () => {
+  let templateDir: string;
+  let stdTplOrigin: string;
+  let stdTplRepo: string;
+  let forkTplOrigin: string;
+  let forkTplUpstream: string;
+  let forkTplRepo: string;
   let tempBaseDir: string;
+
+  beforeAll(() => {
+    templateDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-config-tpl-')));
+
+    const stdRoot = path.join(templateDir, 'standard');
+    stdTplOrigin = path.join(stdRoot, 'origin.git');
+    stdTplRepo = path.join(stdRoot, 'repo');
+    fs.mkdirSync(stdRoot, { recursive: true });
+    git(stdRoot, 'init', '--bare', '--initial-branch=main', 'origin.git');
+    fs.mkdirSync(stdTplRepo, { recursive: true });
+    git(stdTplRepo, 'init', '--initial-branch=main');
+    git(stdTplRepo, 'config', 'user.name', 'Config Tester');
+    git(stdTplRepo, 'config', 'user.email', 'tester@example.invalid');
+    git(stdTplRepo, 'config', 'commit.gpgsign', 'false');
+    fs.writeFileSync(path.join(stdTplRepo, 'README.md'), '# Main Repo\n');
+    git(stdTplRepo, 'add', 'README.md');
+    git(stdTplRepo, 'commit', '-m', 'Initial commit');
+    git(stdTplRepo, 'remote', 'add', 'origin', stdTplOrigin);
+    git(stdTplRepo, 'push', 'origin', 'main');
+
+    const forkRoot = path.join(templateDir, 'fork');
+    forkTplOrigin = path.join(forkRoot, 'origin.git');
+    forkTplUpstream = path.join(forkRoot, 'upstream.git');
+    forkTplRepo = path.join(forkRoot, 'repo');
+    fs.mkdirSync(forkRoot, { recursive: true });
+    git(forkRoot, 'init', '--bare', '--initial-branch=main', 'origin.git');
+    git(forkRoot, 'init', '--bare', '--initial-branch=main', 'upstream.git');
+    fs.mkdirSync(forkTplRepo, { recursive: true });
+    git(forkTplRepo, 'init', '--initial-branch=main');
+    git(forkTplRepo, 'config', 'user.name', 'Fork Tester');
+    git(forkTplRepo, 'config', 'user.email', 'fork@example.invalid');
+    git(forkTplRepo, 'config', 'commit.gpgsign', 'false');
+    fs.writeFileSync(path.join(forkTplRepo, 'README.md'), '# Fork Repo\n');
+    git(forkTplRepo, 'add', 'README.md');
+    git(forkTplRepo, 'commit', '-m', 'Initial commit');
+    git(forkTplRepo, 'remote', 'add', 'origin', forkTplOrigin);
+    git(forkTplRepo, 'remote', 'add', 'upstream', forkTplUpstream);
+    git(forkTplRepo, 'push', 'origin', 'main');
+    git(forkTplRepo, 'push', 'upstream', 'main');
+  });
+
+  afterAll(() => {
+    fs.rmSync(templateDir, { recursive: true, force: true });
+  });
 
   beforeEach(() => {
     tempBaseDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-config-test-')));
@@ -64,21 +109,10 @@ describe('workspace-config unit and CLI tests', () => {
   } {
     const originBare = path.join(tempBaseDir, `${name}-origin.git`);
     const repoDir = path.join(tempBaseDir, name);
-
-    git(tempBaseDir, 'init', '--bare', '--initial-branch=main', `${name}-origin.git`);
-
-    fs.mkdirSync(repoDir, { recursive: true });
-    git(repoDir, 'init', '--initial-branch=main');
-    git(repoDir, 'config', 'user.name', 'Config Tester');
-    git(repoDir, 'config', 'user.email', 'tester@example.invalid');
-    git(repoDir, 'config', 'commit.gpgsign', 'false');
-
-    fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main Repo\n');
-    git(repoDir, 'add', 'README.md');
-    git(repoDir, 'commit', '-m', 'Initial commit');
-    git(repoDir, 'remote', 'add', 'origin', originBare);
-    git(repoDir, 'push', 'origin', 'main');
-
+    fs.cpSync(stdTplOrigin, originBare, { recursive: true });
+    fs.cpSync(stdTplRepo, repoDir, { recursive: true });
+    const gitCfgPath = path.join(repoDir, '.git', 'config');
+    fs.writeFileSync(gitCfgPath, fs.readFileSync(gitCfgPath, 'utf8').replaceAll(stdTplOrigin, originBare));
     return { repoDir, originBare };
   }
 
@@ -90,24 +124,16 @@ describe('workspace-config unit and CLI tests', () => {
     const originBare = path.join(tempBaseDir, `${name}-origin.git`);
     const upstreamBare = path.join(tempBaseDir, `${name}-upstream.git`);
     const repoDir = path.join(tempBaseDir, name);
-
-    git(tempBaseDir, 'init', '--bare', '--initial-branch=main', `${name}-origin.git`);
-    git(tempBaseDir, 'init', '--bare', '--initial-branch=main', `${name}-upstream.git`);
-
-    fs.mkdirSync(repoDir, { recursive: true });
-    git(repoDir, 'init', '--initial-branch=main');
-    git(repoDir, 'config', 'user.name', 'Fork Tester');
-    git(repoDir, 'config', 'user.email', 'fork@example.invalid');
-    git(repoDir, 'config', 'commit.gpgsign', 'false');
-
-    fs.writeFileSync(path.join(repoDir, 'README.md'), '# Fork Repo\n');
-    git(repoDir, 'add', 'README.md');
-    git(repoDir, 'commit', '-m', 'Initial commit');
-    git(repoDir, 'remote', 'add', 'origin', originBare);
-    git(repoDir, 'remote', 'add', 'upstream', upstreamBare);
-    git(repoDir, 'push', 'origin', 'main');
-    git(repoDir, 'push', 'upstream', 'main');
-
+    fs.cpSync(forkTplOrigin, originBare, { recursive: true });
+    fs.cpSync(forkTplUpstream, upstreamBare, { recursive: true });
+    fs.cpSync(forkTplRepo, repoDir, { recursive: true });
+    const gitCfgPath = path.join(repoDir, '.git', 'config');
+    fs.writeFileSync(
+      gitCfgPath,
+      fs.readFileSync(gitCfgPath, 'utf8')
+        .replaceAll(forkTplOrigin, originBare)
+        .replaceAll(forkTplUpstream, upstreamBare),
+    );
     return { repoDir, originBare, upstreamBare };
   }
 
@@ -116,18 +142,7 @@ describe('workspace-config unit and CLI tests', () => {
     stdout: string;
     stderr: string;
   } {
-    const res = spawnSync(process.execPath, [
-      '--import', tsxLoader, CLI_PATH, ...args,
-    ], {
-      cwd,
-      encoding: 'utf-8',
-      timeout: 15000,
-    });
-    return {
-      status: res.status,
-      stdout: res.stdout ?? '',
-      stderr: res.stderr ?? '',
-    };
+    return executeInProcessCli(() => runNonInteractiveCli(args), { cwd });
   }
 
   function writeSnakemakeLayout(repoDir: string, resultsDir: string): void {

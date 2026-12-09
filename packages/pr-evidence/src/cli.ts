@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { landReviewed } from './landing.js';
 import { capture, readback, verify, reviewedIdentity } from './evidence.js';
@@ -24,8 +25,9 @@ function parseMaxBlobBytes(raw: string | undefined): number | undefined {
   return Number(raw);
 }
 
-function main(): void {
+function executeCommand(argv: string[]): number {
   const { positionals, values } = parseArgs({
+    args: argv,
     allowPositionals: true,
     options: {
       help: { type: 'boolean', short: 'h' },
@@ -48,7 +50,7 @@ function main(): void {
   });
   if (values.help) {
     console.log(usage);
-    return;
+    return 0;
   }
   const [mode] = positionals;
   if (positionals.length !== 1 || !['capture', 'verify', 'readback', 'land', 'hygiene'].includes(mode) || !values.worktree) {
@@ -109,8 +111,7 @@ function main(): void {
       maxBlobBytes,
     });
     console.log(JSON.stringify(result));
-    if (!result.ok) process.exitCode = 1;
-    return;
+    return result.ok ? 0 : 1;
   }
 
   const options = {
@@ -125,8 +126,7 @@ function main(): void {
       maxBlobBytes,
     });
     console.log(JSON.stringify(result));
-    if (result.outcome !== 'landed') process.exitCode = 1;
-    return;
+    return result.outcome !== 'landed' ? 1 : 0;
   }
   if (mode === 'verify' && !reviewed) throw new Error('verify requires --review');
   if (mode === 'readback' && !reviewed
@@ -136,14 +136,32 @@ function main(): void {
   const result = mode === 'verify' && reviewed ? verify(options, reviewed)
     : mode === 'readback' ? readback(options, reviewed) : capture(options);
   console.log(JSON.stringify(result));
+  return 0;
 }
 
-try {
-  main();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  if (error instanceof Error && 'details' in error && error.details) {
-    console.error(JSON.stringify(error.details));
+export function runCli(argv: string[] = process.argv.slice(2)): number {
+  try {
+    return executeCommand(argv);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    if (error instanceof Error && 'details' in error && error.details) {
+      console.error(JSON.stringify(error.details));
+    }
+    return 1;
   }
-  process.exitCode = 1;
 }
+
+/* v8 ignore start -- direct CLI process bootstrap is covered by tests/e2e/built-cli-smoke.test.ts */
+function isMainEntry(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMainEntry()) {
+  process.exitCode = runCli(process.argv.slice(2));
+}
+/* v8 ignore stop */

@@ -12,11 +12,19 @@ import {
   type InitOptions,
   type DispatchOptions,
   type ResolveOptions,
-  type InspectOptions,
 } from "./run-operations/index.js";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type CliOptions = Record<string, any>;
+type CliOptions = Record<string, string | boolean | string[] | number | undefined>;
+
+function optStr(o: CliOptions, key: string): string | undefined {
+  const value = o[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+function optStrArray(o: CliOptions, key: string): string[] | undefined {
+  const value = o[key];
+  return Array.isArray(value) ? value : undefined;
+}
 
 export function loadDispatchRequest(filename: string): unknown {
   if (!path.isAbsolute(filename)) {
@@ -174,9 +182,9 @@ function formatUsage(command?: string): string {
   ].join("\n");
 }
 
-export async function main(
+export function runCli(
   argv: string[] = process.argv.slice(2),
-): Promise<number> {
+): number {
   try {
     const [command, ...args] = argv;
     if (args.length === 0 && (command === "-h" || command === "--help")) {
@@ -206,53 +214,62 @@ export async function main(
       o.options = o.option;
     }
     for (const key of ["delivery_attempts_max", "replans_max"]) {
-      if (o[key] != null) {
-        if (!/^-?\d+$/.test(String(o[key]))) {
+      const raw = o[key];
+      if (raw !== undefined) {
+        if (typeof raw !== "string" || !/^-?\d+$/.test(raw)) {
           throw new Error(`--${key.replaceAll("_", "-")} must be an integer`);
         }
-        o[key] = Number(o[key]);
+        o[key] = Number(raw);
       }
     }
 
-    if (command !== "init" && !o.receipt_root) {
+    const receiptRoot = optStr(o, "receipt_root");
+    if (command !== "init" && !receiptRoot) {
       throw new Error("--receipt-root is required");
     }
 
     let result: unknown;
     if (command === "init") {
-      if (!o.root_issue) throw new Error("--root-issue is required");
+      const rootIssue = optStr(o, "root_issue");
+      if (!rootIssue) throw new Error("--root-issue is required");
+      const repoDir = optStr(o, "repo_dir");
+      const workflow = optStr(o, "workflow");
+      const deliveryTarget = optStr(o, "delivery_target");
+      const baseRemote = optStr(o, "base_remote");
+      const pushRemote = optStr(o, "push_remote");
+      const baseBranch = optStr(o, "base_branch");
+      const worktreeContainer = optStr(o, "worktree_container");
       const initOpts: InitOptions = {
-        root_issue: o.root_issue,
-        ...(o.receipt_root ? { receipt_root: o.receipt_root } : {}),
-        ...(o.repo_dir ? { repo_dir: o.repo_dir } : {}),
-        ...(o.workflow ? { workflow: o.workflow } : {}),
+        root_issue: rootIssue,
+        ...(receiptRoot ? { receipt_root: receiptRoot } : {}),
+        ...(repoDir ? { repo_dir: repoDir } : {}),
+        ...(workflow ? { workflow } : {}),
         ...(o.force !== undefined ? { force: Boolean(o.force) } : {}),
         ...(o.require_config !== undefined
           ? { require_config: Boolean(o.require_config) }
           : {}),
-        ...(o.delivery_attempts_max !== undefined
-          ? { delivery_attempts_max: Number(o.delivery_attempts_max) }
+        ...(typeof o.delivery_attempts_max === "number"
+          ? { delivery_attempts_max: o.delivery_attempts_max }
           : {}),
-        ...(o.replans_max !== undefined
-          ? { replans_max: Number(o.replans_max) }
+        ...(typeof o.replans_max === "number"
+          ? { replans_max: o.replans_max }
           : {}),
-        ...(o.delivery_target ? { delivery_target: o.delivery_target } : {}),
-        ...(o.base_remote ? { base_remote: o.base_remote } : {}),
-        ...(o.push_remote ? { push_remote: o.push_remote } : {}),
-        ...(o.base_branch ? { base_branch: o.base_branch } : {}),
-        ...(o.worktree_container
-          ? { worktree_container: o.worktree_container }
-          : {}),
+        ...(deliveryTarget ? { delivery_target: deliveryTarget } : {}),
+        ...(baseRemote ? { base_remote: baseRemote } : {}),
+        ...(pushRemote ? { push_remote: pushRemote } : {}),
+        ...(baseBranch ? { base_branch: baseBranch } : {}),
+        ...(worktreeContainer ? { worktree_container: worktreeContainer } : {}),
       };
       result = initWorkflow(initOpts);
     } else if (command === "dispatch") {
-      if (!path.isAbsolute(o.receipt_root)) {
+      if (!receiptRoot || !path.isAbsolute(receiptRoot)) {
         throw new Error(
-          `Receipt root must be absolute, received '${o.receipt_root}'`,
+          `Receipt root must be absolute, received '${receiptRoot ?? ""}'`,
         );
       }
-      if (!o.request) throw new Error("--request is required");
-      const decodedRequest = loadDispatchRequest(o.request);
+      const requestPath = optStr(o, "request");
+      if (!requestPath) throw new Error("--request is required");
+      const decodedRequest = loadDispatchRequest(requestPath);
       if (
         !decodedRequest ||
         typeof decodedRequest !== "object" ||
@@ -268,76 +285,88 @@ export async function main(
       }
       result = dispatchTask({
         ...requestRecord,
-        receipt_root: o.receipt_root,
+        receipt_root: receiptRoot,
       } as DispatchOptions);
     } else if (command === "complete") {
-      if (!o.report) throw new Error("--report is required");
-      const reportText = readReportText(String(o.report));
+      const reportArg = optStr(o, "report");
+      if (!reportArg) throw new Error("--report is required");
+      const reportText = readReportText(reportArg);
+      const decision = optStr(o, "decision");
+      const reason = optStr(o, "reason");
+      const nextStage = optStr(o, "next_stage");
+      const planDispatchId = optStr(o, "plan_dispatch_id");
+      const noChangeDispatchId = optStr(o, "no_change_dispatch_id");
+      const landingDispatchId = optStr(o, "landing_dispatch_id");
+      const skipStage = optStrArray(o, "skip_stage");
+      const optionList = optStrArray(o, "options");
       const hasInlineResolveFlags =
-        o.decision !== undefined ||
-        o.reason !== undefined ||
-        o.next_stage !== undefined ||
-        o.plan_dispatch_id !== undefined ||
-        o.no_change_dispatch_id !== undefined ||
-        o.landing_dispatch_id !== undefined ||
-        o.skip_stage !== undefined ||
-        o.options !== undefined;
+        decision !== undefined ||
+        reason !== undefined ||
+        nextStage !== undefined ||
+        planDispatchId !== undefined ||
+        noChangeDispatchId !== undefined ||
+        landingDispatchId !== undefined ||
+        skipStage !== undefined ||
+        optionList !== undefined;
 
       let inlineResolve: Omit<ResolveOptions, "receipt_root"> | undefined;
       if (hasInlineResolveFlags) {
-        if (!o.decision || !o.reason) {
+        if (!decision || !reason) {
           throw new Error(
             "--decision and --reason are required when inline resolve flags are supplied",
           );
         }
-        if (!VALID_DECISIONS.includes(o.decision)) {
+        if (!VALID_DECISIONS.includes(decision)) {
           throw new Error(
-            `Invalid decision '${o.decision}'. Must strictly be one of 'wait_user' | 'continue' | 'halt' | 'finish'.`,
+            `Invalid decision '${decision}'. Must strictly be one of 'wait_user' | 'continue' | 'halt' | 'finish'.`,
           );
         }
         inlineResolve = {
-          decision: o.decision as "wait_user" | "continue" | "halt" | "finish",
-          reason: o.reason,
-          options: o.options,
-          next_stage: o.next_stage ?? null,
-          plan_dispatch_id: o.plan_dispatch_id,
-          no_change_dispatch_id: o.no_change_dispatch_id,
-          landing_dispatch_id: o.landing_dispatch_id,
-          ...(o.skip_stage ? { skip_stages: o.skip_stage } : {}),
+          decision: decision as "wait_user" | "continue" | "halt" | "finish",
+          reason,
+          options: optionList,
+          next_stage: nextStage ?? null,
+          plan_dispatch_id: planDispatchId,
+          no_change_dispatch_id: noChangeDispatchId,
+          landing_dispatch_id: landingDispatchId,
+          ...(skipStage ? { skip_stages: skipStage } : {}),
         };
       }
 
       result = completeDispatch({
-        receipt_root: o.receipt_root,
-        dispatch_id: o.dispatch_id,
+        receipt_root: receiptRoot!,
+        dispatch_id: optStr(o, "dispatch_id"),
         report: reportText,
         ...(inlineResolve ? { inline_resolve: inlineResolve } : {}),
       });
     } else if (command === "resolve") {
-      if (!o.decision || !o.reason) {
+      const decision = optStr(o, "decision");
+      const reason = optStr(o, "reason");
+      if (!decision || !reason) {
         throw new Error("--decision and --reason are required");
       }
-      if (!VALID_DECISIONS.includes(o.decision)) {
+      if (!VALID_DECISIONS.includes(decision)) {
         throw new Error(
-          `Invalid decision '${o.decision}'. Must strictly be one of 'wait_user' | 'continue' | 'halt' | 'finish'.`,
+          `Invalid decision '${decision}'. Must strictly be one of 'wait_user' | 'continue' | 'halt' | 'finish'.`,
         );
       }
+      const skipStage = optStrArray(o, "skip_stage");
       result = resolveDecision({
-        receipt_root: o.receipt_root,
-        decision: o.decision as "wait_user" | "continue" | "halt" | "finish",
-        reason: o.reason,
-        options: o.options,
-        next_stage: o.next_stage ?? null,
-        plan_dispatch_id: o.plan_dispatch_id,
-        no_change_dispatch_id: o.no_change_dispatch_id,
-        landing_dispatch_id: o.landing_dispatch_id,
-        ...(o.skip_stage ? { skip_stages: o.skip_stage } : {}),
-      } as ResolveOptions);
+        receipt_root: receiptRoot!,
+        decision: decision as "wait_user" | "continue" | "halt" | "finish",
+        reason,
+        options: optStrArray(o, "options"),
+        next_stage: optStr(o, "next_stage") ?? null,
+        plan_dispatch_id: optStr(o, "plan_dispatch_id"),
+        no_change_dispatch_id: optStr(o, "no_change_dispatch_id"),
+        landing_dispatch_id: optStr(o, "landing_dispatch_id"),
+        ...(skipStage ? { skip_stages: skipStage } : {}),
+      });
     } else if (command === "inspect") {
       result = inspectState({
-        receipt_root: o.receipt_root,
-        field: o.field,
-      } as InspectOptions);
+        receipt_root: receiptRoot!,
+        field: optStr(o, "field"),
+      });
     }
 
     console.log(
@@ -352,6 +381,13 @@ export async function main(
     );
     return 1;
   }
+}
+
+/* v8 ignore start -- direct CLI process bootstrap is covered by tests/e2e/built-cli-smoke.test.ts */
+export async function main(
+  argv: string[] = process.argv.slice(2),
+): Promise<number> {
+  return runCli(argv);
 }
 
 function isMainEntry(): boolean {
@@ -376,3 +412,4 @@ if (isMainEntry()) {
       process.exit(1);
     });
 }
+/* v8 ignore stop */

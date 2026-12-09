@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -13,8 +13,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { executeInProcessCli } from '../../../tests/support/in-process-cli.js';
+import { runCli as runKnowledgeCli } from '../src/cli.js';
 import {
   KnowledgeError,
   KnowledgeStore,
@@ -22,7 +24,6 @@ import {
   parseProjectKnowledgeConfig,
 } from '../src/index.js';
 
-const CLI_PATH = resolve(import.meta.dirname, '../src/cli.ts');
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -56,10 +57,7 @@ function runCli(args: string[], env: Record<string, string> = {}): {
   stderr: string;
   json: Record<string, unknown>;
 } {
-  const res = spawnSync(process.execPath, ['--import', 'tsx', CLI_PATH, ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, ...env },
-  });
+  const res = executeInProcessCli(() => runKnowledgeCli(args), { env });
   return {
     status: res.status,
     stdout: res.stdout,

@@ -6,9 +6,9 @@ import { parseArgs } from "node:util";
 import { loadEnvelope, selectViewField } from "./run-operations/index.js";
 import { isObject, validateTaskInputEnvelope } from "./protocol/index.js";
 
-export async function main(
+export function runCli(
   argv: string[] = process.argv.slice(2),
-): Promise<number> {
+): number {
   try {
     const { values, positionals } = parseArgs({
       args: argv,
@@ -60,8 +60,14 @@ export async function main(
     const inputs = section("inputs"),
       contract = section("contract");
     const criteria = inputs.acceptance_criteria;
+    const asText = (v: unknown, fallback = ""): string =>
+      typeof v === "string"
+        ? v
+        : typeof v === "number" || typeof v === "boolean"
+          ? String(v)
+          : fallback;
     console.log(
-      `Envelope: ${absolute} (v${data.schema_version ?? "1.0"})\nTask: ${t.logical_stage ?? "unknown"} (step ${t.step_index ?? "?"}, attempt ${t.attempt ?? "?"}) | Root: #${t.root_issue_id ?? "?"}, Current: #${t.current_issue_id ?? "?"}\nProvider: ${p.type ?? "unknown"} -> ${p.target ?? "unknown"}\nEnvironment: ${e.working_directory ?? "unknown"} (repo: ${e.repository ?? ""}, base: ${e.base_branch ?? ""}, branch: ${e.branch ?? ""})\nInputs: Objective="${inputs.objective ?? ""}", Criteria=${Array.isArray(criteria) ? criteria.length : 0}\nContract: Receipt=${contract.receipt_path ?? ""}\nBudgets: Delivery=${b.delivery_attempts_used ?? 0}/${b.delivery_attempts_max ?? 3}, Replans=${b.replans_used ?? 0}/${b.replans_max ?? 2}`,
+      `Envelope: ${absolute} (v${asText(data.schema_version, "1.0")})\nTask: ${asText(t.logical_stage, "unknown")} (step ${asText(t.step_index, "?")}, attempt ${asText(t.attempt, "?")}) | Root: #${asText(t.root_issue_id, "?")}, Current: #${asText(t.current_issue_id, "?")}\nProvider: ${asText(p.type, "unknown")} -> ${asText(p.target, "unknown")}\nEnvironment: ${asText(e.working_directory, "unknown")} (repo: ${asText(e.repository)}, base: ${asText(e.base_branch)}, branch: ${asText(e.branch)})\nInputs: Objective="${asText(inputs.objective)}", Criteria=${Array.isArray(criteria) ? criteria.length : 0}\nContract: Receipt=${asText(contract.receipt_path)}\nBudgets: Delivery=${asText(b.delivery_attempts_used, "0")}/${asText(b.delivery_attempts_max, "3")}, Replans=${asText(b.replans_used, "0")}/${asText(b.replans_max, "2")}`,
     );
     return 0;
   } catch (error) {
@@ -70,6 +76,13 @@ export async function main(
     );
     return 1;
   }
+}
+
+/* v8 ignore start -- direct CLI process bootstrap is covered by tests/e2e/built-cli-smoke.test.ts */
+export async function main(
+  argv: string[] = process.argv.slice(2),
+): Promise<number> {
+  return runCli(argv);
 }
 
 function isMainEntry(): boolean {
@@ -94,3 +107,4 @@ if (isMainEntry()) {
       process.exit(1);
     });
 }
+/* v8 ignore stop */

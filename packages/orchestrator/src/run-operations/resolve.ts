@@ -281,9 +281,7 @@ function summarizeCleanupResult(
 export function resolveDecision(o: ResolveOptions): DecisionRecord {
   const { hooks, ...rawWithoutHooks } = o as ResolveOptions &
     Record<string, unknown>;
-  const options = parseResolveOptions(
-    rawWithoutHooks as Record<string, unknown>,
-  );
+  const options = parseResolveOptions(rawWithoutHooks);
   const root = path.resolve(o.receipt_root);
   const state = loadRun<RuntimeState>(root);
   if (state.schema_version === "1.0") {

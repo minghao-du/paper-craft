@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup } from '../src/cleanup.js';
 import { resolvePath } from '../src/git.js';
 import { mapCleanupResultToExternalReport, mapToCleanupRequest } from '../src/task-io.js';
@@ -23,31 +23,43 @@ function runGit(cwd: string, ...args: string[]): string {
   return (res.stdout ?? '').trim();
 }
 
-function setupTestEnvironment(): TestContext {
-  const rawTempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cleanup-test-'));
-  const tempDir = resolvePath(rawTempDir);
-  const originBare = path.join(tempDir, 'origin.git');
-  const repoDir = path.join(tempDir, 'repo');
+interface SeedTemplate {
+  templateDir: string;
+  originBare: string;
+  repoDir: string;
+}
 
-  // Initialize bare origin repository
-  runGit(tempDir, 'init', '--bare', '--initial-branch=main', 'origin.git');
+function createSeedTemplate(): SeedTemplate {
+  const templateDir = resolvePath(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cleanup-tpl-')));
+  const originBare = path.join(templateDir, 'origin.git');
+  const repoDir = path.join(templateDir, 'repo');
 
-  // Initialize primary checkout
+  runGit(templateDir, 'init', '--bare', '--initial-branch=main', 'origin.git');
   fs.mkdirSync(repoDir, { recursive: true });
   runGit(repoDir, 'init', '--initial-branch=main');
   runGit(repoDir, 'config', 'user.name', 'Cleanup Tester');
   runGit(repoDir, 'config', 'user.email', 'cleanup@example.com');
   runGit(repoDir, 'config', 'commit.gpgsign', 'false');
 
-  // Commit initial files
   fs.writeFileSync(path.join(repoDir, '.gitignore'), '.paper-craft/\n', 'utf-8');
   fs.writeFileSync(path.join(repoDir, 'README.md'), '# Test Project\n', 'utf-8');
   runGit(repoDir, 'add', '.gitignore', 'README.md');
   runGit(repoDir, 'commit', '-m', 'Initial commit');
-
-  // Set up origin remote and push main
   runGit(repoDir, 'remote', 'add', 'origin', originBare);
   runGit(repoDir, 'push', '-u', 'origin', 'main');
+  return { templateDir, originBare, repoDir };
+}
+
+function cloneFromTemplate(seed: SeedTemplate): TestContext {
+  const rawTempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cleanup-test-'));
+  const tempDir = resolvePath(rawTempDir);
+  const originBare = path.join(tempDir, 'origin.git');
+  const repoDir = path.join(tempDir, 'repo');
+
+  fs.cpSync(seed.originBare, originBare, { recursive: true });
+  fs.cpSync(seed.repoDir, repoDir, { recursive: true });
+  const gitCfgPath = path.join(repoDir, '.git', 'config');
+  fs.writeFileSync(gitCfgPath, fs.readFileSync(gitCfgPath, 'utf8').replaceAll(seed.originBare, originBare));
 
   const cleanupEnv = () => {
     try {
@@ -63,10 +75,19 @@ function setupTestEnvironment(): TestContext {
 }
 
 describe('Workspace Cleanup (cleanup)', () => {
+  let seed: SeedTemplate;
   let ctx: TestContext;
 
+  beforeAll(() => {
+    seed = createSeedTemplate();
+  });
+
+  afterAll(() => {
+    fs.rmSync(seed.templateDir, { recursive: true, force: true });
+  });
+
   beforeEach(() => {
-    ctx = setupTestEnvironment();
+    ctx = cloneFromTemplate(seed);
   });
 
   afterEach(() => {

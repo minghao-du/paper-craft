@@ -1,3 +1,0 @@
-git diff --cached --check -- . ':(exclude)_ignore' || exit $?
-pnpm exec lint-staged || exit $?
-pnpm docs:check --staged

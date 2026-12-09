@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util'
 import { AstaClient, AstaError } from './asta.js'
 import { PaperStore } from './store.js'
@@ -383,7 +384,7 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
   }
 }
 
-function run(argv: string[]): { help: boolean; result?: unknown } {
+function run(argv: string[], io?: { stdinText?: string }): { help: boolean; result?: unknown } {
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
     return { help: true }
   }
@@ -521,6 +522,8 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
             `Cannot read summary note file ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
           )
         }
+      } else if (io?.stdinText !== undefined) {
+        content = io.stdinText
       } else {
         if (process.stdin.isTTY) {
           invalid('Provide summary note content via piped stdin or --file <path>')
@@ -738,28 +741,21 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
   }
 }
 
-const argv = process.argv.slice(2)
-const isAsta = argv[0] === 'asta'
-const astaArgs = argv.slice(1)
-if (isAsta && astaArgs[0] === '--human' && astaArgs.length > 1) {
-  [astaArgs[0], astaArgs[1]] = [astaArgs[1], astaArgs[0]]
-}
-const positionalSeparator = astaArgs.indexOf('--')
-const humanAsta = isAsta && astaArgs.slice(0, positionalSeparator < 0 ? undefined : positionalSeparator).includes('--human')
-
-try {
-  const outcome = isAsta ? await runAsta(astaArgs) : run(argv)
+function writeCliOutcome(outcome: { help: boolean; result?: unknown; human?: string }): number {
   if (outcome.help) {
     process.stdout.write(HELP)
-  } else {
-    const human = 'human' in outcome && typeof outcome.human === 'string' ? outcome.human : undefined
-    const output = (human ?? JSON.stringify({ ok: true, result: outcome.result })) + '\n'
-    if (Buffer.byteLength(output) > RESPONSE_LIMIT) {
-      throw new CliError('output_limit', 'Response exceeds 128 KiB. Request fewer entries or a smaller range.')
-    }
-    process.stdout.write(output)
+    return 0
   }
-} catch (error) {
+  const human = 'human' in outcome && typeof outcome.human === 'string' ? outcome.human : undefined
+  const output = (human ?? JSON.stringify({ ok: true, result: outcome.result })) + '\n'
+  if (Buffer.byteLength(output) > RESPONSE_LIMIT) {
+    throw new CliError('output_limit', 'Response exceeds 128 KiB. Request fewer entries or a smaller range.')
+  }
+  process.stdout.write(output)
+  return 0
+}
+
+function writeCliError(error: unknown, humanAsta: boolean): number {
   const code = error instanceof CliError || error instanceof AstaError ? error.code : 'operation_failed'
   const message = clipped(error instanceof Error ? error.message : String(error), 500)
   if (humanAsta) {
@@ -767,5 +763,62 @@ try {
   } else {
     process.stdout.write(JSON.stringify({ ok: false, error: { code, message } }) + '\n')
   }
-  process.exitCode = 1
+  return 1
 }
+
+export function runLocalCli(
+  argv: string[] = process.argv.slice(2),
+  io?: { stdinText?: string },
+): number {
+  if (argv[0] === 'asta') {
+    return writeCliError(new CliError('invalid_input', 'runLocalCli does not support async asta commands'), false)
+  }
+  try {
+    return writeCliOutcome(run(argv, io))
+  } catch (error) {
+    return writeCliError(error, false)
+  }
+}
+
+export async function main(
+  argv: string[] = process.argv.slice(2),
+  io?: { stdinText?: string },
+): Promise<number> {
+  const isAsta = argv[0] === 'asta'
+  if (!isAsta) {
+    return runLocalCli(argv, io)
+  }
+  const astaArgs = argv.slice(1)
+  if (astaArgs[0] === '--human' && astaArgs.length > 1) {
+    [astaArgs[0], astaArgs[1]] = [astaArgs[1], astaArgs[0]]
+  }
+  const positionalSeparator = astaArgs.indexOf('--')
+  const humanAsta = astaArgs.slice(0, positionalSeparator < 0 ? undefined : positionalSeparator).includes('--human')
+  try {
+    return writeCliOutcome(await runAsta(astaArgs))
+  } catch (error) {
+    return writeCliError(error, humanAsta)
+  }
+}
+
+/* v8 ignore start -- direct CLI process bootstrap is covered by tests/e2e/built-cli-smoke.test.ts */
+function isMainEntry(): boolean {
+  if (!process.argv[1]) return false
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isMainEntry()) {
+  main(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch((err) => {
+      process.stderr.write(String(err) + '\n')
+      process.exitCode = 1
+    })
+}
+/* v8 ignore stop */

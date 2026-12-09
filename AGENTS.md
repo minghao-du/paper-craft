@@ -4,13 +4,23 @@
 
 Apply [`/pc-test-budget`](skills/pc-test-budget/SKILL.md) before adding or modifying tests in `packages/*/tests/`, `scripts/**/tests/`, or `tests/`.
 
+- **Test tiers:**
+  - `pnpm test` (`vitest.config.ts`): fast package and script unit/integration suites (`packages/*/tests/**/*.test.ts`, `scripts/**/tests/**/*.test.ts`) using `pool: 'forks'`.
+  - `pnpm test:coverage`: CI coverage gate enforcing per-file 100% statements, branches, functions, and lines on `packages/*/src/**/*.ts`, with clickable `path:line:col` diagnostics from [coverage-uncovered-locations.cjs](scripts/coverage-uncovered-locations.cjs). An uncovered line first signals dead code or a redundant same-process runtime check already guaranteed by TypeScript types — delete dead branches rather than padding coverage; live reachable contract and error paths require behavioral tests.
+  - `pnpm test:e2e` (`vitest.e2e.config.ts`): builds `dist/` and runs cross-package integration tests plus plain-Node built-artifact CLI smokes (`tests/e2e/**/*.test.ts`).
 - **Earn the test.** Identify a concrete failure mode, its consequence, and the gap left by existing tests and cheaper checks.
 - **Exercise the real entry point.** For user-facing behavior, invoke the command or public interface the caller uses. Verify side effects by independently reading back the affected state.
 - **Keep each test under 120 seconds.** Count setup, execution, and teardown.
 
 ## Development checks
 
-The [pre-commit hook](.husky/pre-commit) checks staged TypeScript with ESLint, staged whitespace, and staged bilingual documentation. The [pre-push hook](.husky/pre-push) runs type checking. [GitHub Actions](.github/workflows/checks.yml) runs lint, type checking, bilingual documentation checks, and the test suite for pull requests targeting `main` or `dev` and pushes to those branches. Run `pnpm check` for the same suite locally.
+Git hooks live in [lefthook.yml](lefthook.yml) and are installed per-worktree (via `extensions.worktreeConfig`) by [install-lefthook.mjs](scripts/install-lefthook.mjs) on `postinstall`:
+
+- `pre-commit`: runs staged non-type-aware [Oxlint](.oxlintrc.staged.json) `--fix` (auto-staging fixes), staged whitespace checks excluding `_ignore/`, and staged bilingual documentation checks.
+- `pre-merge-commit`: checks staged bilingual documentation pairing.
+- `pre-push`: runs incremental `pnpm typecheck` (`node_modules/.cache/tsconfig.tsbuildinfo`).
+
+Run focused checks locally that match the surface you changed — targeted `pnpm exec vitest run <test-file>`, focused coverage via `pnpm exec vitest run <test-file> --coverage --coverage.include='packages/<pkg>/src/<file>.ts'`, or `pnpm check:static` (`lint` + `typecheck` + `docs:check`). Avoid reflexively running the full suite before every commit or push; [GitHub Actions](.github/workflows/checks.yml) runs the full concurrent gate matrix (`PC_GATE_FAIL_FAST=1 pnpm check` via [run-gates.ts](scripts/run-gates.ts)) for pull requests targeting `main` or `dev` and pushes to those branches.
 
 ## Architecture
 

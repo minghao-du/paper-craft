@@ -1,23 +1,17 @@
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { test, expect } from 'vitest';
-import { REPO_ROOT, TSX_LOADER_PATH } from '../../../tests/support/index.js';
+import { executeInProcessCli } from '../../../tests/support/index.js';
+import { runCli as runDocsI18nCli } from '../docs-i18n.js';
 
-const script = resolve(REPO_ROOT, 'scripts/docs/docs-i18n.ts');
-const tsx = TSX_LOADER_PATH;
 function stagedFixture() {
   const root = mkdtempSync(join(tmpdir(), 'pc-docs-staged-'));
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, timeout: 5000 });
   const put = (path: string, content: string) => writeFileSync(join(root, path), content);
   const run = (...args: string[]) => {
-    const result = spawnSync(process.execPath, ['--import', tsx, script, ...args], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
-    expect(result.error, result.stderr).toBeUndefined();
+    const result = executeInProcessCli(() => runDocsI18nCli(args), { cwd: root });
     expect(result.stderr).toBe('');
     return result;
   };
@@ -123,11 +117,7 @@ test('reviewed pairs detect stale content, preserve unrelated sections and only 
     );
   };
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, ['--import', tsx, script, ...args], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
+    executeInProcessCli(() => runDocsI18nCli(args), { cwd: root });
   try {
     spawnSync('git', ['init', '-q'], { cwd: root });
     put('docs-i18n.json', JSON.stringify({ include: ['*.md'], exclude: ['AGENTS.md'], backlog: {} }));
@@ -175,11 +165,7 @@ test('adoption backlog permits only existing unpaired documents and orphan artif
   };
   const git = (...args: string[]) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, ['--import', tsx, script, ...args], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
+    executeInProcessCli(() => runDocsI18nCli(args), { cwd: root });
   try {
     git('init', '-q');
     git('config', 'user.name', 'Fixture');
@@ -227,11 +213,7 @@ test('adoption snapshot cannot move forward to exempt newly introduced documents
   const git = (...args: string[]) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
   const put = (p: string, text: string) => writeFileSync(join(root, p), text);
   const check = () =>
-    spawnSync(process.execPath, ['--import', tsx, script, 'check'], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
+    executeInProcessCli(() => runDocsI18nCli(['check']), { cwd: root });
   try {
     git('init', '-q');
     git('config', 'user.name', 'Fixture');

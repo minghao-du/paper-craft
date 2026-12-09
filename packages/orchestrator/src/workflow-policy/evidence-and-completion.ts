@@ -81,7 +81,8 @@ function describeType(value: unknown): string {
 function formatValue(value: unknown): string {
   if (typeof value === "string") return JSON.stringify(value);
   if (value === undefined) return "undefined";
-  return String(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value);
 }
 
 function isNonEmptyStringArray(value: unknown): value is string[] {
@@ -446,7 +447,7 @@ export function validateLandingRecord(
     );
   }
 
-  const result = (record.result ?? {}) as Record<string, unknown>;
+  const result = record.result ?? {};
   if (
     result.outcome !== "landed" ||
     result.merged !== true ||
@@ -717,9 +718,11 @@ export function missingClosureEvidence(
       missing.push(`${field} must be an issue object`);
       continue;
     }
-    const number = String(
-      entry.number ?? entry.issue_id ?? entry.id ?? "",
-    ).trim();
+    const rawId = entry.number ?? entry.issue_id ?? entry.id;
+    const number =
+      typeof rawId === "string" || typeof rawId === "number"
+        ? String(rawId).trim()
+        : "";
     if (number) issueNumbers.add(number);
     else missing.push(`${field}.number must identify the issue`);
     const issue = number ? ` for issue '${number}'` : "";
@@ -1389,8 +1392,9 @@ export function deriveCleanupCandidates(params: {
         tryResolveStage(workflow, r.stage)?.logical_task === workRole &&
         r.execution_status === "succeeded",
     );
-    const workCommit = isNonEmptyString(matchingWork?.result?.commit)
-      ? String(matchingWork!.result!.commit).trim()
+    const rawWorkCommit = matchingWork?.result?.commit;
+    const workCommit = isNonEmptyString(rawWorkCommit)
+      ? rawWorkCommit.trim()
       : undefined;
     const commit =
       workCommit && isValidCommitSha(workCommit) ? workCommit : bucket.commit;

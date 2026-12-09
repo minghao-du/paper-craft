@@ -12,7 +12,6 @@ import type { Root, RootContent, Nodes } from 'mdast';
 import { validateStructure } from './docs-i18n-structure.js';
 import { indexFiles, stagedPaths, workingFiles } from './docs-i18n-files.js';
 
-const root = process.cwd();
 const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
 /** Parse authored GFM with source offsets retained for exact block hashing. */
 export function markdown(text: string): Root {
@@ -77,13 +76,13 @@ const pairArtifact = (path: string) => /(?:\.md|\.i18n\.json)$/.test(path);
 const englishPath = (path: string) =>
   path.replace(/\.zh\.md$/, '.md').replace(/\.i18n\.json$/, '.md');
 
-function main() {
-  const args = process.argv.slice(2).filter((x) => x !== '--');
+export function runDocsI18nCli(argv: string[] = process.argv.slice(2)): number {
+  const args = argv.filter((x) => x !== '--');
   if (args.includes('--help') || args.includes('-h')) {
     console.log(
       'Usage: docs:i18n:<list|check|record> [English.md ...]\ncheck: all active pairs, named pairs, or changed pairs from the Git index with --staged.\nrecord: explicitly named reviewed pairs only.\nRun: pnpm docs:i18n:check -- README.md',
     );
-    return;
+    return 0;
   }
   const [command, ...options] = args;
   if (!['list', 'check', 'record'].includes(command))
@@ -96,7 +95,7 @@ function main() {
   const changed = staged ? stagedPaths() : [];
   const manifestChanged = changed.includes(manifestPath);
   const changedPairs = changed.filter(pairArtifact).map(englishPath);
-  if (staged && !manifestChanged && !changedPairs.length) return;
+  if (staged && !manifestChanged && !changedPairs.length) return 0;
   const files = staged ? indexFiles() : workingFiles;
   const manifest = JSON.parse(files.read(manifestPath)) as {
     include: string[];
@@ -107,7 +106,7 @@ function main() {
   const eligible = (p: string) =>
     manifest.include.some((g) => matchesGlob(p, g)) &&
     !manifest.exclude.some((g) => matchesGlob(p, g));
-  if (staged && !manifestChanged && !changedPairs.some(eligible)) return;
+  if (staged && !manifestChanged && !changedPairs.some(eligible)) return 0;
   if (manifest.adoption) {
     const firstManifest = execFileSync(
       'git',
@@ -147,6 +146,7 @@ function main() {
     if (history.trim() || files.entry(pairPaths(path).zh) || files.entry(pairPaths(path).record))
       throw new Error(`migrated pair cannot return to backlog: ${path}`);
   }
+  const root = process.cwd();
   const selected =
     options.length && !staged ? options.map((p) => relative(root, resolve(p))) : [...sources];
   for (const path of selected)
@@ -186,13 +186,18 @@ function main() {
       failures++;
     }
   }
-  if (failures) process.exitCode = 1;
+  return failures ? 1 : 0;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+
+export function runCli(argv: string[] = process.argv.slice(2)): number {
   try {
-    main();
+    return runDocsI18nCli(argv);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
+    return 1;
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  process.exitCode = runCli(process.argv.slice(2));
 }

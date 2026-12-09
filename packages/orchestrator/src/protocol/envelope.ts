@@ -219,7 +219,7 @@ export function assertTaskInputEnvelope(
 }
 
 /** Validate a value or JSON string, preserving its fields and values as supplied. */
-export function parseTaskInputEnvelope(raw: string | unknown): TaskInputEnvelope {
+export function parseTaskInputEnvelope(raw: unknown): TaskInputEnvelope {
   let value: unknown = raw;
   if (typeof raw === "string") {
     try {

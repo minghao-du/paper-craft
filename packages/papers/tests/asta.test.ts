@@ -1,22 +1,12 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { test } from 'vitest'
-
-const runFile = promisify(execFile)
-const cliPath = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
-const runtimeImport =
-  process.env.PAPERS_TEST_IMPORT ??
-  fileURLToPath(new URL('../../../node_modules/tsx/dist/loader.mjs', import.meta.url))
-const redirectToFakeService = 'data:text/javascript,' + encodeURIComponent(
-  'const request = fetch; globalThis.fetch = (url, options) => request(process.env.ASTA_TEST_URL, options)',
-)
+import { executeInProcessCliAsync } from '../../../tests/support/in-process-cli.js'
+import { main as runPapersCli } from '../src/cli.js'
 
 type Call = { key: string | undefined; body: unknown }
 type Reply = { status?: number; headers?: Record<string, string>; body?: string }
@@ -47,46 +37,43 @@ async function withFakeService(
   ) => Promise<void>,
 ) {
   const calls: Call[] = []
-  const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = []
-    for await (const chunk of request) chunks.push(chunk)
-    calls.push({ key: request.headers['x-api-key']?.toString(), body: JSON.parse(Buffer.concat(chunks).toString()) })
-    const reply = replies[calls.length - 1] ?? { status: 500 }
-    response.writeHead(reply.status ?? 200, reply.headers)
-    response.end(reply.body)
+  const server = createServer((request, response) => {
+    void (async () => {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(chunk)
+      calls.push({ key: request.headers['x-api-key']?.toString(), body: JSON.parse(Buffer.concat(chunks).toString()) })
+      const reply = replies[calls.length - 1] ?? { status: 500 }
+      response.writeHead(reply.status ?? 200, reply.headers)
+      response.end(reply.body)
+    })()
   })
   const cwd = mkdtempSync(join(tmpdir(), 'papers-asta-test-'))
+  const originalFetch = globalThis.fetch
   try {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const address = server.address()
     assert(address && typeof address === 'object')
+    const targetUrl = `http://127.0.0.1:${address.port}/mcp/v1`
+    globalThis.fetch = (_input: unknown, init?: RequestInit) =>
+      originalFetch(targetUrl, init)
     await work(async (args, apiKey = 'fixture-key') => {
-      try {
-        const result = await runFile(
-          process.execPath,
-          ['--import', runtimeImport, '--import', redirectToFakeService, cliPath, 'asta', ...args],
-          {
-            cwd,
-            env: {
-              ...process.env,
-              ASTA_API_KEY: apiKey,
-              ASTA_TEST_URL: `http://127.0.0.1:${address.port}/mcp/v1`,
-              PC_PAPERS_DIR: join(cwd, 'papers'),
-              ZOTERO_PATH: join(cwd, 'zotero'),
-            },
-            timeout: 5_000,
+      const result = await executeInProcessCliAsync(
+        () => runPapersCli(['asta', ...args]),
+        {
+          cwd,
+          env: {
+            ASTA_API_KEY: apiKey,
+            PC_PAPERS_DIR: join(cwd, 'papers'),
+            ZOTERO_PATH: join(cwd, 'zotero'),
           },
-        )
-        return { ...result, status: 0 }
-      } catch (error) {
-        const failure = error as { code?: unknown; stdout?: string; stderr?: string }
-        if (typeof failure.code !== 'number') throw error
-        return { stdout: failure.stdout ?? '', stderr: failure.stderr ?? '', status: failure.code }
-      }
+        },
+      )
+      return { stdout: result.stdout, stderr: result.stderr, status: result.status ?? 1 }
     }, calls)
     assert.deepEqual(readdirSync(cwd), [])
   } finally {
+    globalThis.fetch = originalFetch
     await new Promise<void>((resolve) => server.close(() => resolve()))
     rmSync(cwd, { recursive: true, force: true })
   }

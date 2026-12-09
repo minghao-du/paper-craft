@@ -48,7 +48,6 @@ import {
   type CleanupResult,
   type DetachedCleanupCandidate,
   type OwnershipEvidence,
-  type PrDeliveryEvidence,
   type ResourceDisposition,
   type TaskBranchCleanupCandidate,
   type VenvConfirmation,
@@ -199,7 +198,7 @@ function branchDeliveryProof(
 
   const prId =
     typeof prVal === 'object' && 'number' in prVal
-      ? String((prVal as PrDeliveryEvidence).number)
+      ? String(prVal.number)
       : String(prVal);
 
   // Fetch PR evidence from GitHub

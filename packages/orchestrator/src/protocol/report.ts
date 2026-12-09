@@ -79,7 +79,7 @@ function normalizeCompactReport(raw: unknown): CompactReport {
     result: raw.result,
     receipt_path: receipt_path.trim(),
     summary: summary.trim(),
-    ...(dispatch_id ? { dispatch_id: (dispatch_id as string).trim() } : {}),
+    ...(typeof dispatch_id === "string" && dispatch_id ? { dispatch_id: dispatch_id.trim() } : {}),
   };
 }
 
@@ -87,7 +87,7 @@ function normalizeCompactReport(raw: unknown): CompactReport {
  * Parse a report from transport form: a JSON string (CLI argument or file
  * contents) or an already-parsed value, then validate it.
  */
-export function parseReportInput(raw: string | unknown): CompactReport {
+export function parseReportInput(raw: unknown): CompactReport {
   let value: unknown = raw;
   if (typeof raw === "string") {
     try {

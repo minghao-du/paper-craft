@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "extends": ["./.oxlintrc.json"],
+  "options": {
+    "typeAware": false
+  },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/coverage/**",
+    "**/node_modules/**",
+    "_ignore/**",
+    ".paper-craft/**",
+    ".runtime/**",
+    ".worktrees/**",
+    "**/*.js",
+    "**/*.mjs",
+    "**/*.cjs",
+    "**/*.config.ts"
+  ]
+}
