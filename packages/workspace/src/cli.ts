@@ -22,7 +22,6 @@ import {
   mapPreparedWorkspaceToResult,
   mapToCleanupRequest,
   mapToPrepareRequest,
-  RawPrepareCliArgs,
   resolvePrepareIssueIds,
   WorkspaceTaskInput,
 } from './task-io.js';
@@ -329,7 +328,7 @@ async function runPrepare(
 ): Promise<number> {
   let mapped;
   try {
-    mapped = mapToPrepareRequest(args as RawPrepareCliArgs, envelope);
+    mapped = mapToPrepareRequest(args, envelope);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`Worktree preparation blocked. ${msg}`);
@@ -522,6 +521,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   return runPrepare(args, envelope);
 }
 
+/* v8 ignore start -- direct CLI process bootstrap is covered by tests/e2e/built-cli-smoke.test.ts */
 const isDirectRun =
   process.argv[1] &&
   (path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)) ||
@@ -537,3 +537,4 @@ if (isDirectRun) {
     },
   );
 }
+/* v8 ignore stop */

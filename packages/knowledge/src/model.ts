@@ -3,7 +3,6 @@ import { posix } from 'node:path';
 import {
   AssessStatusResult,
   AssessmentScope,
-  AssessmentStatus,
   HeadingOutline,
   IngestionRecord,
   IntegrityIssue,
@@ -795,7 +794,7 @@ export function validateIngestionRecord(raw: unknown): IngestionRecord {
     source_version,
     assessment,
     ...(question !== undefined ? { question } : {}),
-    status: status as AssessmentStatus,
+    status,
     files: validatedFiles,
     reason,
     processed_at,

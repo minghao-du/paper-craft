@@ -71,44 +71,91 @@ Options:
 `);
 }
 
+function cmdInitFromJson(values: Record<string, unknown>, repoDir: string): number {
+  const pruneUnknownKeys = Boolean(values['prune-unknown']);
+  if (typeof values['config-json'] !== 'string') {
+    process.stderr.write('Error: --config-json must be a JSON string.\n');
+    return 1;
+  }
+  let parsedConfig: unknown;
+  try {
+    parsedConfig = JSON.parse(values['config-json']);
+  } catch (err: unknown) {
+    process.stderr.write(`Error: Invalid JSON passed to --config-json: ${errorMessage(err)}\n`);
+    return 1;
+  }
+
+  if (parsedConfig === null || typeof parsedConfig !== 'object' || Array.isArray(parsedConfig)) {
+    process.stderr.write('Error: --config-json must be a JSON object.\n');
+    return 1;
+  }
+
+  let primaryCheckout: string;
+  try {
+    primaryCheckout = findPrimaryCheckout(repoDir);
+  } catch (err: unknown) {
+    process.stderr.write(`Error: ${errorMessage(err)}\n`);
+    return 1;
+  }
+
+  try {
+    const result = saveWorkspaceConfigInitialization({
+      primaryCheckout,
+      config: parsedConfig,
+      force: Boolean(values.force),
+      pruneUnknownKeys,
+    });
+    console.log(JSON.stringify(result.config, null, 2));
+    return 0;
+  } catch (err: unknown) {
+    process.stderr.write(`Error: ${errorMessage(err)}\n`);
+    return 1;
+  }
+}
+
+function cmdInitNonInteractive(values: Record<string, unknown>, repoDir: string): number {
+  if (values['config-json'] !== undefined) {
+    return cmdInitFromJson(values, repoDir);
+  }
+  const pruneUnknownKeys = Boolean(values['prune-unknown']);
+  let preparation: WorkspaceConfigInitPreparation;
+  try {
+    preparation = prepareWorkspaceConfigInitialization(repoDir, values);
+  } catch (err: unknown) {
+    process.stderr.write(`Error: ${errorMessage(err)}\n`);
+    return 1;
+  }
+
+  const isDefaults = Boolean(values.defaults || values.yes);
+  if (preparation.removedCleanupRules.length && !isDefaults) {
+    process.stderr.write('Review the removal of legacy output-deletion rules with /pc-config or pass --defaults to accept them.\n');
+    return 1;
+  }
+
+  try {
+    const result = saveWorkspaceConfigInitialization({
+      primaryCheckout: preparation.primaryCheckout,
+      config: preparation.draft,
+      force: true,
+      pruneUnknownKeys,
+    });
+    console.log(JSON.stringify(result.config, null, 2));
+    return 0;
+  } catch (err: unknown) {
+    process.stderr.write(`${errorMessage(err)}\n`);
+    return 1;
+  }
+}
+
 async function cmdInit(values: Record<string, unknown>, repoDir: string): Promise<number> {
   const pruneUnknownKeys = Boolean(values['prune-unknown']);
 
   if (values['config-json'] !== undefined) {
-    let parsedConfig: unknown;
-    try {
-      parsedConfig = JSON.parse(String(values['config-json']));
-    } catch (err: unknown) {
-      process.stderr.write(`Error: Invalid JSON passed to --config-json: ${errorMessage(err)}\n`);
-      return 1;
-    }
+    return cmdInitFromJson(values, repoDir);
+  }
 
-    if (parsedConfig === null || typeof parsedConfig !== 'object' || Array.isArray(parsedConfig)) {
-      process.stderr.write('Error: --config-json must be a JSON object.\n');
-      return 1;
-    }
-
-    let primaryCheckout: string;
-    try {
-      primaryCheckout = findPrimaryCheckout(repoDir);
-    } catch (err: unknown) {
-      process.stderr.write(`Error: ${errorMessage(err)}\n`);
-      return 1;
-    }
-
-    try {
-      const result = saveWorkspaceConfigInitialization({
-        primaryCheckout,
-        config: parsedConfig,
-        force: Boolean(values.force),
-        pruneUnknownKeys,
-      });
-      console.log(JSON.stringify(result.config, null, 2));
-      return 0;
-    } catch (err: unknown) {
-      process.stderr.write(`Error: ${errorMessage(err)}\n`);
-      return 1;
-    }
+  if (!process.stdin.isTTY) {
+    return cmdInitNonInteractive(values, repoDir);
   }
 
   let preparation: WorkspaceConfigInitPreparation;
@@ -122,21 +169,14 @@ async function cmdInit(values: Record<string, unknown>, repoDir: string): Promis
   const isDefaults = Boolean(values.defaults || values.yes);
 
   if (preparation.configExists && !values.force && !isDefaults) {
-    if (process.stdin.isTTY) {
-      process.stderr.write(`Configuration already exists at ${preparation.configPath}. Use --force to overwrite.\n`);
-      return 1;
-    }
+    process.stderr.write(`Configuration already exists at ${preparation.configPath}. Use --force to overwrite.\n`);
+    return 1;
   }
 
   let { draft } = preparation;
   const { primaryCheckout, isFork, removedCleanupRules } = preparation;
 
-  if (removedCleanupRules.length && !process.stdin.isTTY && !isDefaults) {
-    process.stderr.write('Review the removal of legacy output-deletion rules with /pc-config or pass --defaults to accept them.\n');
-    return 1;
-  }
-
-  const isInteractive = process.stdin.isTTY && !isDefaults;
+  const isInteractive = !isDefaults;
   if (isInteractive) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     try {
@@ -220,7 +260,7 @@ async function cmdInit(values: Record<string, unknown>, repoDir: string): Promis
   }
 }
 
-async function cmdShow(repoDir: string): Promise<number> {
+function cmdShow(repoDir: string): number {
   let saved: SavedWorkspaceConfig | null;
   try {
     saved = loadWorkspaceConfig({ repoDir });
@@ -240,7 +280,7 @@ async function cmdShow(repoDir: string): Promise<number> {
   return 0;
 }
 
-async function cmdValidate(repoDir: string): Promise<number> {
+function cmdValidate(repoDir: string): number {
   let saved: SavedWorkspaceConfig | null;
   try {
     saved = loadWorkspaceConfig({ repoDir });
@@ -268,7 +308,7 @@ async function cmdValidate(repoDir: string): Promise<number> {
   return 0;
 }
 
-async function cmdAudit(repoDir: string): Promise<number> {
+function cmdAudit(repoDir: string): number {
   try {
     const report = auditWorkspaceProject(repoDir);
     console.log(JSON.stringify(report, null, 2));
@@ -279,10 +319,9 @@ async function cmdAudit(repoDir: string): Promise<number> {
   }
 }
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
-  let parsed;
+function parseCliArgs(argv: string[]) {
   try {
-    parsed = parseArgs({
+    return parseArgs({
       args: argv,
       options,
       allowPositionals: true,
@@ -290,9 +329,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     });
   } catch (err: unknown) {
     process.stderr.write(`Error: ${errorMessage(err)}\n`);
-    return 1;
+    return undefined;
   }
+}
 
+function runCommonCommands(
+  parsed: NonNullable<ReturnType<typeof parseCliArgs>>,
+  initHandler: (values: Record<string, unknown>, repoDir: string) => number,
+): number {
   if (parsed.values.help) {
     printHelp();
     return 0;
@@ -326,7 +370,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
   switch (subcommand) {
     case 'init':
-      return cmdInit(parsed.values, repoDir);
+      return initHandler(parsed.values, repoDir);
     case 'show':
       return cmdShow(repoDir);
     case 'artifact-policy': {
@@ -359,6 +403,23 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
 }
 
+export function runNonInteractiveCli(argv: string[] = process.argv.slice(2)): number {
+  const parsed = parseCliArgs(argv);
+  if (!parsed) return 1;
+  return runCommonCommands(parsed, cmdInitNonInteractive);
+}
+
+/* v8 ignore start -- interactive TTY wizard and direct CLI process bootstrap are covered by built-cli-smoke */
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const parsed = parseCliArgs(argv);
+  if (!parsed) return 1;
+  if (parsed.positionals[0] === 'init' && !parsed.values.help && parsed.positionals.length <= 1) {
+    const repoDir = parsed.values['repo-dir'] ? String(parsed.values['repo-dir']) : '.';
+    return cmdInit(parsed.values, repoDir);
+  }
+  return runCommonCommands(parsed, cmdInitNonInteractive);
+}
+
 function isMainEntry(): boolean {
   if (!process.argv[1]) return false;
   try {
@@ -376,3 +437,4 @@ if (isMainEntry()) {
     process.exit(1);
   });
 }
+/* v8 ignore stop */

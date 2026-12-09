@@ -71,7 +71,7 @@ export type PreparedWorkspaceResult = {
 
 export interface PrDeliveryEvidence {
   number: number;
-  state: 'MERGED' | 'OPEN' | 'CLOSED' | string;
+  state: string;
   merged?: boolean;
   headRepository?: string;
   headBranch?: string;

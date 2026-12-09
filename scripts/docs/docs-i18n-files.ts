@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { relative, resolve, posix } from 'node:path';
 
-const root = process.cwd();
 const privatePath = (path: string) => path.split('/').includes('_ignore');
 const outside = (path: string) => path === '..' || path.startsWith('../') || path.startsWith('/');
 const skipped = new Set(['.git', 'node_modules', 'dist', 'vendor', '.paper-craft', '_ignore']);
@@ -15,6 +14,7 @@ export type DocsFiles = {
 };
 
 function walk(dir = ''): string[] {
+  const root = process.cwd();
   return readdirSync(resolve(root, dir), { withFileTypes: true }).flatMap((entry) => {
     if (entry.isSymbolicLink() || skipped.has(entry.name)) return [];
     const path = posix.join(dir, entry.name);
@@ -27,13 +27,13 @@ export const workingFiles: DocsFiles = {
   read: (path) => {
     const target = workingFiles.entry(path);
     if (!target?.isFile) throw new Error(`missing ${path}`);
-    return readFileSync(resolve(root, target.path), 'utf8');
+    return readFileSync(resolve(process.cwd(), target.path), 'utf8');
   },
   entry: (path) => {
     if (outside(path) || privatePath(path)) return;
     try {
       const target = realpathSync(path || '.');
-      const real = relative(realpathSync(root), target);
+      const real = relative(realpathSync(process.cwd()), target);
       return {
         path: real,
         isFile: !outside(real) && !privatePath(real) && statSync(target).isFile(),

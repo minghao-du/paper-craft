@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { KnowledgeStore } from './repository.js';
-import { AssessmentScope, KnowledgeError, MutationBatch } from './types.js';
+import { KnowledgeError, MutationBatch } from './types.js';
 
 const HELP = `Usage:
   node --import tsx packages/knowledge/src/cli.ts <command> [options]
@@ -174,7 +175,7 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
   }
 }
 
-function run(argv: string[]): { help: boolean; result?: unknown } {
+function run(argv: string[], io?: { stdinText?: string }): { help: boolean; result?: unknown } {
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
     return { help: true };
   }
@@ -272,7 +273,7 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
           domain,
           sourceKey,
           sourceVersion,
-          scope: scopeRaw as AssessmentScope,
+          scope: scopeRaw,
           ...(question !== undefined ? { question } : {}),
         }),
       };
@@ -288,6 +289,8 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
         } catch (error) {
           invalid(`Cannot read mutation batch file ${filePath}: ${error instanceof Error ? error.message : String(error)}`);
         }
+      } else if (io?.stdinText !== undefined) {
+        rawJson = io.stdinText;
       } else {
         if (process.stdin.isTTY) {
           invalid('Provide mutation batch JSON via --file <path> or piped stdin');
@@ -342,26 +345,47 @@ function run(argv: string[]): { help: boolean; result?: unknown } {
   }
 }
 
-try {
-  const outcome = run(process.argv.slice(2));
-  if (outcome.help) {
-    process.stdout.write(HELP);
-  } else {
-    process.stdout.write(JSON.stringify({ ok: true, result: outcome.result }) + '\n');
+export function runCli(
+  argv: string[] = process.argv.slice(2),
+  io?: { stdinText?: string },
+): number {
+  try {
+    const outcome = run(argv, io);
+    if (outcome.help) {
+      process.stdout.write(HELP);
+    } else {
+      process.stdout.write(JSON.stringify({ ok: true, result: outcome.result }) + '\n');
+    }
+    return 0;
+  } catch (error) {
+    const code = error instanceof KnowledgeError || error instanceof CliError ? error.code : 'operation_failed';
+    const message = error instanceof Error ? error.message : String(error);
+    const details = error instanceof KnowledgeError && error.details !== undefined ? error.details : undefined;
+    process.stdout.write(
+      JSON.stringify({
+        ok: false,
+        error: {
+          code,
+          message,
+          ...(details !== undefined ? { details } : {}),
+        },
+      }) + '\n',
+    );
+    return 1;
   }
-} catch (error) {
-  const code = error instanceof KnowledgeError || error instanceof CliError ? error.code : 'operation_failed';
-  const message = error instanceof Error ? error.message : String(error);
-  const details = error instanceof KnowledgeError && error.details !== undefined ? error.details : undefined;
-  process.stdout.write(
-    JSON.stringify({
-      ok: false,
-      error: {
-        code,
-        message,
-        ...(details !== undefined ? { details } : {}),
-      },
-    }) + '\n',
-  );
-  process.exitCode = 1;
 }
+
+/* v8 ignore start -- direct CLI process bootstrap is covered by tests/e2e/built-cli-smoke.test.ts */
+function isMainEntry(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMainEntry()) {
+  process.exitCode = runCli(process.argv.slice(2));
+}
+/* v8 ignore stop */

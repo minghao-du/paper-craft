@@ -182,24 +182,32 @@ export function loadEnvelope(envelopePath: string): ProtocolTaskInputEnvelope {
   }
 }
 
+function formatConflictValue(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value);
+}
+
 /**
  * Compare two values and verify no business conflict.
  */
 function assertNoConflict(name: string, cliVal: unknown, envVal: unknown, arePaths = false): void {
   if (cliVal === undefined || envVal === undefined || cliVal === null || envVal === null) return;
+  const cliText = formatConflictValue(cliVal);
+  const envText = formatConflictValue(envVal);
   if (arePaths) {
-    if (resolvePath(String(cliVal)) !== resolvePath(String(envVal))) {
+    if (resolvePath(cliText) !== resolvePath(envText)) {
       throw new WorkspaceError(
         'INVALID_INPUT',
-        `Conflicting '${name}' specified: CLI provided '${cliVal}' but envelope specified '${envVal}'.`,
+        `Conflicting '${name}' specified: CLI provided '${cliText}' but envelope specified '${envText}'.`,
       );
     }
     return;
   }
-  if (String(cliVal).trim() !== String(envVal).trim()) {
+  if (cliText.trim() !== envText.trim()) {
     throw new WorkspaceError(
       'INVALID_INPUT',
-      `Conflicting '${name}' specified: CLI provided '${cliVal}' but envelope specified '${envVal}'.`,
+      `Conflicting '${name}' specified: CLI provided '${cliText}' but envelope specified '${envText}'.`,
     );
   }
 }
@@ -218,7 +226,7 @@ function readOptionalString(value: unknown, fieldName: string): string | undefin
 
 function readNonEmptyId(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
-  const trimmed = String(value).trim();
+  const trimmed = formatConflictValue(value).trim();
   return trimmed ? trimmed : undefined;
 }
 
@@ -242,7 +250,7 @@ export function mapToPrepareRequest(
   const envSection = envelope?.environment ?? {};
   const taskSection = envelope?.task ?? {};
   const inputsSection = envelope?.inputs ?? {};
-  const paramsSection = (inputsSection.parameters ?? {}) as Record<string, unknown>;
+  const paramsSection = inputsSection.parameters ?? {};
   const contractSection = envelope?.contract ?? {};
 
   // Check stage consistency
@@ -619,7 +627,7 @@ function normalizeTransportCandidate(
     if (c.kind !== 'task_branch' && c.kind !== 'detached') {
       throw new WorkspaceError(
         'INVALID_INPUT',
-        `Candidate at index ${idx} has invalid kind '${String(c.kind)}'. Expected 'task_branch' or 'detached'.`,
+        `Candidate at index ${idx} has invalid kind '${formatConflictValue(c.kind)}'. Expected 'task_branch' or 'detached'.`,
       );
     }
     kind = c.kind;
@@ -782,7 +790,7 @@ export function mapToCleanupRequest(
 } {
   const taskSection = envelope.task ?? {};
   const inputsSection = envelope.inputs ?? {};
-  const paramsSection = (inputsSection.parameters ?? {}) as Record<string, unknown>;
+  const paramsSection = inputsSection.parameters ?? {};
   const contractSection = envelope.contract ?? {};
 
   const candidatesRaw = paramsSection.candidates;
@@ -1181,8 +1189,8 @@ function formatCleanupReceiptSections(opts: {
     : [];
   const retainedPaths = Array.isArray(result.retained_paths)
     ? (result.retained_paths as Array<{ path?: unknown; reason?: unknown }>).map((p) => ({
-        path: String(p.path ?? 'N/A'),
-        reason: String(p.reason ?? 'retained'),
+        path: p.path !== undefined && p.path !== null ? formatConflictValue(p.path) : 'N/A',
+        reason: p.reason !== undefined && p.reason !== null ? formatConflictValue(p.reason) : 'retained',
       }))
     : [];
   const removedBranches = Array.isArray(result.removed_branches)
@@ -1194,16 +1202,16 @@ function formatCleanupReceiptSections(opts: {
           already_absent?: unknown;
         }>
       ).map((b) => ({
-        branch: b.branch !== undefined && b.branch !== null ? String(b.branch) : 'N/A',
-        scope: String(b.scope ?? 'unknown'),
+        branch: b.branch !== undefined && b.branch !== null ? formatConflictValue(b.branch) : 'N/A',
+        scope: b.scope !== undefined && b.scope !== null ? formatConflictValue(b.scope) : 'unknown',
         remote: typeof b.remote === 'string' && b.remote ? b.remote : undefined,
         alreadyAbsent: b.already_absent === true,
       }))
     : [];
   const retainedBranches = Array.isArray(result.retained_branches)
     ? (result.retained_branches as Array<{ branch?: unknown; reason?: unknown }>).map((b) => ({
-        branch: b.branch !== undefined && b.branch !== null ? String(b.branch) : '<unresolved>',
-        reason: String(b.reason ?? 'retained'),
+        branch: b.branch !== undefined && b.branch !== null ? formatConflictValue(b.branch) : '<unresolved>',
+        reason: b.reason !== undefined && b.reason !== null ? formatConflictValue(b.reason) : 'retained',
       }))
     : [];
 
@@ -1307,25 +1315,27 @@ export function buildMarkdownReceipt(opts: BuildReceiptOptions): string {
   const jsonBlock = JSON.stringify(opts.compactReport, null, 2);
 
   const art = opts.artifacts;
-  const workdir = String(art.working_directory ?? 'N/A');
-  const primaryCheckout = art.primary_checkout ? String(art.primary_checkout) : null;
+  const artText = (val: unknown, fallback: string): string =>
+    val !== undefined && val !== null ? formatConflictValue(val) : fallback;
+  const workdir = artText(art.working_directory, 'N/A');
+  const primaryCheckout = art.primary_checkout ? formatConflictValue(art.primary_checkout) : null;
   const sharedPathsSummary = Array.isArray(art.shared_paths) && art.shared_paths.length > 0
     ? art.shared_paths
         .map((s) => {
           const rec = s as { path?: unknown; status?: unknown };
-          return `${String(rec.path ?? '')} (${String(rec.status ?? '')})`;
+          return `${artText(rec.path, '')} (${artText(rec.status, '')})`;
         })
         .join(', ')
     : null;
-  const repo = String(art.repository ?? 'N/A');
-  const deliveryTarget = String(art.delivery_target ?? repo);
-  const baseRemote = String(art.base_remote ?? 'origin');
-  const pushRemote = String(art.push_remote ?? 'origin');
-  const worktree = String(art.worktree ?? 'N/A');
-  const baseB = String(art.baseBranch ?? 'N/A');
-  const branch = art.branch !== undefined && art.branch !== null ? String(art.branch) : 'null';
-  const commit = String(art.commit ?? 'N/A');
-  const envReceipt = String(art.environment_receipt ?? (receiptPath || 'N/A'));
+  const repo = artText(art.repository, 'N/A');
+  const deliveryTarget = artText(art.delivery_target, repo);
+  const baseRemote = artText(art.base_remote, 'origin');
+  const pushRemote = artText(art.push_remote, 'origin');
+  const worktree = artText(art.worktree, 'N/A');
+  const baseB = artText(art.baseBranch, 'N/A');
+  const branch = artText(art.branch, 'null');
+  const commit = artText(art.commit, 'N/A');
+  const envReceipt = artText(art.environment_receipt, receiptPath || 'N/A');
 
   let verificationText: string;
   let taskResultText: string;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -14,8 +14,10 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { test } from 'vitest'
+import { executeInProcessCli } from '../../../tests/support/in-process-cli.js'
+import { runLocalCli } from '../src/cli.js'
 import {
   canonicalPath,
   PaperStore,
@@ -24,11 +26,6 @@ import {
   type Reference,
   type ZoteroSourceItem,
 } from '../src/index.js'
-
-const cliPath = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
-const runtimeImport =
-  process.env.PAPERS_TEST_IMPORT ??
-  fileURLToPath(new URL('../../../node_modules/tsx/dist/loader.mjs', import.meta.url))
 
 interface ZoteroSeedItem {
   itemKey: string
@@ -830,11 +827,7 @@ test('CLI resolves linked Git worktrees to primary checkout, rejects missing sea
     })
 
     const runCli = (args: string[], input?: string) =>
-      spawnSync(process.execPath, ['--import', runtimeImport, cliPath, ...args], {
-        encoding: 'utf8',
-        timeout: 10_000,
-        ...(input !== undefined ? { input } : {}),
-      })
+      executeInProcessCli(() => runLocalCli(args, input !== undefined ? { stdinText: input } : undefined))
 
     const syncRes = runCli(['sync', '--library', f.libraryDir, '--zotero', f.zoteroDir])
     assert.equal(syncRes.status, 0, syncRes.stderr)
@@ -1028,11 +1021,7 @@ test('checkProject reports absent project refs.jsonl without requiring Zotero or
     assert.equal(existsSync(projectRefsFile), false)
 
     // CLI check requires --project or --collection-file
-    const missingFlag = spawnSync(
-      process.execPath,
-      ['--import', runtimeImport, cliPath, 'check', '--library', f.libraryDir],
-      { encoding: 'utf8', timeout: 10_000 },
-    )
+    const missingFlag = executeInProcessCli(() => runLocalCli(['check', '--library', f.libraryDir]))
     assert.notEqual(missingFlag.status, 0)
     const missingJson = JSON.parse(missingFlag.stdout) as { ok: boolean; error: { code: string } }
     assert.equal(missingJson.ok, false)
@@ -1103,20 +1092,15 @@ test('checkProject detects missing_in_global and refreshes stale entries via CLI
     writeFileSync(projectRefsFile, JSON.stringify(staleProjectRef) + '\n', 'utf8')
 
     const runCheckCli = (extraArgs: string[]) =>
-      spawnSync(
-        process.execPath,
-        [
-          '--import',
-          runtimeImport,
-          cliPath,
+      executeInProcessCli(() =>
+        runLocalCli([
           'check',
           '--library',
           f.libraryDir,
           '--collection-file',
           projectRefsFile,
           ...extraArgs,
-        ],
-        { encoding: 'utf8', timeout: 10_000 },
+        ]),
       )
 
     const dryRunRes = runCheckCli(['--repair', '--dry-run'])

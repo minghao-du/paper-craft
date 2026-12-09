@@ -3,32 +3,32 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  ENVELOPE_SCRIPT,
-  LIFECYCLE_KERNEL_SCRIPT,
+  executeInProcessCli,
   type ProcessResult,
-  runTypeScript,
 } from '../../../tests/support/index.js';
+import { runCli as runLifecycleKernelCliInProcess } from '../src/cli.js';
+import { runCli as runEnvelopeCliInProcess } from '../src/envelope-cli.js';
 
 export * from '../../../tests/support/index.js';
 
 /**
- * Execute envelope-cli.ts CLI subcommand.
+ * Execute envelope-cli.ts CLI subcommand in-process.
  */
 export function runEnvelopeCli(
   args: string[],
   options?: { cwd?: string; env?: NodeJS.ProcessEnv },
 ): ProcessResult {
-  return runTypeScript(ENVELOPE_SCRIPT, args, options);
+  return executeInProcessCli(() => runEnvelopeCliInProcess(args), options);
 }
 
 /**
- * Execute cli.ts CLI subcommand.
+ * Execute cli.ts CLI subcommand in-process.
  */
 export function runLifecycleKernelCli(
   args: string[],
   options?: { cwd?: string; env?: NodeJS.ProcessEnv },
 ): ProcessResult {
-  return runTypeScript(LIFECYCLE_KERNEL_SCRIPT, args, options);
+  return executeInProcessCli(() => runLifecycleKernelCliInProcess(args), options);
 }
 
 /**

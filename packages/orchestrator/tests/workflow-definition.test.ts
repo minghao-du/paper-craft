@@ -62,10 +62,10 @@ export function parseWorkflowStages(workflowPath: string): ParsedWorkflowStage[]
   const manifest = loadAndValidateWorkflow(workflowPath);
   return manifest.stages.map((s) => ({
     id: s.id,
-    logicalTask: s.logical_task!,
+    logicalTask: s.logical_task,
     providerType: 'skill',
-    providerTarget: s.provider!.target,
-    providerArgs: s.provider!.args ?? [],
+    providerTarget: s.provider.target,
+    providerArgs: s.provider.args ?? [],
     replan: Boolean(s.replan),
   }));
 }

@@ -7,37 +7,22 @@ import type {
   WorkflowStage,
 } from "./types.js";
 
-const candidateTemplate = fileURLToPath(
-  new URL(
-    "../../../../skills/pc-orchestrator/templates/subagent-receipt.template.md",
-    import.meta.url,
-  ),
-);
-const fallbackTemplate = fileURLToPath(
-  new URL(
-    "../../../skills/pc-orchestrator/templates/subagent-receipt.template.md",
-    import.meta.url,
-  ),
-);
-export const DEFAULT_RECEIPT_TEMPLATE = fs.existsSync(candidateTemplate)
-  ? candidateTemplate
-  : fallbackTemplate;
+function resolveSkillAsset(relPath: string): string {
+  const candidates = [
+    fileURLToPath(new URL(`../../../../skills/${relPath}`, import.meta.url)),
+    fileURLToPath(new URL(`../../../../../skills/${relPath}`, import.meta.url)),
+    fileURLToPath(new URL(`../../../skills/${relPath}`, import.meta.url)),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0];
+}
 
-const candidateDefault = fileURLToPath(
-  new URL(
-    "../../../../skills/pc-orchestrator/workflows/default.json",
-    import.meta.url,
-  ),
+export const DEFAULT_RECEIPT_TEMPLATE = resolveSkillAsset(
+  "pc-orchestrator/templates/subagent-receipt.template.md",
 );
-const fallbackDefault = fileURLToPath(
-  new URL(
-    "../../../skills/pc-orchestrator/workflows/default.json",
-    import.meta.url,
-  ),
+
+export const DEFAULT_WORKFLOW_PATH = resolveSkillAsset(
+  "pc-orchestrator/workflows/default.json",
 );
-export const DEFAULT_WORKFLOW_PATH = fs.existsSync(candidateDefault)
-  ? candidateDefault
-  : fallbackDefault;
 
 /**
  * Resolves a stage reference (exact id or logical_task alias) against workflow stages.
@@ -382,10 +367,10 @@ function validateWorkflow(
     }
     rawStage.logical_task = rawStage.logical_task.trim();
 
-    if (rawStage.skill && !rawStage.provider) {
+    if (typeof rawStage.skill === "string" && rawStage.skill.trim() && !rawStage.provider) {
       rawStage.provider = {
         type: "skill",
-        target: String(rawStage.skill).trim(),
+        target: rawStage.skill.trim(),
       };
     }
     const p = rawStage.provider as Record<string, unknown> | undefined;
@@ -626,16 +611,14 @@ function validateWorkflow(
     }
 
     for (const key of ["next", "on_success", "on_failure", "next_stage"]) {
-      if (rawStage[key] !== undefined) {
-        if (
-          typeof rawStage[key] !== "string" ||
-          !(rawStage[key] as string).trim()
-        ) {
+      const rawRef = rawStage[key];
+      if (rawRef !== undefined) {
+        if (typeof rawRef !== "string" || !rawRef.trim()) {
           throw new Error(
             `Stage '${stageId}' field '${key}' must be a non-empty string.`,
           );
         }
-        const target = (rawStage[key] as string).trim();
+        const target = rawRef.trim();
         rawStage[key] = target;
         if (!ids.has(target)) {
           const matches = stageList.filter((s) => s.logical_task === target);
@@ -680,7 +663,7 @@ function validateWorkflow(
             `Workflow 'initial_stage' '${target}' is ambiguous: matches multiple stages (${candidateIds}).`,
           );
         }
-        wf.initial_stage = matches[0].id as string;
+        wf.initial_stage = matches[0].id;
       } else {
         wf.initial_stage = target;
       }
@@ -704,7 +687,7 @@ function validateWorkflow(
             `Workflow 'initial_stage' '${target}' is ambiguous: matches multiple stages (${candidateIds}).`,
           );
         }
-        wf.initial_stage = matches[0].id as string;
+        wf.initial_stage = matches[0].id;
       } else {
         wf.initial_stage = target;
       }

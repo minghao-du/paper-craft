@@ -30,7 +30,6 @@ import {
   AssessStatusResult,
   AssessmentScope,
   DomainOverview,
-  FileMutation,
   IngestionRecord,
   InspectLibraryResult,
   IntegrityIssue,
@@ -746,7 +745,7 @@ export class KnowledgeStore {
       if (domain !== null) affectedDomains.add(domain);
     };
 
-    for (const mutation of batch.mutations as FileMutation[]) {
+    for (const mutation of batch.mutations) {
       if (!mutation || typeof mutation !== 'object') {
         throw new KnowledgeError('invalid_mutation_batch', 'Each mutation must be an object');
       }

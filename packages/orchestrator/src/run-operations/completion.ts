@@ -43,7 +43,7 @@ function resolveWorkingDirectoryForDispatch(
         environment?: { working_directory?: string };
       };
       if (isNonEmptyString(parsed.environment?.working_directory)) {
-        return path.resolve(parsed.environment!.working_directory);
+        return path.resolve(parsed.environment.working_directory);
       }
     } catch {
       // Fall through to prepared_workspaces / config_snapshot.

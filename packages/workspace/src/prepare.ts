@@ -21,7 +21,6 @@ import {
 } from './git.js';
 import {
   type ResolvedWorkspaceConfig,
-  type ResolveWorkspaceConfigOptions,
   parseRepoFromUrl,
   resolveWorkspaceConfig,
 } from '../../workspace-config/src/index.js';
@@ -45,7 +44,7 @@ interface ResolveOptions {
  * Invoke resolveWorkspaceConfig.
  */
 function invokeResolveConfig(options: ResolveOptions): ResolvedWorkspaceConfig {
-  return resolveWorkspaceConfig(options as ResolveWorkspaceConfigOptions);
+  return resolveWorkspaceConfig(options);
 }
 
 /**

@@ -1,0 +1,31 @@
+# Git hooks (lefthook). Keep these local checkpoints fast; CI owns the full
+# repository-wide gate matrix.
+# Install: `node scripts/install-lefthook.mjs` (runs automatically via postinstall).
+
+pre-commit:
+  jobs:
+    - name: docs-i18n (staged)
+      glob: '{docs-i18n.json,*.md,*.i18n.json,docs/**/*.{md,json},packages/**/*.{md,json}}'
+      exclude:
+        - '_ignore/**'
+      run: PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" node_modules/.bin/tsx scripts/docs/docs-i18n.ts check --staged
+
+    - name: lint (staged)
+      glob: '{packages,scripts,tests}/**/*.ts'
+      exclude:
+        - '_ignore/**'
+      run: PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" node_modules/.bin/tsx scripts/run-oxlint.ts --config .oxlintrc.staged.json --fix --no-error-on-unmatched-pattern {staged_files}
+      stage_fixed: true
+
+    - name: whitespace (staged)
+      run: git --no-pager diff --cached --check -- . ':(exclude)_ignore'
+
+pre-merge-commit:
+  jobs:
+    - name: docs-i18n (staged)
+      run: PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" node_modules/.bin/tsx scripts/docs/docs-i18n.ts check --staged
+
+pre-push:
+  jobs:
+    - name: typecheck
+      run: PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" pnpm run typecheck

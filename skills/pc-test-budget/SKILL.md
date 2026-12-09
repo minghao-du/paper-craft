@@ -15,7 +15,7 @@ Inspect the changed behavior and relevant existing tests. For each proposed test
 - The consequence of that failure for a user, business rule, data integrity, or an external contract.
 - The coverage gap: why an existing test or a cheaper check does not already detect it.
 
-Write the test only when all three have concrete answers. Prefer extending an existing case over adding overlapping coverage. A real bug regression, important business rule, or meaningful boundary condition can earn a test; test counts and coverage percentages alone cannot.
+Write the test only when all three have concrete answers. Prefer extending an existing case over adding overlapping coverage. A real bug regression, important business rule, or meaningful boundary condition can earn a test; test counts and coverage padding cannot. When the per-file 100% coverage gate (`pnpm test:coverage`) flags an uncovered line or branch, first inspect whether it is dead code or a redundant same-process runtime check already guaranteed by TypeScript types — if so, delete the dead branch rather than writing a filler test; if it is a live contract or failure path, write a concise behavioral test exercising the real entry point.
 
 Choose the narrowest entry point that exposes the failure. For user-facing behavior, use the real CLI command, public API, or supported workflow entry point. For a contract whose failure is visible at a lower boundary, use a focused test at that boundary.
 

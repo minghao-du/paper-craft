@@ -236,7 +236,9 @@ export function parseDispatchRequest(raw: unknown): NormalizedDispatchRequest {
       : {}),
     attempt_intent: (record.attempt_intent as "same" | "new") ?? "same",
     rework_issue:
-      record.rework_issue != null ? String(record.rework_issue).trim() : null,
+      typeof record.rework_issue === "string" || typeof record.rework_issue === "number"
+        ? String(record.rework_issue).trim()
+        : null,
   };
 }
 
@@ -292,7 +294,7 @@ export function parseHistoricalDispatchRequest(
     const p = record.provider as Record<string, unknown>;
     parsedProvider = {
       type: "skill",
-      target: String(p.target ?? "").trim(),
+      target: typeof p.target === "string" ? p.target.trim() : "",
       args: Array.isArray(p.args) ? (p.args as string[]) : [],
     };
   } else if (providerTarget) {
@@ -344,7 +346,9 @@ export function parseHistoricalDispatchRequest(
       : {}),
     attempt_intent: (record.attempt_intent as "same" | "new") ?? "same",
     rework_issue:
-      record.rework_issue != null ? String(record.rework_issue).trim() : null,
+      typeof record.rework_issue === "string" || typeof record.rework_issue === "number"
+        ? String(record.rework_issue).trim()
+        : null,
   };
 }
 
@@ -554,8 +558,8 @@ export function parseResolveOptions(
       typeof raw.receipt_root === "string" ? raw.receipt_root.trim() : "",
     decision,
     reason: reason.trim(),
-    ...(raw.next_stage
-      ? { next_stage: (raw.next_stage as string).trim() }
+    ...(typeof raw.next_stage === "string" && raw.next_stage
+      ? { next_stage: raw.next_stage.trim() }
       : {}),
     ...(planDispatchId ? { plan_dispatch_id: planDispatchId } : {}),
     ...(noChangeDispatchId ? { no_change_dispatch_id: noChangeDispatchId } : {}),

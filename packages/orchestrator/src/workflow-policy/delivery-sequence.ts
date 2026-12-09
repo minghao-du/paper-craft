@@ -548,9 +548,8 @@ function findLatestCommitForIssue(
     const commit = record.result?.commit;
     return isNonEmptyString(commit) && isValidCommitSha(commit);
   });
-  return match?.result?.commit
-    ? String(match.result.commit).trim()
-    : undefined;
+  const commit = match?.result?.commit;
+  return isNonEmptyString(commit) ? commit.trim() : undefined;
 }
 
 export function resolveIntegratedCommit(params: {
@@ -663,10 +662,11 @@ export function computeEnvironmentIntent(params: {
         deliveryState: deliveryStateBefore,
         completedStages,
       }) ??
-      (isNonEmptyString(context?.commit) ? context!.commit!.trim() : undefined);
+      (isNonEmptyString(context?.commit) ? context.commit.trim() : undefined);
 
-    const worktree = isNonEmptyString(request.parameters?.worktree)
-      ? String(request.parameters!.worktree).trim()
+    const rawWorktree = request.parameters?.worktree;
+    const worktree = isNonEmptyString(rawWorktree)
+      ? rawWorktree.trim()
       : undefined;
 
     return {
@@ -696,7 +696,7 @@ export function computeEnvironmentIntent(params: {
     );
     const branch =
       latestRefactorPrep?.branch ??
-      (isNonEmptyString(context?.branch) ? context!.branch!.trim() : undefined) ??
+      (isNonEmptyString(context?.branch) ? context.branch.trim() : undefined) ??
       `refactor-issue-${issueId}-try-${Math.max(1, deliveryResult.deliveryAttempt)}`;
     const expectedHead =
       findLatestCommitForIssue(
@@ -707,7 +707,7 @@ export function computeEnvironmentIntent(params: {
         latestRefactorPrep?.step_index ?? -1,
       ) ??
       latestRefactorPrep?.commit ??
-      (isNonEmptyString(context?.commit) ? context!.commit!.trim() : undefined);
+      (isNonEmptyString(context?.commit) ? context.commit.trim() : undefined);
 
     return {
       kind: "reuse_unmerged_feature",
@@ -728,7 +728,7 @@ export function computeEnvironmentIntent(params: {
     );
     const branch =
       latestFeaturePrep?.branch ??
-      (isNonEmptyString(context?.branch) ? context!.branch!.trim() : undefined) ??
+      (isNonEmptyString(context?.branch) ? context.branch.trim() : undefined) ??
       `issue-${issueId}`;
     const expectedHead =
       findLatestCommitForIssue(
@@ -739,7 +739,7 @@ export function computeEnvironmentIntent(params: {
         latestFeaturePrep?.step_index ?? -1,
       ) ??
       latestFeaturePrep?.commit ??
-      (isNonEmptyString(context?.commit) ? context!.commit!.trim() : undefined);
+      (isNonEmptyString(context?.commit) ? context.commit.trim() : undefined);
 
     return {
       kind: "reuse_unmerged_feature",
@@ -889,7 +889,7 @@ function validateAndResolveProtectedParams(
       if (establishedSource !== undefined) {
         if (establishedValue !== val) {
           throw new Error(
-            `Conflicting parameter '${key}': ${source.name} specified '${String(val)}', but ${establishedSource} specified '${String(establishedValue)}'.`,
+            `Conflicting parameter '${key}': ${source.name} specified '${JSON.stringify(val)}', but ${establishedSource} specified '${JSON.stringify(establishedValue)}'.`,
           );
         }
       } else {
@@ -1192,11 +1192,11 @@ export function applyDeliveryDecision(
       );
     }
 
-    const result = (record.result ?? {}) as Record<string, unknown>;
+    const result = record.result ?? {};
     const outcome = result.outcome;
     if (outcome !== "direct" && outcome !== "decomposed") {
       throw new Error(
-        `Planning outcome must be 'direct' or 'decomposed', got '${String(outcome)}'.`,
+        `Planning outcome must be 'direct' or 'decomposed', got '${JSON.stringify(outcome)}'.`,
       );
     }
 

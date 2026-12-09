@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  LIFECYCLE_KERNEL_SCRIPT,
   PREPARE_WORKTREE_SCRIPT,
   ProcessResult,
   runTypeScript,
@@ -38,11 +39,12 @@ export function runLifecycleKernelCli(
   args: string[],
   options?: { cwd?: string; env?: NodeJS.ProcessEnv },
 ): ProcessResult {
-  const LIFECYCLE_KERNEL_SCRIPT = path.join(
-    options?.cwd ? path.resolve(options.cwd) : process.cwd(),
-    'packages/orchestrator/src/cli.ts',
-  );
-  return runTypeScript(LIFECYCLE_KERNEL_SCRIPT, args, options);
+  const cwdScript = options?.cwd
+    ? path.join(path.resolve(options.cwd), 'packages/orchestrator/src/cli.ts')
+    : undefined;
+  const scriptPath =
+    cwdScript && fs.existsSync(cwdScript) ? cwdScript : LIFECYCLE_KERNEL_SCRIPT;
+  return runTypeScript(scriptPath, args, options);
 }
 
 /**

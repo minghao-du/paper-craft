@@ -547,8 +547,8 @@ export function probeDefaultBranch(repoRoot: string, remote = 'origin'): string 
     if (result.status === 0) {
       try {
         const metadata: unknown = JSON.parse(result.stdout);
-        if (isRecord(metadata) && isRecord(metadata.defaultBranchRef) && metadata.defaultBranchRef.name) {
-          return String(metadata.defaultBranchRef.name);
+        if (isRecord(metadata) && isRecord(metadata.defaultBranchRef) && typeof metadata.defaultBranchRef.name === 'string' && metadata.defaultBranchRef.name) {
+          return metadata.defaultBranchRef.name;
         }
       } catch { /* Continue probing local repository facts. */ }
     }
@@ -689,8 +689,9 @@ export function validateWorkspaceConfig(data: unknown, repoRoot?: string): strin
   if (repoRoot && fs.existsSync(repoRoot)) {
     const remotes = probeGitRemotes(repoRoot);
     for (const field of ['base_remote', 'push_remote']) {
-      if (remotes.length && data[field] && !remotes.includes(String(data[field]))) {
-        errors.push(`Configured ${field} '${String(data[field])}' does not exist in git remotes: ${JSON.stringify(remotes)}`);
+      const value = typeof data[field] === 'string' ? data[field].trim() : '';
+      if (remotes.length && value && !remotes.includes(value)) {
+        errors.push(`Configured ${field} '${value}' does not exist in git remotes: ${JSON.stringify(remotes)}`);
       }
     }
   }
@@ -729,12 +730,12 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
 
   const explicitOrFile = (key: keyof WorkspaceConfigOverrides): string | undefined => {
     const overrideVal = overrides[key];
-    if (overrideVal !== undefined && overrideVal !== null && String(overrideVal).trim() !== '') {
-      return String(overrideVal).trim();
+    if (typeof overrideVal === 'string' && overrideVal.trim() !== '') {
+      return overrideVal.trim();
     }
     const fileVal = configData[key];
-    if (fileVal !== undefined && fileVal !== null && String(fileVal).trim() !== '') {
-      return String(fileVal).trim();
+    if (typeof fileVal === 'string' && fileVal.trim() !== '') {
+      return fileVal.trim();
     }
     return undefined;
   };
@@ -808,10 +809,10 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
     base_branch: baseBranch,
     worktree_container: container,
     workflow: explicitOrFile('workflow') ?? (
-      overrides.default_workflow
-        ? String(overrides.default_workflow).trim()
-        : configData.default_workflow
-        ? String(configData.default_workflow).trim()
+      typeof overrides.default_workflow === 'string' && overrides.default_workflow.trim() !== ''
+        ? overrides.default_workflow.trim()
+        : typeof configData.default_workflow === 'string' && configData.default_workflow.trim() !== ''
+        ? configData.default_workflow.trim()
         : DEFAULT_WORKFLOW
     ),
     delivery_attempts_max: Number(
