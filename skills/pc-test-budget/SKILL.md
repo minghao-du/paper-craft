@@ -17,7 +17,11 @@ Inspect the changed behavior and relevant existing tests. For each proposed test
 
 Write the test only when all three have concrete answers. Prefer extending an existing case over adding overlapping coverage. A real bug regression, important business rule, or meaningful boundary condition can earn a test; test counts and coverage percentages alone cannot.
 
-Assertions must distinguish correct behavior from the identified failure, using an expectation independent of the implementation. Omit tests that merely reproduce the implementation, check trivial assignments or constants without a consequential contract, or assert behavior already covered. For cosmetic or otherwise low-impact changes, an appropriate inspection, type check, or existing test may be sufficient.
+Choose the narrowest entry point that exposes the failure. For user-facing behavior, use the real CLI command, public API, or supported workflow entry point. For a contract whose failure is visible at a lower boundary, use a focused test at that boundary.
+
+Assert the observable outcome using expectations derived from the contract. When the behavior changes state, independently read back the affected state through its normal read interface or inspect the persisted artifact directly. For example, run the CLI operation and then read the saved file or query the resulting Git state. Include this readback even when the operation exits successfully or returns a receipt.
+
+For cosmetic or otherwise low-impact changes, an appropriate inspection, type check, or existing test may be sufficient.
 
 Done when each candidate has a concrete justification or is omitted. Keep this reasoning brief; do not create a separate justification document or approval step.
 
