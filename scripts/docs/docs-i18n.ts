@@ -1,8 +1,8 @@
 import { validateNavigation } from './docs-i18n-navigation.js';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
-import { resolve, relative, posix } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { resolve, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { matchesGlob } from 'node:path';
 import { unified } from 'unified';
@@ -10,6 +10,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import type { Root, RootContent, Nodes } from 'mdast';
 import { validateStructure } from './docs-i18n-structure.js';
+import { indexFiles, stagedPaths, workingFiles } from './docs-i18n-files.js';
 
 const root = process.cwd();
 const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -71,36 +72,42 @@ export function computeRecord(en: string, zh: string) {
   }
   return record;
 }
-function walk(dir = ''): string[] {
-  return readdirSync(resolve(root, dir), { withFileTypes: true }).flatMap((entry) => {
-    const path = posix.join(dir, entry.name);
-    if (
-      entry.isSymbolicLink() ||
-      ['.git', 'node_modules', 'dist', 'vendor', '.paper-craft'].includes(entry.name)
-    )
-      return [];
-    return entry.isDirectory() ? walk(path) : [path];
-  });
-}
+const manifestPath = 'docs-i18n.json';
+const pairArtifact = (path: string) => /(?:\.md|\.i18n\.json)$/.test(path);
+const englishPath = (path: string) =>
+  path.replace(/\.zh\.md$/, '.md').replace(/\.i18n\.json$/, '.md');
+
 function main() {
   const args = process.argv.slice(2).filter((x) => x !== '--');
   if (args.includes('--help') || args.includes('-h')) {
     console.log(
-      'Usage: docs:i18n:<list|check|record> [English.md ...]\ncheck: all active pairs or named pairs; record: explicitly named reviewed pairs only.\nRun: pnpm docs:i18n:check -- README.md',
+      'Usage: docs:i18n:<list|check|record> [English.md ...]\ncheck: all active pairs, named pairs, or changed pairs from the Git index with --staged.\nrecord: explicitly named reviewed pairs only.\nRun: pnpm docs:i18n:check -- README.md',
     );
     return;
   }
-  const [command, ...names] = args;
+  const [command, ...options] = args;
   if (!['list', 'check', 'record'].includes(command))
     throw new Error('expected list, check or record; use --help');
-  if (command === 'record' && !names.length)
+  const staged = options.includes('--staged');
+  if (staged && (command !== 'check' || options.length !== 1))
+    throw new Error('--staged requires check without named pairs');
+  if (command === 'record' && !options.length)
     throw new Error('record requires explicitly named reviewed English.md pairs');
-  const manifest = JSON.parse(readFileSync('docs-i18n.json', 'utf8')) as {
+  const changed = staged ? stagedPaths() : [];
+  const manifestChanged = changed.includes(manifestPath);
+  const changedPairs = changed.filter(pairArtifact).map(englishPath);
+  if (staged && !manifestChanged && !changedPairs.length) return;
+  const files = staged ? indexFiles() : workingFiles;
+  const manifest = JSON.parse(files.read(manifestPath)) as {
     include: string[];
     exclude: string[];
     adoption?: string;
     backlog: Record<string, string>;
   };
+  const eligible = (p: string) =>
+    manifest.include.some((g) => matchesGlob(p, g)) &&
+    !manifest.exclude.some((g) => matchesGlob(p, g));
+  if (staged && !manifestChanged && !changedPairs.some(eligible)) return;
   if (manifest.adoption) {
     const firstManifest = execFileSync(
       'git',
@@ -122,18 +129,10 @@ function main() {
           throw new Error(`document was not in adoption snapshot backlog: ${path}`);
     }
   }
-  const eligible = (p: string) =>
-    manifest.include.some((g) => matchesGlob(p, g)) &&
-    !manifest.exclude.some((g) => matchesGlob(p, g));
-  const all = walk();
-  const sources = new Set(
-    all
-      .filter((p) => /(?:\.md|\.i18n\.json)$/.test(p))
-      .map((p) => p.replace(/\.zh\.md$/, '.md').replace(/\.i18n\.json$/, '.md'))
-      .filter(eligible),
-  );
+  const sources = new Set(files.paths().filter(pairArtifact).map(englishPath).filter(eligible));
   for (const path of Object.keys(manifest.backlog)) {
-    if (!eligible(path) || !existsSync(path)) throw new Error(`invalid backlog entry: ${path}`);
+    if (!eligible(path) || !files.entry(path)?.isFile)
+      throw new Error(`invalid backlog entry: ${path}`);
     if (
       !manifest.adoption ||
       execFileSync('git', ['show', `${manifest.adoption}:${path}`], { encoding: 'utf8' }).length ===
@@ -145,15 +144,19 @@ function main() {
       ['log', '--format=%H', `${manifest.adoption}..HEAD`, '--', pairPaths(path).zh],
       { encoding: 'utf8' },
     );
-    if (history.trim() || existsSync(pairPaths(path).zh) || existsSync(pairPaths(path).record))
+    if (history.trim() || files.entry(pairPaths(path).zh) || files.entry(pairPaths(path).record))
       throw new Error(`migrated pair cannot return to backlog: ${path}`);
   }
-  const selected = names.length ? names.map((p) => relative(root, resolve(p))) : [...sources];
+  const selected =
+    options.length && !staged ? options.map((p) => relative(root, resolve(p))) : [...sources];
   for (const path of selected)
     if (!sources.has(path) || path.endsWith('.zh.md'))
       throw new Error(`expected eligible English document: ${path}`);
   let failures = 0;
+  const affected = new Set(changedPairs);
+  const active = new Set([...sources].filter((p) => !Object.hasOwn(manifest.backlog, p)));
   for (const path of selected.sort()) {
+    if (staged && !manifestChanged && !affected.has(path)) continue;
     if (Object.hasOwn(manifest.backlog, path)) {
       console.log(`backlog ${path}`);
       continue;
@@ -161,21 +164,16 @@ function main() {
     try {
       const paths = pairPaths(path);
       for (const file of [paths.en, paths.zh, ...(command === 'record' ? [] : [paths.record])])
-        if (!existsSync(file)) throw new Error(`missing ${file}`);
-      const en = readFileSync(paths.en, 'utf8'),
-        zh = readFileSync(paths.zh, 'utf8');
-      validateNavigation(
-        path,
-        en,
-        zh,
-        new Set([...sources].filter((p) => !Object.hasOwn(manifest.backlog, p))),
-      );
+        if (!files.entry(file)?.isFile) throw new Error(`missing ${file}`);
+      const en = files.read(paths.en),
+        zh = files.read(paths.zh);
+      validateNavigation(path, en, zh, active, files);
       validateStructure(markdown(en), markdown(zh), en, zh);
       const current = computeRecord(en, zh);
 
       if (command === 'record') writeFileSync(paths.record, JSON.stringify(current, null, 2) + '\n');
       else {
-        const stored = JSON.parse(readFileSync(paths.record, 'utf8'));
+        const stored = JSON.parse(files.read(paths.record));
         for (const key of new Set([...Object.keys(stored ?? {}), ...Object.keys(current)]))
           if (JSON.stringify(stored?.[key]) !== JSON.stringify(current[key]))
             throw new Error(
