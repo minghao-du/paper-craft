@@ -115,7 +115,7 @@ Incorporate strategic review discipline before finalizing children:
 #### Sub-issue drafting and filing
 1. For each planned child, draft a stage-specific issue following the [issue brief](../lib/issue-brief.md), with the stage's artifacts or state evidence and its own falsifiable success criteria.
    - 将适用于本阶段的父级决定、约束、实现自由度和假设写入子 issue 对应章节。若依赖其他阶段，写清上游交付物在哪里、何时可用、需要哪些字段或接口，以及本阶段怎样使用它并验证输出。
-   - 规划涉及领域方法、模拟规则或基准评测时，只读查阅 [/pc-knowledge](../pc-knowledge/SKILL.md)，把本阶段采用的规则、参数和验收依据写入子 issue 正文。按[引用索引规则](../lib/issue-brief.md#local-reference-index)核实并收录本阶段继承和新增的来源，包括具体知识条目及原始论文路径。
+   - 规划涉及领域方法、模拟规则或基准评测时，通过 [/pc-retrieval](../pc-retrieval/SKILL.md) 按项目绑定范围（project-bound；仅在父 issue 明确授权外部检索时扩大范围）只读检索，把本阶段采用的规则、参数和验收依据写入子 issue 正文。按[引用索引规则](../lib/issue-brief.md#local-reference-index)核实并收录本阶段继承和新增的来源，包括具体知识条目及原始论文路径。
 2. 将各子任务存到主检出目录的 `.paper-craft/issues/drafts/ISSUE-<slug>.md`。逐份对照 issue brief 做冷启动检查，确认实现者无需打开父 issue、兄弟 issue 或引用即可实施并验收该阶段，再标记就绪或发布。 对照阶段输入和验收证据核实 GitHub 引用及本地文件，区分已有材料和待创建的输出。缺少必要来源时，指出具体缺口并将该子任务保留为待定。
 3. A request to execute or deliver the root issue authorizes creating the necessary children: complete filing and relationship verification before returning the execution plan. Explicit assessment-only or draft-only requests stop at the report and local drafts. Reconcile the plan with existing native children and tasklist entries before creating anything. Reuse matching issues. Submit new drafts via `/pc-issue-file` with explicit CREATE intent and target repository, distinguishing the parent reference from an issue to update.
 4. Run `plan` from the [Issue tree helper](references/issue-tree.md) with the full set of authorized

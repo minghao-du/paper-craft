@@ -42,8 +42,9 @@ Provide a skill entry point for every user-facing task. Users may also run CLI c
 - `packages/workspace-config/src/`: configuration resolution, initialization, and validation for orchestrator helpers (`cli.ts`). Tests in `packages/workspace-config/tests/`.
 - `skills/pc-config/`: unified project configuration, Git hygiene, compute policy, and `AGENTS.md` audit skill.
 - `skills/pc-orchestrator/`: LLM dispatch guidance, `workflows/default.json`, and receipt templates.
-- `skills/pc-papers/`: local literature management and mixed-source evidence answers. `skills/pc-asta/` handles remote literature discovery and passage retrieval. Both use `skills/lib/paper-evidence.md` for citation and verification rules.
-- `skills/pc-knowledge/`: reusable research-domain knowledge querying, checking, learning, and curation over `packages/knowledge`.
+- `skills/pc-retrieval/`: read-only research discovery, evidence-grounded answers, and claim verification across `packages/knowledge`, `packages/papers`, and `skills/pc-asta/`, sharing `skills/lib/paper-evidence.md`.
+- `skills/pc-papers/`: local Zotero-backed literature synchronization, summary note authoring, and project collection management over `packages/papers`. `skills/pc-asta/` adapts external ASTA literature discovery, metadata lookup, and passage retrieval.
+- `skills/pc-knowledge/`: reusable research-domain knowledge auditing, initialization, learning, and curation over `packages/knowledge`.
 - `skills/pc-workspace/`: workspace agent instructions and cognitive wrapper over `packages/workspace`.
 - `scripts/docs/`: bilingual documentation tools using `docs-i18n.json` and sibling `*.i18n.json` records. Tests in `scripts/docs/tests/`.
 - `tests/`: cross-package end-to-end flows (`tests/e2e/workspace-flow.test.ts`) and shared test utilities (`tests/support/`). Single-module unit and CLI tests reside in their respective package directories.
