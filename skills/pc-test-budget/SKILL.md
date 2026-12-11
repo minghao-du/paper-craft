@@ -1,6 +1,7 @@
 ---
 name: pc-test-budget
 description: Test budget — apply before adding or modifying tests during feature work, bug fixes, refactoring, or test maintenance. Require concrete regression value and a complete per-test execution within 120 seconds.
+disable-model-invocation: true
 ---
 
 # Test budget

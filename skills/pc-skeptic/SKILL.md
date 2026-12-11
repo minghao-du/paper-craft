@@ -10,7 +10,7 @@ Audit surprising, strong, or negative computational research results before foll
 
 ## Core Audit Checklist
 
-State each claim precisely. Record the expected result and its basis in a mathematical bound, comparable benchmark, or prior run. Identify any uncertainty about whether the expectation applies. Check [/pc-knowledge](../pc-knowledge/SKILL.md) read-only for documented domain failure modes, calibration pitfalls, and simulator biases when relevant.
+State each claim precisely. Record the expected result and its basis in a mathematical bound, comparable benchmark, or prior run. Identify any uncertainty about whether the expectation applies. Use [/pc-retrieval](../pc-retrieval/SKILL.md) in project-bound scope to check documented domain failure modes, calibration pitfalls, and simulator biases when relevant.
 
 Work through the checks in order. Close a claim early when evidence establishes that the evaluation cannot support it, as when test-label leakage invalidates an estimate of generalization to unseen samples. For a suspected numerical bias, use a corrected comparison or justified bound to assess its impact. If a correction changes the magnitude but leaves a difference, record both and continue auditing any claim about the remaining difference.
 

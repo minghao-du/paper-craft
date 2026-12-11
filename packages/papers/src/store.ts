@@ -551,7 +551,7 @@ export class PaperStore {
     )
   }
 
-  private reconcileProjectRefs(): { refs: Reference[]; globalRefs: Reference[]; state: LocalState } {
+  private loadProjectSnapshot(): { refs: Reference[]; globalRefs: Reference[]; state: LocalState } {
     const projectRefsFile = this.requireProjectRefsFile()
     const { refs: globalRefs, state } = this.loadGlobalSnapshot()
 
@@ -568,20 +568,8 @@ export class PaperStore {
     }
 
     const current = readRefsJsonl(projectRefsFile, { allowMissing: true })
-    const initial = reconcileAgainstGlobal(current, globalRefs, projectRefsFile)
-    if (!initial.changed) {
-      return { refs: initial.refs, globalRefs, state }
-    }
-
-    return withFileLock(`${projectRefsFile}.lock`, () => {
-      const latestGlobal = readRefsJsonl(this.globalRefsPath, { allowMissing: false })
-      const latestProject = readRefsJsonl(projectRefsFile, { allowMissing: true })
-      const reconciled = reconcileAgainstGlobal(latestProject, latestGlobal, projectRefsFile)
-      if (reconciled.changed) {
-        writeRefsJsonlAtomic(projectRefsFile, reconciled.refs)
-      }
-      return { refs: reconciled.refs, globalRefs: latestGlobal, state }
-    })
+    const reconciled = reconcileAgainstGlobal(current, globalRefs, projectRefsFile)
+    return { refs: reconciled.refs, globalRefs, state }
   }
 
   sync(options: SyncOptions = {}): SyncResult {
@@ -1046,7 +1034,7 @@ export class PaperStore {
     positiveLimit(limit, 100, 'Paper list')
 
     const { refs, state } =
-      scope === 'project' ? this.reconcileProjectRefs() : this.loadGlobalSnapshot()
+      scope === 'project' ? this.loadProjectSnapshot() : this.loadGlobalSnapshot()
 
     const page = refs
       .slice(offset, offset + limit)
@@ -1247,10 +1235,10 @@ export class PaperStore {
     let globalRefs: Reference[]
     let state: LocalState
     if (scope.kind === 'project') {
-      const reconciled = this.reconcileProjectRefs()
-      scopedRefs = reconciled.refs
-      globalRefs = reconciled.globalRefs
-      state = reconciled.state
+      const snapshot = this.loadProjectSnapshot()
+      scopedRefs = snapshot.refs
+      globalRefs = snapshot.globalRefs
+      state = snapshot.state
     } else if (scope.kind === 'all') {
       const snapshot = this.loadGlobalSnapshot()
       scopedRefs = snapshot.refs
@@ -1347,7 +1335,7 @@ export class PaperStore {
     const projectRefsFile = this.requireProjectRefsFile()
     const uniqueIds = validateIdList(ids)
 
-    const initial = this.reconcileProjectRefs()
+    const initial = this.loadProjectSnapshot()
     const globalById = new Map(initial.globalRefs.map((r) => [r.id, r]))
     const currentIds = new Set(initial.refs.map((r) => r.id))
 
@@ -1483,7 +1471,7 @@ export class PaperStore {
     }
 
     const baseRefs =
-      scope === 'project' ? this.reconcileProjectRefs().refs : this.loadGlobalSnapshot().refs
+      scope === 'project' ? this.loadProjectSnapshot().refs : this.loadGlobalSnapshot().refs
 
     if (options.ids === undefined) {
       return formatBibtex(baseRefs)

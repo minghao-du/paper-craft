@@ -556,7 +556,7 @@ test('sync cascades renames, warns on global deletions, prunes missing projects,
       ['alpha2023renamed', 'beta2024'],
     )
 
-    // Unregistered cloned project .paper-craft/refs.jsonl lazily self-heals on list & search
+    // Unregistered cloned project .paper-craft/refs.jsonl reconciles in memory on read without mutating disk or creating .lock
     const staleEntry: Reference = {
       id: 'alpha2023',
       zotero_key: 'K_ALPHA',
@@ -580,12 +580,25 @@ test('sync cascades renames, warns on global deletions, prunes missing projects,
     const listedClone = clone1Store.list({ scope: 'project' })
     assert.equal(listedClone.papers[0].id, 'alpha2023renamed')
     assert.equal(listedClone.papers[0].title, 'Alpha Updated Title')
-    assert.equal(readJsonlRaw(clone1Refs)[0].id, 'alpha2023renamed')
+    assert.equal(readJsonlRaw(clone1Refs)[0].id, 'alpha2023')
+    assert.equal(existsSync(`${clone1Refs}.lock`), false)
 
     const clone2Store = new PaperStore({ libraryDir: f.libraryDir, projectRefsFile: clone2Refs })
     const searchedClone = clone2Store.search({ scope: { kind: 'project' }, query: 'Alpha' })
     assert.equal(searchedClone.hits[0].paper.id, 'alpha2023renamed')
-    assert.equal(readJsonlRaw(clone2Refs)[0].id, 'alpha2023renamed')
+    assert.ok(clone2Store.exportBibtex({ scope: 'project' }).includes('alpha2023renamed'))
+    assert.equal(readJsonlRaw(clone2Refs)[0].id, 'alpha2023')
+    assert.equal(existsSync(`${clone2Refs}.lock`), false)
+
+    const addReconciled = clone1Store.add(['alpha2023renamed'])
+    assert.deepEqual(addReconciled, {
+      addedCount: 0,
+      addedIds: [],
+      alreadyPresentCount: 1,
+      alreadyPresentIds: ['alpha2023renamed'],
+    })
+    assert.equal(readJsonlRaw(clone1Refs)[0].id, 'alpha2023renamed')
+    assert.equal(readJsonlRaw(clone1Refs)[0].title, 'Alpha Updated Title')
 
     // Delete registered project root -> pruned from state.json on sync
     const statePath = join(f.libraryDir, '.paper-craft', 'state.json')
