@@ -6,6 +6,8 @@ For direct invocation, an explicitly selected current checkout is an assignment 
 Before running any project command or modifying files, read `AGENTS.md` (or `CLAUDE.md` if absent)
 in the assigned checkout together with any project or compute policy documents it references,
 and strictly follow their execution boundaries and environment rules.
+Before executing project code remotely, prepare and bind a
+[remote run workspace](remote-delivery.md#prepare-and-bind-the-run).
 
 **When to run `packages/workspace/src/cli.ts verify`:**
 - **Orchestrated Task Input Envelope:** When launched from a kernel-prepared Task Input Envelope, `dispatch` has already resolved `EnvironmentIntent` and prepared/validated `environment.working_directory`; skip redundant `verify` calls and bind directly to the envelope's `environment`.
@@ -53,9 +55,8 @@ Before launch, identify the task's required files or output sets and the subset 
 Use an empty, task-owned output directory on the execution host, keeping inputs, environments, and
 control scripts outside it.
 
-- **HPC / remote work:** Follow [remote artifact delivery](remote-delivery.md) (the canonical spec
-  for scratch isolation, `artifact-policy` + `deliver-artifacts.py`, and `ArtifactDeliveryReceipt`)
-  using the configured platform skill.
+- **HPC / remote work:** Follow [remote run workspaces and artifact delivery](remote-delivery.md)
+  to stage run-owned code, bind output scratch, publish artifacts, and release run resources.
 - **Local work:** Verify each required output against the producing task before delivery, and
   publish to the same relative path in the primary checkout using the same physical verification
   rules; workspace cleanup also preserves remaining configured worktree files.
@@ -68,13 +69,14 @@ transfer keeps delivery incomplete.
 
 Use the declared artifact locations, or the caller's explicit paths for manual verification without
 receipts. Inspect the durable outputs in place in the named environment. Run engineering checks and
-reproduction from the assigned integrated HEAD. Direct new outputs and logs to independent run-owned
-scratch on the execution host and treat delivered evidence as read-only.
+reproduction from the assigned integrated HEAD. For remote checks, prepare a new run through the
+[same lifecycle](remote-delivery.md#prepare-and-bind-the-run). Direct new outputs and logs to
+independent run-owned scratch and treat delivered evidence as read-only.
 
 ### Workspace check
 
 Inspect task outputs on the execution host after both successful and failed jobs. Preserve logs
 and partial results. Before releasing any resource, establish ownership, finished writers and
 consumers, and the disposition of all material. Retain and report unknown entries, conflicting
-destinations and unverified transfers to the user. Report scratch disposition separately from
+destinations and unverified transfers to the user. Report workspace disposition separately from
 scientific acceptance. For local worktrees, use the [cleanup protocol](../SKILL.md#5-cleanup-protocol).

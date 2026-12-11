@@ -1,6 +1,6 @@
 ---
 name: pc-workspace
-description: Prepare, validate, reuse, or clean up Git workspaces when a task needs an assigned checkout or isolated worktree.
+description: Prepare, validate, reuse, or clean up local Git workspaces and isolated remote run directories.
 allowed-tools: Bash, Read, Write, Glob, Grep
 ---
 
@@ -15,6 +15,8 @@ Manage Git working directories for implementation, review, integrated verificati
 
 Prepared means that Git repository identity, absolute path, branch, revision, and required cleanliness are verified. Project dependency installation, compute connections, and data checks belong to the consuming task.
 To check an existing assignment, use [read-only verification](references/environment.md).
+For remote execution, follow [remote run workspaces and artifact delivery](references/remote-delivery.md)
+from allocation through release. Use the configured platform skill for remote operations and job facts.
 
 ---
 
@@ -200,8 +202,8 @@ primary environment before release. Only explicitly disposable entries and recog
 eligible for deletion. When a real environment is awaiting verification, use the authorized
 compute policy to verify the reported primary environment works independently of its source worktree. For a retry set the candidate's
 `venv_confirmation` to its verified `destination`, the exact reported `fingerprint`, and the
-verification receipt reference in `source`. Review retained reasons before retrying. For HPC task directories follow
-[remote artifact delivery](references/remote-delivery.md).
+verification receipt reference in `source`. Review retained reasons before retrying. For remote run directories follow
+[release run resources](references/remote-delivery.md#release-run-resources).
 
 For an accepted zero-diff task, cleanup verifies an empty PR diff against the recorded base and confirms that base is reachable from the fetched delivery branch. If the cited receipt also establishes that this task pushed the branch, include its `owner/repo` in `ownership_evidence.pushed_repository`. Cleanup retains an existing remote branch until its repository and exact SHA match the evidenced push.
 

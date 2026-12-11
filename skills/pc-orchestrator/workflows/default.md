@@ -59,6 +59,10 @@ When all required stages (or approved skips) are complete, `resolve --decision f
 - If `closeTree` or `cleanup` encounters an unresolvable failure or retained resource (`blocked` or `incomplete`, e.g., dirty/unmerged worktree, file conflict, unresolved ownership, or GitHub API failure), the kernel persists the checkpoint diagnostics and escalates to the Blocker Decision Board. Resolve the blocker and re-run `resolve --decision finish` from the saved checkpoint.
 
 Carry explicit `artifact_locations` into verification and research recording.
+For remote compute, advance the delivery sequence only after the current item is accepted
+with its required artifact delivery. Follow the
+[workspace release rules](../../pc-workspace/references/remote-delivery.md#release-run-resources)
+for retained remote run directories. Their cleanup can proceed independently of sequence advancement.
 
 ---
 

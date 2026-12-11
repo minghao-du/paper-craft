@@ -15,7 +15,7 @@ If the needed route is unconfigured, its skill or required environment is missin
 Apply this protocol to every remote operation, including connection, environment preparation, transfers, workload execution, monitoring, and retrieval.
 
 1. Select the configured backend using the routing rules below. Read its platform skill and the references required by the applicable procedure.
-2. Construct the operation using that procedure and complete its prerequisites. Keep platform rules in the platform skill; this policy supplies project settings. Use only its permitted fallback procedures; if it does not establish a permitted procedure or execution target, stop the affected operation and report the gap.
+2. Construct the operation using that procedure and complete its prerequisites. Keep platform rules in the platform skill; this policy supplies project settings. Use only its permitted fallback procedures; if it does not establish a permitted procedure or execution target, stop the affected operation and report the gap. Before executing project code, apply the [remote run workspace lifecycle](../../pc-workspace/references/remote-delivery.md) from the installed `pc-workspace` skill.
 3. Before a workload starts, verify its actual execution target and CPU/GPU allocation mode using the platform skill's checks in the context that will run it. Connection success alone does not establish an eligible execution target.
 4. Check the result against the platform procedure's completion criteria. Keep the selected procedure, target verification, and job identifiers where applicable in the existing execution output or work log.
 
@@ -39,7 +39,7 @@ Repeat this section for each selected backend, using fields required by its plat
 - Platform skill: <absolute path to installed skill's SKILL.md>
 - Connection: <SSH alias or other platform-specific identifier, if needed>
 - Remote workspace: <required nonempty project root on the remote platform>
-- Use Git: <yes or no, as answered by the user for this HPC backend>
+- Use Git: <yes or no, as answered by the user for Git operations outside run workspaces on this HPC backend>
 - Environment: <reference to existing dependency/environment instructions, or explicit pending item>
 - Inputs and code: <required local/remote paths and existing staging instructions>
 - Outputs: <remote artifact paths and local retrieval destinations, or remote inspection policy>
@@ -50,7 +50,7 @@ Resolve pending settings before executing an affected task.
 
 ## Source and data
 
-Local source files are authoritative; stage the version needed by the task using the platform skill's transfer procedure.
+Local source files are authoritative. Stage the complete source needed by each run in its own directory using the platform skill's transfer procedure. Keep HPC run directories and their durable project root Git-free.
 Transfer only required code and inputs, keeping credentials and local environments out of uploads.
 Use the input/output locations above and existing project data conventions; report missing mappings before transferring data.
 Produce outputs in task-owned scratch. Deliver all retained outputs under their original relative paths in the persistent remote workspace. Retrieve only the key results selected by the task. Keep both copies and report conflicts or unclassified scratch entries before cleanup.
