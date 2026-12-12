@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isParentDir, listRemotes, resolvePath, runGit as gitRunGit } from './git.js';
+import { validateCompute, type ComputeConfig } from './compute-config.js';
 
 export const SCHEMA_VERSION = '1.0';
 export const CONFIG_REL_PATH = '.paper-craft/workspace-config.json';
@@ -21,6 +22,7 @@ export const ALLOWED_WORKSPACE_CONFIG_KEYS = [
   'shared_paths',
   'output_paths',
   'cleanable_ignored',
+  'compute',
 ] as const;
 const ALLOWED_KEY_SET = new Set<string>(ALLOWED_WORKSPACE_CONFIG_KEYS);
 
@@ -98,6 +100,32 @@ export interface ResolvedWorkspaceConfig {
   shared_paths: string[];
   output_paths: string[];
   cleanable_ignored: string[];
+  compute?: ComputeConfig;
+}
+
+export interface ArtifactDeclaration {
+  outputs: string[];
+  required: string[];
+  disposable: string[];
+}
+
+/** Build the effective artifact handoff declaration shared by `artifact-policy` and `remote-plan`. */
+export function buildArtifactDeclaration(
+  config: Pick<ResolvedWorkspaceConfig, 'output_paths' | 'cleanable_ignored'>,
+): ArtifactDeclaration {
+  return {
+    outputs: config.output_paths,
+    required: [],
+    disposable: resolveCleanableIgnored(config.cleanable_ignored),
+  };
+}
+
+/** Require configured `compute` section on a resolved workspace configuration. */
+export function requireComputeConfig(config: ResolvedWorkspaceConfig): ComputeConfig {
+  if (!config.compute) {
+    throw new Error('compute configuration missing; run /pc-config');
+  }
+  return config.compute;
 }
 
 export interface WorkspaceConfigOverrides {
@@ -130,6 +158,21 @@ export interface SavedWorkspaceConfig {
   primaryCheckout: string;
   configPath: string;
   data: Record<string, unknown>;
+}
+
+export interface SaveWorkspaceConfigOptions {
+  primaryCheckout: string;
+  config: unknown;
+  force?: boolean;
+  configPath?: string;
+  pruneUnknownKeys?: boolean;
+  validationErrorHeading?: string;
+}
+
+export interface SaveWorkspaceConfigResult<T extends Record<string, unknown> = Record<string, unknown>> {
+  configPath: string;
+  config: T;
+  resolved: ResolvedWorkspaceConfig;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -683,6 +726,10 @@ export function validateWorkspaceConfig(data: unknown, repoRoot?: string): strin
     }
   }
 
+  if ('compute' in data && data.compute !== undefined) {
+    errors.push(...validateCompute(data.compute));
+  }
+
   if (repoRoot && fs.existsSync(repoRoot)) {
     const remotes = probeGitRemotes(repoRoot);
     for (const field of ['base_remote', 'push_remote']) {
@@ -815,6 +862,7 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
     shared_paths: resolvePathList('shared_paths', false),
     output_paths: resolvePathList('output_paths', false),
     cleanable_ignored: resolvePathList('cleanable_ignored', true),
+    ...(configData.compute !== undefined ? { compute: configData.compute as ComputeConfig } : {}),
   };
 
   const errors = validateWorkspaceConfig(resolvedPayload, primaryCheckout);
@@ -826,5 +874,66 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
     ...resolvedPayload,
     repo_checkout: primaryCheckout,
     worktree_container_resolved: worktreeContainerResolved,
+  };
+}
+
+/**
+ * Single validated atomic save path for `.paper-craft/workspace-config.json`.
+ * Used by both `init` and `compute set`.
+ */
+export function saveWorkspaceConfig<T extends Record<string, unknown> = Record<string, unknown>>(
+  options: SaveWorkspaceConfigOptions,
+): SaveWorkspaceConfigResult<T> {
+  const {
+    primaryCheckout,
+    config,
+    force = false,
+    configPath,
+    pruneUnknownKeys = false,
+    validationErrorHeading = 'Workspace configuration validation failed',
+  } = options;
+  if (!primaryCheckout) {
+    throw new Error('primaryCheckout is required');
+  }
+
+  const targetPath =
+    configPath !== undefined
+      ? path.isAbsolute(configPath)
+        ? configPath
+        : path.resolve(primaryCheckout, configPath)
+      : getConfigFilePath(primaryCheckout);
+
+  if (!force && fs.existsSync(targetPath)) {
+    throw new Error(`Configuration already exists at ${targetPath}. Use force to overwrite.`);
+  }
+
+  let configToSave: unknown = config;
+  if (pruneUnknownKeys && isRecord(config)) {
+    const pruned: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(config)) {
+      if (ALLOWED_KEY_SET.has(key)) {
+        pruned[key] = value;
+      }
+    }
+    configToSave = pruned;
+  }
+
+  const errors = validateWorkspaceConfig(configToSave, primaryCheckout);
+  if (errors.length) {
+    throw new Error(`${validationErrorHeading}:\n  - ${errors.join('\n  - ')}`);
+  }
+
+  atomicWriteJson(targetPath, configToSave);
+
+  const resolved = resolveWorkspaceConfig({
+    repoDir: primaryCheckout,
+    configPath: targetPath,
+    requireFile: true,
+  });
+
+  return {
+    configPath: targetPath,
+    config: configToSave as T,
+    resolved,
   };
 }

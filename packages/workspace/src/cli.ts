@@ -176,7 +176,7 @@ function parseCliArgs(argv: string[]): { args: CliArgs; help: boolean } {
 }
 
 function printHelp(): void {
-  console.log(`Usage: pc-workspace <prepare|cleanup|verify|init|show|validate|audit|artifact-policy> [options]
+  console.log(`Usage: pc-workspace <prepare|cleanup|verify|init|show|validate|audit|artifact-policy|compute|remote-plan> [options]
 
 Lifecycle Subcommands:
   prepare                   Prepare or validate a feature or detached worktree
@@ -189,6 +189,8 @@ Configuration Subcommands:
   validate                  Validate workspace configuration against repository and schema
   audit                     Audit repository config, .paper-craft/ contents, and Git hygiene as JSON
   artifact-policy           Export effective output and disposable path policy
+  compute                   Resolve, check, or update compute configuration
+  remote-plan               Generate a remote run-workspace plan and staging manifest as JSON
 
 Options:
   --repo-dir <path>         Existing checkout directory (defaults to '.')
@@ -485,7 +487,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       argv[0] === 'show' ||
       argv[0] === 'validate' ||
       argv[0] === 'audit' ||
-      argv[0] === 'artifact-policy')
+      argv[0] === 'artifact-policy' ||
+      argv[0] === 'compute' ||
+      argv[0] === 'remote-plan')
   ) {
     return runNonInteractiveCli(argv);
   }

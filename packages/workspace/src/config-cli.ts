@@ -6,10 +6,17 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { auditWorkspaceProject } from './audit.js';
 import {
+  isLocalCheckAllowed,
+  resolveRoute,
+  type ComputeRouteName,
+} from './compute-config.js';
+import {
+  buildArtifactDeclaration,
   findPrimaryCheckout,
   loadWorkspaceConfig,
-  resolveCleanableIgnored,
+  requireComputeConfig,
   resolveWorkspaceConfig,
+  saveWorkspaceConfig,
   validateWorkspaceConfig,
   type SavedWorkspaceConfig,
 } from './config.js';
@@ -18,6 +25,7 @@ import {
   saveWorkspaceConfigInitialization,
   type WorkspaceConfigInitPreparation,
 } from './initialization.js';
+import { planRemoteRun } from './remote-plan.js';
 
 const options = {
   'repo-dir': { type: 'string' as const },
@@ -31,6 +39,10 @@ const options = {
   'replans-max': { type: 'string' as const },
   'config-json': { type: 'string' as const },
   'prune-unknown': { type: 'boolean' as const },
+  route: { type: 'string' as const },
+  command: { type: 'string' as const },
+  file: { type: 'string' as const },
+  checkout: { type: 'string' as const },
   defaults: { type: 'boolean' as const },
   yes: { type: 'boolean' as const },
   force: { type: 'boolean' as const },
@@ -45,11 +57,16 @@ function printHelp(): void {
   console.log(`Usage: /pc-config [options] [command]
 
 Commands:
-  init      Initialize workspace configuration (.paper-craft/workspace-config.json)
-  show      Show current workspace configuration
-  artifact-policy  Export effective output and disposable paths for an HPC handoff declaration
-  validate  Validate workspace configuration against repository and schema
-  audit     Audit repository config, .paper-craft/ contents, and Git hygiene as JSON
+  init                              Initialize workspace configuration (.paper-craft/workspace-config.json)
+  show                              Show current workspace configuration
+  artifact-policy                   Export effective output and disposable paths for an HPC handoff declaration
+  validate                          Validate workspace configuration against repository and schema
+  audit                             Audit repository config, .paper-craft/ contents, and Git hygiene as JSON
+  compute resolve [--route cpu|gpu] Resolve compute configuration or a specific route backend
+  compute local-check --command <c> Check whether a command string matches compute.local_checks
+  compute set --file <json>         Replace the compute section atomically after full validation
+  remote-plan --route <r> --checkout <path>
+                                    Generate a remote run-workspace plan and staging manifest as JSON
 
 Options:
   --repo-dir <path>             Path to Git repository checkout (defaults to '.')
@@ -63,6 +80,10 @@ Options:
   --replans-max <n>             Max replans (default: 2)
   --config-json <json>          Explicit configuration JSON object for init
   --prune-unknown               Strip keys outside the canonical config schema on init
+  --route <cpu|gpu>             Compute route ('cpu' or 'gpu')
+  --command <cmd>               Command string for compute local-check
+  --file <path>                 JSON file path for compute set
+  --checkout <path>             Local checkout path for remote-plan
   --defaults, --yes             Accept defaults non-interactively
   --force                       Overwrite existing configuration
   -h, --help                    Show this help message
@@ -317,6 +338,106 @@ function cmdAudit(repoDir: string): number {
   }
 }
 
+function parseComputeRoute(value: string): ComputeRouteName {
+  if (value !== 'cpu' && value !== 'gpu') {
+    throw new Error(`Invalid --route '${value}'. Expected 'cpu' or 'gpu'.`);
+  }
+  return value;
+}
+
+function cmdCompute(
+  action: string | undefined,
+  values: Record<string, unknown>,
+  repoDir: string,
+): number {
+  try {
+    switch (action) {
+      case 'resolve': {
+        const config = resolveWorkspaceConfig({ repoDir, requireFile: true });
+        const compute = requireComputeConfig(config);
+        if (typeof values.route === 'string') {
+          const route = parseComputeRoute(values.route);
+          console.log(JSON.stringify(resolveRoute(compute, route), null, 2));
+        } else {
+          console.log(JSON.stringify(compute, null, 2));
+        }
+        return 0;
+      }
+      case 'local-check': {
+        if (typeof values.command !== 'string') {
+          throw new Error('compute local-check requires --command "<cmd>".');
+        }
+        const config = resolveWorkspaceConfig({ repoDir, requireFile: true });
+        const compute = requireComputeConfig(config);
+        const allowed = isLocalCheckAllowed(compute, values.command);
+        console.log(JSON.stringify({ allowed }, null, 2));
+        return 0;
+      }
+      case 'set': {
+        if (typeof values.file !== 'string' || !values.file.trim()) {
+          throw new Error('compute set requires --file <json>.');
+        }
+        const filePath = path.resolve(values.file);
+        const rawText = fs.readFileSync(filePath, 'utf8');
+        const parsedCompute: unknown = JSON.parse(rawText);
+        const saved = loadWorkspaceConfig({ repoDir });
+        if (!saved) {
+          throw new Error(
+            `Workspace configuration is missing for repository at ${repoDir}. Please run '/pc-config' to initialize.`,
+          );
+        }
+        const updated = {
+          ...saved.data,
+          compute: parsedCompute,
+        };
+        const result = saveWorkspaceConfig({
+          primaryCheckout: saved.primaryCheckout,
+          config: updated,
+          force: true,
+          configPath: saved.configPath,
+        });
+        console.log(JSON.stringify(result.config.compute, null, 2));
+        return 0;
+      }
+      case undefined:
+        process.stderr.write(
+          "Error: Missing compute subcommand. Expected 'resolve', 'local-check', or 'set'.\n",
+        );
+        return 1;
+      default:
+        process.stderr.write(
+          `Error: Unknown compute subcommand '${action}'. Expected 'resolve', 'local-check', or 'set'.\n`,
+        );
+        return 1;
+    }
+  } catch (err: unknown) {
+    process.stderr.write(`Error: ${errorMessage(err)}\n`);
+    return 1;
+  }
+}
+
+function cmdRemotePlan(values: Record<string, unknown>, repoDir: string): number {
+  try {
+    if (typeof values.route !== 'string') {
+      throw new Error('remote-plan requires --route <cpu|gpu>.');
+    }
+    const route = parseComputeRoute(values.route);
+    if (typeof values.checkout !== 'string' || !values.checkout.trim()) {
+      throw new Error('remote-plan requires --checkout <path>.');
+    }
+    const plan = planRemoteRun({
+      repoDir,
+      route,
+      checkout: path.resolve(values.checkout),
+    });
+    console.log(JSON.stringify(plan, null, 2));
+    return 0;
+  } catch (err: unknown) {
+    process.stderr.write(`Error: ${errorMessage(err)}\n`);
+    return 1;
+  }
+}
+
 function parseCliArgs(argv: string[]) {
   try {
     return parseArgs({
@@ -342,12 +463,14 @@ function runCommonCommands(
 
   const repoDir = parsed.values['repo-dir'] ? String(parsed.values['repo-dir']) : '.';
 
-  if (parsed.positionals.length > 1) {
-    process.stderr.write(`Error: Unexpected extra argument(s): ${parsed.positionals.slice(1).join(' ')}\n`);
+  const subcommand = parsed.positionals[0];
+  const maxPositionals = subcommand === 'compute' ? 2 : 1;
+  if (parsed.positionals.length > maxPositionals) {
+    process.stderr.write(
+      `Error: Unexpected extra argument(s): ${parsed.positionals.slice(maxPositionals).join(' ')}\n`,
+    );
     return 1;
   }
-
-  const subcommand = parsed.positionals[0];
   if (!subcommand) {
     let saved: SavedWorkspaceConfig | null;
     try {
@@ -374,17 +497,7 @@ function runCommonCommands(
     case 'artifact-policy': {
       try {
         const config = resolveWorkspaceConfig({ repoDir });
-        console.log(
-          JSON.stringify(
-            {
-              outputs: config.output_paths,
-              required: [],
-              disposable: resolveCleanableIgnored(config.cleanable_ignored),
-            },
-            null,
-            2,
-          ),
-        );
+        console.log(JSON.stringify(buildArtifactDeclaration(config), null, 2));
         return 0;
       } catch (err) {
         process.stderr.write(`Error: ${errorMessage(err)}\n`);
@@ -395,8 +508,14 @@ function runCommonCommands(
       return cmdValidate(repoDir);
     case 'audit':
       return cmdAudit(repoDir);
+    case 'compute':
+      return cmdCompute(parsed.positionals[1], parsed.values, repoDir);
+    case 'remote-plan':
+      return cmdRemotePlan(parsed.values, repoDir);
     default:
-      process.stderr.write(`Error: Unknown subcommand '${subcommand}'. Expected 'init', 'show', 'artifact-policy', 'validate', or 'audit'.\n`);
+      process.stderr.write(
+        `Error: Unknown subcommand '${subcommand}'. Expected 'init', 'show', 'artifact-policy', 'validate', 'audit', 'compute', or 'remote-plan'.\n`,
+      );
       return 1;
   }
 }

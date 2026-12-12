@@ -43,6 +43,7 @@ export interface WorkspaceProjectAudit {
   primaryCheckout: string;
   sourceCheckout: string;
   isLinkedWorktree: boolean;
+  findings: string[];
   workspaceConfig: {
     exists: boolean;
     configPath: string;
@@ -296,10 +297,16 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
   }
   sortByName(rootEntries);
 
+  const findings: string[] = [];
+  if (parseError === null && (savedConfig === null || savedConfig.compute === undefined)) {
+    findings.push('compute configuration missing; run /pc-config');
+  }
+
   return {
     primaryCheckout,
     sourceCheckout,
     isLinkedWorktree,
+    findings,
     workspaceConfig: {
       exists: configExists,
       configPath,

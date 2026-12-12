@@ -33,6 +33,9 @@ export {
   type ResolveWorkspaceConfigOptions,
   type LoadWorkspaceConfigOptions,
   type SavedWorkspaceConfig,
+  type SaveWorkspaceConfigOptions,
+  type SaveWorkspaceConfigResult,
+  type ArtifactDeclaration,
   type SharedPathHygieneErrorCode,
   type SharedPathHygieneResult,
   findPrimaryCheckout,
@@ -42,7 +45,26 @@ export {
   loadWorkspaceConfig,
   validateWorkspaceConfig,
   resolveWorkspaceConfig,
+  saveWorkspaceConfig,
+  buildArtifactDeclaration,
+  requireComputeConfig,
 } from './config.js';
+export {
+  validateCompute,
+  resolveRoute,
+  isLocalCheckAllowed,
+  type ComputeRouteName,
+  type ComputeTransport,
+  type ComputeBackendConfig,
+  type ComputeLocalCheck,
+  type ComputeConfig,
+  type ResolvedComputeBackend,
+} from './compute-config.js';
+export {
+  planRemoteRun,
+  type PlanRemoteRunOptions,
+  type RemoteRunPlan,
+} from './remote-plan.js';
 export {
   findUnknownWorkspaceConfigKeys,
   prepareWorkspaceConfigInitialization,
@@ -51,7 +73,6 @@ export {
   type WorkspaceConfigInitOverrides,
   type WorkspaceConfigInitPreparation,
   type SaveWorkspaceConfigInitializationOptions,
-  type SaveWorkspaceConfigResult,
 } from './initialization.js';
 export { prepareSnakemakeCleanup } from './snakemake-cleanup.js';
 export {
