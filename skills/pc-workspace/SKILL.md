@@ -7,16 +7,20 @@ allowed-tools: Bash, Read, Write, Glob, Grep
 # /pc-workspace
 
 Manage Git working directories for implementation, review, integrated verification, and manual use.
-`pc-workspace` follows the **Kernel-Wrapper Pattern**: deterministic workspace operations are implemented in `packages/workspace` (`packages/workspace/src/cli.ts`, requiring Node.js >= 22), while this document serves as the cognitive wrapper guiding subagents through envelope execution, fallback recovery, and cleanup.
+`pc-workspace` follows the **Kernel-Wrapper Pattern**: deterministic workspace operations are implemented in `packages/workspace` (`packages/workspace/src/cli.ts`, requiring Node.js >= 22), while this document serves as the cognitive wrapper for manual/standalone CLI invocations, constrained-environment fallbacks, and recovery.
+
+**Orchestrated vs Manual Boundary:**
+- **Orchestrated workflow runs (`pc-orchestrator` v2.0.0):** The lifecycle kernel automatically resolves each cognitive stage's `EnvironmentIntent` inside `dispatch` (calling `packages/workspace` preparation/validation directly before launch) and executes checkpointed `cleanup` inside `resolve --decision finish`. Separate `workspace_prepare` and `workspace_cleanup` LLM stages are not dispatched, and specialists launched from a kernel-prepared Task Input Envelope skip redundant `verify` calls.
+- **Manual / standalone / fallback use:** Invoke `pc-workspace` (`prepare`, `verify`, `cleanup`) directly when working outside an orchestrated workflow, debugging/recovering retained resources, or running in a constrained environment.
 
 Prepared means that Git repository identity, absolute path, branch, revision, and required cleanliness are verified. Project dependency installation, compute connections, and data checks belong to the consuming task.
 To check an existing assignment, use [read-only verification](references/environment.md).
 
 ---
 
-## 1. Kernel-Wrapper Execution Standard
+## 1. Envelope & Programmatic Invocation
 
-Specialist subagents dispatched for workspace preparation execute the deterministic TypeScript CLI driven by the Task Input Envelope file (`<receipt_root>/<step>-input.json`).
+When `packages/workspace/src/cli.ts` is invoked with a Task Input Envelope file (`<receipt_root>/<step>-input.json`) for manual envelope preparation or cleanup recovery:
 
 ### Standard Envelope Invocation
 Run the CLI helper with the assigned input envelope:
@@ -26,7 +30,7 @@ node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-r
 ```
 
 ### Automated Kernel Actions
-Cleanup envelopes (`task.logical_stage: workspace_cleanup`) route to §5 before preparation.
+Cleanup envelopes (`cleanup --input-envelope`) route to §5 before preparation.
 
 When invoked with `--input-envelope`, the CLI automatically:
 1. Loads and parses the input envelope (`schema_version: "1.0"`).
@@ -70,8 +74,8 @@ The kernel emits a machine-parseable JSON object:
 - **`failed`**: Unrecoverable Git or environment error (corrupted envelope, invalid repository remote).
 
 ### Markdown Receipt (`contract.receipt_path`)
-The receipt file written by the kernel contains:
-- Metadata header: `root_issue_id`, `current_issue_id`, `task_type: workspace_prepare`, `execution_status`.
+When `--receipt-path` or `--input-envelope` writes a receipt file, the kernel writes:
+- Metadata header: `root_issue_id`, `current_issue_id`, `task_type` (`prepare` or `cleanup`), `execution_status`.
 - `## Compact Report`: JSON report block.
 - `## Artifacts`: `working_directory`, `repository`, `worktree`, `baseBranch`, `branch`, `commit`.
 - `## Verification`: Creation/reuse status, Git status checks, and repository identity verification.
@@ -142,7 +146,7 @@ If CLI execution is blocked by environment constraints (e.g., Node runtime unava
 
 ## 5. Cleanup Protocol
 
-`cleanup` authorizes removal of assigned worktrees and merged local and remote task branches with verified issue-tree ownership. Run the cleanup subcommand with the cleanup envelope from the retained persistent checkout.
+`cleanup` authorizes removal of assigned worktrees and delivered task branches with verified issue-tree ownership. Run the cleanup subcommand with the cleanup envelope from the retained persistent checkout.
 
 ```bash
 node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/cli.ts cleanup --input-envelope "<envelope_path>"
@@ -152,7 +156,7 @@ Return the CLI's stdout compact JSON verbatim once it emits a report referencing
 
 Reconcile creation, delivery, and verification receipts with live registrations and durable artifact locations. Supply the evidenced issue-tree inventory in `inputs.parameters.candidates`. Set `consumers_finished: true` only after all consumers of that resource have finished. Put resources specifically linked to the issue tree with missing or conflicting ownership in `inputs.parameters.unresolved`, with the source and reason. Preserve default/base branches and active resources. Keep receipts and preserved artifacts outside disposable candidates.
 
-For task branches, use the final delivered HEAD and PR identity. Omit `worktree` for a branch without a worktree. For a historical task branch, supply `ownership_evidence: { root_issue_id, issue, source }` with an in-scope issue and the matching PR or durable delivery receipt as its source.
+For task branches, use the final delivered HEAD and PR identity for merged work. For accepted zero-diff work, supply the recorded full `no_change_base` SHA and `ownership_evidence` linking the issue to its accepted work receipt. Omit `pr` for this path. Omit `worktree` for a branch without a worktree. For a historical task branch, supply `ownership_evidence: { root_issue_id, issue, source }` with an in-scope issue and the matching PR or durable delivery receipt as its source.
 
 ```json
 {
@@ -170,7 +174,7 @@ For task branches, use the final delivered HEAD and PR identity. Omit `worktree`
 }
 ```
 
-For every detached verification worktree, including one created in the current run, omit `branch`, `created`, and `pr`. Verify that `root_issue_id` matches the cleanup root and that `issue` belongs to that tree. Use a successful `workspace_prepare` receipt recording creation, or a corresponding acceptance receipt that establishes ownership, as `source`. For a reused worktree, trace its ownership to one of these sources. Check that the source ties the in-scope issue to this repository, absolute worktree path, and pinned full SHA. Set `verification_completed: true` only after checking successful verification for that worktree and SHA.
+For every detached verification worktree, including one created in the current run, omit `branch`, `created`, and `pr`. Verify that `root_issue_id` matches the cleanup root and that `issue` belongs to that tree. Use a successful preparation/dispatch record recording creation, or a corresponding acceptance receipt that establishes ownership, as `source`. For a reused worktree, trace its ownership to one of these sources. Check that the source ties the in-scope issue to this repository, absolute worktree path, and pinned full SHA. Set `verification_completed: true` only after checking successful verification for that worktree and SHA.
 
 ```json
 {
@@ -180,14 +184,28 @@ For every detached verification worktree, including one created in the current r
   "ownership_evidence": {
     "root_issue_id": 12,
     "issue": 12,
-    "source": "/absolute/path/to/workspace_prepare-receipt.md"
+    "source": "/absolute/path/to/preparation-or-acceptance-receipt.md"
   },
   "consumers_finished": true,
   "verification_completed": true
 }
 ```
 
-The kernel checks registered path, repository, branch and final HEAD, completed consumers, worktree locks, and tracked/untracked/ignored material. Once all safety and merge/verification checks pass, it unlinks managed `shared_paths` symlinks (without touching primary-checkout targets) and removes built-in regenerable runtime caches or configured `cleanable_ignored` entries (respecting `protected_ignored`), while retaining worktrees that contain any unapproved or protected ignored files. Feature cleanup requires live PR state `MERGED`, matching head branch/SHA and base, plus the PR merge commit in the fetched delivery base. This supports squash merges. Both remote identities must match the PR base and head repositories, including fork delivery.
+After verifying ownership, completed consumers and Git delivery, the kernel preserves local
+`processed/`, `results/`, `logs/`, `research-state/`, and any additional literal `preserve_paths`
+under the primary checkout at the original relative paths. Existing identical files permit retry.
+A content or type conflict retains the worktree and both copies for the user. Managed shared links
+already refer to primary resources. A real `.venv` needs whole-environment disposition and a usable
+primary environment before release. Only explicitly disposable entries and recognized caches are
+eligible for deletion. When a real environment is awaiting verification, use the authorized
+compute policy to verify the reported primary environment works independently of its source worktree. For a retry set the candidate's
+`venv_confirmation` to its verified `destination`, the exact reported `fingerprint`, and the
+verification receipt reference in `source`. Review retained reasons before retrying. For HPC task directories follow
+[remote artifact delivery](references/remote-delivery.md).
+
+For an accepted zero-diff task, cleanup verifies an empty PR diff against the recorded base and confirms that base is reachable from the fetched delivery branch. If the cited receipt also establishes that this task pushed the branch, include its `owner/repo` in `ownership_evidence.pushed_repository`. Cleanup retains an existing remote branch until its repository and exact SHA match the evidenced push.
+
+For PR deliveries, feature cleanup requires live PR state `MERGED`, matching head branch/SHA and base, plus the PR merge commit in the fetched delivery base. This supports squash merges. Both remote identities must match the PR base and head repositories, including fork delivery.
 
 Delete the remote branch with an exact-SHA lease, remove the worktree without force, then compare-and-delete the local ref at its delivered SHA. Retain changed, active, unmerged, or conflicting resources and report why. Already absent resources permit retry after partial cleanup.
 

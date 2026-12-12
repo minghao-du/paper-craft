@@ -26,23 +26,52 @@ function lastDecisionReason(
   );
 }
 
-export function inspectState(o: InspectOptions & { field: string }): unknown;
-export function inspectState(o: InspectOptions): RunInspection;
-export function inspectState(o: InspectOptions): unknown {
-  const root = path.resolve(o.receipt_root);
-  const state = loadRun<RuntimeState>(root);
-
-  if (o.field) {
-    let val: unknown = state;
-    for (const part of o.field.split(".")) {
-      if (!val || typeof val !== "object" || !(part in val)) {
-        throw new Error(`Field '${o.field}' not found in state.`);
-      }
-      val = (val as Record<string, unknown>)[part];
-    }
-    return val;
+/**
+ * Select a nested field by dot-separated path from a projected read view.
+ */
+export function selectViewField(
+  view: unknown,
+  fieldPath: string,
+  viewName: string,
+): unknown {
+  const parts = fieldPath.split(".");
+  if (fieldPath === "" || parts.some((p) => p === "")) {
+    throw new Error(`Field '${fieldPath}' not found in ${viewName}.`);
   }
 
+  let val: unknown = view;
+  for (const part of parts) {
+    if (Array.isArray(val)) {
+      if (!/^(0|[1-9]\d*)$/.test(part)) {
+        throw new Error(`Field '${fieldPath}' not found in ${viewName}.`);
+      }
+      const idx = Number(part);
+      if (
+        !Number.isSafeInteger(idx) ||
+        idx < 0 ||
+        idx >= val.length ||
+        val[idx] === undefined
+      ) {
+        throw new Error(`Field '${fieldPath}' not found in ${viewName}.`);
+      }
+      val = val[idx];
+    } else if (val !== null && typeof val === "object") {
+      if (
+        !Object.hasOwn(val, part) ||
+        (val as Record<string, unknown>)[part] === undefined
+      ) {
+        throw new Error(`Field '${fieldPath}' not found in ${viewName}.`);
+      }
+      val = (val as Record<string, unknown>)[part];
+    } else {
+      throw new Error(`Field '${fieldPath}' not found in ${viewName}.`);
+    }
+  }
+
+  return val;
+}
+
+function buildRunInspection(state: RuntimeState): RunInspection {
   // Legacy 1.0 runs remain read-only with explicit label
   if (state.schema_version === "1.0") {
     const budgets = state.budgets ?? {};
@@ -122,6 +151,7 @@ export function inspectState(o: InspectOptions): unknown {
       workflow: state.workflow_snapshot,
       deliveryState: toDeliveryState(state),
       completedStages: completed,
+      skippedStages: state.skipped_stages ?? [],
     });
   } catch (err: unknown) {
     if (
@@ -130,7 +160,7 @@ export function inspectState(o: InspectOptions): unknown {
         typeof err === "object" &&
         (err as { code?: string }).code === "WORKFLOW_INTEGRITY_ERROR")
     ) {
-      domainIntegrityError = `State integrity error: ${(err as Error).message ?? String(err)}`;
+      domainIntegrityError = `State integrity error: ${err instanceof Error ? err.message : JSON.stringify(err)}`;
       reasons.push(domainIntegrityError);
     } else {
       throw err;
@@ -178,16 +208,37 @@ export function inspectState(o: InspectOptions): unknown {
     active_dispatch: active,
     last_decision: decisions.at(-1) ?? null,
     protocol_error: state.protocol_error ?? null,
-    budgets: deliveryInspection ? deliveryInspection.budgets : null,
+    budgets: deliveryInspection
+      ? (deliveryInspection.budgets as RunInspection["budgets"])
+      : null,
     completed_stages_count: completed.length,
     blocking_reasons: reasons,
     finish_check: finishCheck,
     ...(deliveryInspection?.cleanup
       ? { cleanup: deliveryInspection.cleanup }
       : {}),
+    ...(deliveryInspection?.gateDispositions
+      ? { gate_dispositions: deliveryInspection.gateDispositions }
+      : {}),
+    ...(deliveryInspection?.deliveryFacts
+      ? { delivery_facts: deliveryInspection.deliveryFacts }
+      : {}),
+    ...(state.finalization ? { finalization: state.finalization } : {}),
     last_updated: state.last_updated,
     ...(state.delivery_sequence
       ? { delivery_sequence: state.delivery_sequence }
       : {}),
   };
+}
+
+export function inspectState(o: InspectOptions & { field: string }): unknown;
+export function inspectState(o: InspectOptions): RunInspection;
+export function inspectState(o: InspectOptions): unknown {
+  const root = path.resolve(o.receipt_root);
+  const state = loadRun<RuntimeState>(root);
+  const inspection = buildRunInspection(state);
+
+  return o.field !== undefined
+    ? selectViewField(inspection, o.field, "inspection")
+    : inspection;
 }

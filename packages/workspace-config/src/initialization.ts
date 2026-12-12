@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  ALLOWED_WORKSPACE_CONFIG_KEYS,
   DEFAULT_DELIVERY_ATTEMPTS_MAX,
   DEFAULT_REPLANS_MAX,
   DEFAULT_WORKFLOW,
@@ -18,7 +19,16 @@ import {
   validateWorkspaceConfig,
   type ResolvedWorkspaceConfig,
 } from './config.js';
-import { prepareSnakemakeCleanup } from './snakemake-cleanup.js';
+import { migrateOutputDeletionRules } from './snakemake-cleanup.js';
+
+const ALLOWED_KEY_SET = new Set<string>(ALLOWED_WORKSPACE_CONFIG_KEYS);
+
+/**
+ * Return configuration keys that are not in the canonical `ALLOWED_WORKSPACE_CONFIG_KEYS` schema.
+ */
+export function findUnknownWorkspaceConfigKeys(data: Record<string, unknown>): string[] {
+  return Object.keys(data).filter((key) => !ALLOWED_KEY_SET.has(key));
+}
 
 export interface WorkspaceConfigDraft {
   schema_version: string;
@@ -67,6 +77,8 @@ export interface WorkspaceConfigInitPreparation {
   isFork: boolean;
   draft: WorkspaceConfigDraft;
   addedCleanupRules: string[];
+  removedCleanupRules: string[];
+  unknownKeys: string[];
   savedConfig: Record<string, unknown> | null;
 }
 
@@ -75,6 +87,7 @@ export interface SaveWorkspaceConfigInitializationOptions {
   config: unknown;
   force?: boolean;
   configPath?: string;
+  pruneUnknownKeys?: boolean;
 }
 
 export interface SaveWorkspaceConfigResult {
@@ -249,6 +262,8 @@ export function prepareWorkspaceConfigInitialization(
     replans_max: replansMax,
   };
 
+  const cleanup = migrateOutputDeletionRules(draft);
+
   return {
     primaryCheckout,
     configPath,
@@ -256,7 +271,8 @@ export function prepareWorkspaceConfigInitialization(
     savedConfig,
     remotes,
     isFork,
-    ...prepareSnakemakeCleanup(primaryCheckout, draft),
+    unknownKeys: findUnknownWorkspaceConfigKeys(cleanup.draft),
+    ...cleanup,
   };
 }
 
@@ -270,7 +286,7 @@ export function saveWorkspaceConfigInitialization(
   if (!options || typeof options !== 'object') {
     throw new Error('saveWorkspaceConfigInitialization requires an options object');
   }
-  const { primaryCheckout, config, force = false, configPath } = options;
+  const { primaryCheckout, config, force = false, configPath, pruneUnknownKeys = false } = options;
   if (!primaryCheckout || typeof primaryCheckout !== 'string') {
     throw new Error('primaryCheckout is required and must be a string');
   }
@@ -286,12 +302,28 @@ export function saveWorkspaceConfigInitialization(
     throw new Error(`Configuration already exists at ${targetPath}. Use force to overwrite.`);
   }
 
-  const errors = validateWorkspaceConfig(config, primaryCheckout);
+  let configToSave: unknown = config;
+  if (
+    pruneUnknownKeys &&
+    config !== null &&
+    typeof config === 'object' &&
+    !Array.isArray(config)
+  ) {
+    const pruned: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(config as Record<string, unknown>)) {
+      if (ALLOWED_KEY_SET.has(key)) {
+        pruned[key] = value;
+      }
+    }
+    configToSave = pruned;
+  }
+
+  const errors = validateWorkspaceConfig(configToSave, primaryCheckout);
   if (errors.length) {
     throw new Error(`Validation failed during initialization:\n  - ${errors.join('\n  - ')}`);
   }
 
-  atomicWriteJson(targetPath, config);
+  atomicWriteJson(targetPath, configToSave);
 
   const resolved = resolveWorkspaceConfig({
     repoDir: primaryCheckout,
@@ -301,7 +333,7 @@ export function saveWorkspaceConfigInitialization(
 
   return {
     configPath: targetPath,
-    config: config as WorkspaceConfigDraft,
+    config: configToSave as WorkspaceConfigDraft,
     resolved,
   };
 }

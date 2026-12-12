@@ -1,5 +1,9 @@
 # Private data (not for commit)
-_ignore/
+/_ignore/
+
+# Exploration
+/scratch/*
+!/scratch/AGENTS.md
 .beads/
 .last-checkin.json
 .env
@@ -37,6 +41,7 @@ site/
 # Node.js
 node_modules/
 dist/
+coverage/
 *.tsbuildinfo
 
 /packages/dashboard/web/

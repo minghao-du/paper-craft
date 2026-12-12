@@ -17,9 +17,7 @@ import {
   createTestDir,
   runLifecycleKernelCli,
   runDispatchTaskCli,
-  runPrepareWorktreeCli,
   runWorkspaceConfigCli,
-  type CompactReceiptReport,
   type TaskInputEnvelope,
 } from './helpers.js';
 
@@ -58,8 +56,8 @@ describe('Issue #38: Workspace Config E2E', () => {
     git(repoDir, 'config', 'user.email', 'tester@example.com');
     git(repoDir, 'config', 'commit.gpgsign', 'false');
 
-    // Add .gitignore ignoring .paper-craft/
-    fs.writeFileSync(path.join(repoDir, '.gitignore'), '.paper-craft/\n', 'utf-8');
+    // Add .gitignore ignoring .paper-craft/ and data (without trailing slash so Git ignores symlinks)
+    fs.writeFileSync(path.join(repoDir, '.gitignore'), '.paper-craft/\ndata\n', 'utf-8');
     fs.writeFileSync(path.join(repoDir, 'README.md'), '# Test Project\n', 'utf-8');
     git(repoDir, 'add', '.gitignore', 'README.md');
     git(repoDir, 'commit', '-m', 'Initial commit');
@@ -121,8 +119,9 @@ describe('Issue #38: Workspace Config E2E', () => {
     return { repoDir, originBare, upstreamBare, upstreamHeadSha };
   }
 
-  it('Test 1: Normal project default config and automated workspace preparation', () => {
+  it('Test 1: Normal project default config and automated dispatch worktree preparation with shared_paths', () => {
     const { repoDir } = setupGitRepo('normal-project');
+    const headSha = git(repoDir, 'rev-parse', 'HEAD');
 
     // 1. Initialize workspace configuration with defaults
     const initRes = runWorkspaceConfigCli([
@@ -144,51 +143,63 @@ describe('Issue #38: Workspace Config E2E', () => {
     expect(config.base_branch).toBe('main');
     expect(config.worktree_container).toBe('../project-worktrees');
 
-    // 2. Create Task Input Envelope for workspace preparation via lifecycle kernel
+    // Configure shared_paths and seed ignored shared asset in primary checkout
+    config.shared_paths = ['data'];
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    fs.mkdirSync(path.join(repoDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'data', 'shared.txt'), 'shared-dataset-v1\n', 'utf-8');
+
+    // 2. Dispatch stage_2_work directly without workspace_prepare or explicit workdir
     const receiptRoot = path.join(testEnv.dir, 'receipts', 'issue-38');
-    runLifecycleKernelCli([
+    const initKernelRes = runLifecycleKernelCli([
       'init',
       '--receipt-root', receiptRoot,
       '--root-issue', '38',
       '--repo-dir', repoDir,
     ]);
-    const prepResEnvelope = runDispatchTaskCli(receiptRoot, {
-      stage: 'workspace_prepare',
-      objective: 'Prepare workspace for Issue #38',
-      provider: {
-        type: 'skill',
-        target: 'pc-workspace',
-      },
-      workdir: repoDir,
-    });
-    expect(prepResEnvelope.status).toBe(0);
-    const envelopePath = path.join(receiptRoot, '01-input.json');
+    expect(initKernelRes.status, initKernelRes.stderr).toBe(0);
 
-    const envelope = JSON.parse(fs.readFileSync(envelopePath, 'utf-8'));
+    const dispatchRes = runDispatchTaskCli(receiptRoot, {
+      stage: 'stage_2_work',
+      objective: 'Implement Issue #38',
+    });
+    expect(dispatchRes.status, dispatchRes.stderr).toBe(0);
+
+    const dispatchOut = JSON.parse(dispatchRes.stdout);
+    const envelopePath = path.join(receiptRoot, '01-input.json');
+    const envelope: TaskInputEnvelope = JSON.parse(fs.readFileSync(envelopePath, 'utf-8'));
+    const expectedWorktree = resolvePath(path.resolve(repoDir, '../project-worktrees/issue-38'));
+
     expect(envelope.environment.repository).toBe('paper-craft/demo-repo');
     expect(envelope.environment.base_branch).toBe('main');
+    expect(envelope.environment.working_directory).toBe(expectedWorktree);
+    expect(envelope.environment.branch).toBe('issue-38');
+    expect(envelope.environment.commit).toBe(headSha);
 
-    // 3. Prepare workspace using packages/workspace CLI with the envelope
-    const prepRes = runPrepareWorktreeCli(['--input-envelope', envelopePath]);
-    expect(prepRes.status).toBe(0);
-
-    const report: CompactReceiptReport = JSON.parse(prepRes.stdout);
-    const receiptPath = report.receipt_path;
-    expect(report.execution_status).toBe('succeeded');
-    expect(report.result.repository).toBe('paper-craft/demo-repo');
-    expect(report.result.baseBranch).toBe('main');
-
-    // Expected worktree location is in default container: repoDir/../project-worktrees/issue-38
-    const expectedContainer = path.resolve(repoDir, '../project-worktrees');
-    const expectedWorktree = path.join(expectedContainer, 'issue-38');
-    expect(report.result.worktree).toBe(expectedWorktree);
     expect(fs.existsSync(expectedWorktree)).toBe(true);
+    expect(git(expectedWorktree, 'branch', '--show-current')).toBe('issue-38');
+    expect(git(expectedWorktree, 'rev-parse', 'HEAD')).toBe(headSha);
 
-    // Durable receipt exists and is non-empty outside the disposable worktree
-    expect(fs.existsSync(receiptPath)).toBe(true);
-    const receiptContent = fs.readFileSync(receiptPath, 'utf-8');
-    expect(receiptContent).toContain('# Subagent Receipt');
-    expect(receiptContent).toContain('paper-craft/demo-repo');
+    // shared_paths linked into worktree
+    const linkedData = path.join(expectedWorktree, 'data');
+    expect(fs.lstatSync(linkedData).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(path.join(linkedData, 'shared.txt'), 'utf-8')).toBe('shared-dataset-v1\n');
+
+    // state.json records prepared_workspaces and envelope/receipt paths remain outside disposable worktree
+    const state = JSON.parse(fs.readFileSync(path.join(receiptRoot, 'state.json'), 'utf-8'));
+    expect(state.prepared_workspaces).toEqual([
+      {
+        step_index: 1,
+        stage: 'stage_2_work',
+        issue_id: '38',
+        kind: 'fresh_feature_branch',
+        worktree: expectedWorktree,
+        branch: 'issue-38',
+        commit: headSha,
+        created: true,
+      },
+    ]);
+    expect(dispatchOut.receipt_path.startsWith(receiptRoot)).toBe(true);
   }, 20000);
 
   it('Test 2: Missing or invalid config error handling and blocker protection', () => {
@@ -199,7 +210,7 @@ describe('Issue #38: Workspace Config E2E', () => {
     // 1. Missing config check via config.py validate
     const checkMissing = runWorkspaceConfigCli(['validate', '--repo-dir', repoDir]);
     expect(checkMissing.status).not.toBe(0);
-    expect(checkMissing.stderr).toContain('pc-workspace-config');
+    expect(checkMissing.stderr).toContain('/pc-config');
     expect(checkMissing.stderr.toLowerCase()).toContain('missing');
 
     // Lifecycle kernel initialization with --require-config must fail when config is missing
@@ -211,7 +222,7 @@ describe('Issue #38: Workspace Config E2E', () => {
       '--repo-dir', repoDir,
     ]);
     expect(initFail.status).not.toBe(0);
-    expect(initFail.stderr).toContain('pc-workspace-config');
+    expect(initFail.stderr).toContain('/pc-config');
 
     // Ensure no task worktree was created anywhere in testEnv
     const potentialWorktree = path.join(testEnv.dir, 'project-worktrees');
@@ -240,8 +251,9 @@ describe('Issue #38: Workspace Config E2E', () => {
     expect(fs.existsSync(potentialWorktree)).toBe(false);
   }, 20000);
 
-  it('Test 3: Custom worktree container resolution', () => {
+  it('Test 3: Custom worktree container resolution via dispatch', () => {
     const { repoDir } = setupGitRepo('custom-container-project');
+    const headSha = git(repoDir, 'rev-parse', 'HEAD');
 
     // Initialize with custom container path
     const initRes = runWorkspaceConfigCli([
@@ -259,29 +271,36 @@ describe('Issue #38: Workspace Config E2E', () => {
       '--root-issue', '50',
       '--repo-dir', repoDir,
     ]);
-    const prepResEnvelope = runDispatchTaskCli(receiptRoot, {
-      stage: 'workspace_prepare',
+    const dispatchRes = runDispatchTaskCli(receiptRoot, {
+      stage: 'stage_2_work',
       objective: 'Custom container test',
-      provider: {
-        type: 'skill',
-        target: 'pc-workspace',
-      },
-      workdir: repoDir,
     });
-    expect(prepResEnvelope.status).toBe(0);
+    expect(dispatchRes.status, dispatchRes.stderr).toBe(0);
     const envelopePath = path.join(receiptRoot, '01-input.json');
+    const envelope: TaskInputEnvelope = JSON.parse(fs.readFileSync(envelopePath, 'utf-8'));
 
-    const prepRes = runPrepareWorktreeCli(['--input-envelope', envelopePath]);
-    expect(prepRes.status).toBe(0);
-
-    const report: CompactReceiptReport = JSON.parse(prepRes.stdout);
-    const expectedContainer = path.resolve(repoDir, '../custom-dev-worktrees');
-    const expectedWorktree = path.join(expectedContainer, 'issue-50');
-    expect(report.result.worktree).toBe(expectedWorktree);
+    const expectedWorktree = resolvePath(path.resolve(repoDir, '../custom-dev-worktrees/issue-50'));
+    expect(envelope.environment.working_directory).toBe(expectedWorktree);
+    expect(envelope.environment.branch).toBe('issue-50');
+    expect(envelope.environment.commit).toBe(headSha);
     expect(fs.existsSync(expectedWorktree)).toBe(true);
+
+    const state = JSON.parse(fs.readFileSync(path.join(receiptRoot, 'state.json'), 'utf-8'));
+    expect(state.prepared_workspaces).toEqual([
+      expect.objectContaining({
+        step_index: 1,
+        stage: 'stage_2_work',
+        issue_id: '50',
+        kind: 'fresh_feature_branch',
+        worktree: expectedWorktree,
+        branch: 'issue-50',
+        commit: headSha,
+        created: true,
+      }),
+    ]);
   }, 20000);
 
-  it('Test 4: Fork project with distinct baseline, push, and delivery targets and custom container directory', () => {
+  it('Test 4: Fork project with distinct baseline, push, and delivery targets and custom container directory via dispatch', () => {
     const { repoDir, upstreamHeadSha } = setupForkGitRepo('fork-repo');
 
     // 1. Initialize workspace config with fork configuration
@@ -307,7 +326,7 @@ describe('Issue #38: Workspace Config E2E', () => {
     expect(config.base_branch).toBe('main');
     expect(config.worktree_container).toBe('../custom-fork-worktrees');
 
-    // 2. Create Task Input Envelope for workspace preparation
+    // 2. Dispatch stage_2_work via lifecycle kernel without explicit workdir
     const receiptRoot = path.join(testEnv.dir, 'receipts', 'issue-39');
     runLifecycleKernelCli([
       'init',
@@ -315,57 +334,44 @@ describe('Issue #38: Workspace Config E2E', () => {
       '--root-issue', '39',
       '--repo-dir', repoDir,
     ]);
-    const prepResEnvelope = runDispatchTaskCli(receiptRoot, {
-      stage: 'workspace_prepare',
-      objective: 'Prepare workspace for fork issue #39',
-      provider: {
-        type: 'skill',
-        target: 'pc-workspace',
-      },
-      workdir: repoDir,
+    const dispatchRes = runDispatchTaskCli(receiptRoot, {
+      stage: 'stage_2_work',
+      objective: 'Implement fork issue #39',
     });
-    expect(prepResEnvelope.status).toBe(0);
+    expect(dispatchRes.status, dispatchRes.stderr).toBe(0);
     const envelopePath = path.join(receiptRoot, '01-input.json');
 
+    const expectedWorktree = resolvePath(path.resolve(repoDir, '../custom-fork-worktrees/issue-39'));
     const envelope: TaskInputEnvelope = JSON.parse(fs.readFileSync(envelopePath, 'utf-8'));
     expect(envelope.environment.repository).toBe('paper-craft-upstream/demo-repo');
     expect(envelope.environment.base_branch).toBe('main');
+    expect(envelope.environment.working_directory).toBe(expectedWorktree);
+    expect(envelope.environment.branch).toBe('issue-39');
+    expect(envelope.environment.commit).toBe(upstreamHeadSha);
     expect(envelope.inputs.parameters?.delivery_target).toBe('paper-craft-upstream/demo-repo');
     expect(envelope.inputs.parameters?.base_remote).toBe('upstream');
     expect(envelope.inputs.parameters?.push_remote).toBe('origin');
     expect(envelope.inputs.parameters?.worktree_container).toBe('../custom-fork-worktrees');
 
-    // 3. Prepare workspace using packages/workspace CLI with the envelope
-    const prepRes = runPrepareWorktreeCli(['--input-envelope', envelopePath]);
-    expect(prepRes.status).toBe(0);
-
-    const report: CompactReceiptReport = JSON.parse(prepRes.stdout);
-    const receiptPath = report.receipt_path;
-    expect(report.execution_status).toBe('succeeded');
-    expect(report.result.repository).toBe('paper-craft-upstream/demo-repo');
-    expect(report.result.delivery_target).toBe('paper-craft-upstream/demo-repo');
-    expect(report.result.base_remote).toBe('upstream');
-    expect(report.result.push_remote).toBe('origin');
-    expect(report.result.commit).toBe(upstreamHeadSha);
-
-    // Assert worktree is in custom container directory
-    const expectedContainer = path.resolve(repoDir, '../custom-fork-worktrees');
-    const expectedWorktree = path.join(expectedContainer, 'issue-39');
-    expect(report.result.worktree).toBe(expectedWorktree);
+    // Assert worktree is in custom container directory and matches upstream HEAD
     expect(fs.existsSync(expectedWorktree)).toBe(true);
-
-    // Assert worktree contains upstream feature file and its HEAD matches upstream commit
     expect(fs.existsSync(path.join(expectedWorktree, 'UPSTREAM_FEATURE.md'))).toBe(true);
     const worktreeHead = git(expectedWorktree, 'rev-parse', 'HEAD');
     expect(worktreeHead).toBe(upstreamHeadSha);
 
-    // Durable receipt exists and contains fork role information
-    expect(fs.existsSync(receiptPath)).toBe(true);
-    const receiptContent = fs.readFileSync(receiptPath, 'utf-8');
-    expect(receiptContent).toContain('# Subagent Receipt');
-    expect(receiptContent).toContain('paper-craft-upstream/demo-repo');
-    expect(receiptContent).toContain('upstream');
-    expect(receiptContent).toContain('origin');
+    const state = JSON.parse(fs.readFileSync(path.join(receiptRoot, 'state.json'), 'utf-8'));
+    expect(state.prepared_workspaces).toEqual([
+      expect.objectContaining({
+        step_index: 1,
+        stage: 'stage_2_work',
+        issue_id: '39',
+        kind: 'fresh_feature_branch',
+        worktree: expectedWorktree,
+        branch: 'issue-39',
+        commit: upstreamHeadSha,
+        created: true,
+      }),
+    ]);
   }, 20000);
 
   it('Test 5: Orchestrator-dispatched Stage 3 detached verification workspace preparation', () => {
@@ -391,49 +397,41 @@ describe('Issue #38: Workspace Config E2E', () => {
 
     const verifyDir = path.join(testEnv.dir, 'verify-worktrees', 'issue-150-verify');
     const dispatchRes = runDispatchTaskCli(receiptRoot, {
-      stage: 'workspace_prepare',
-      objective: 'Prepare detached worktree for Stage 3 integrated verification',
-      provider: {
-        type: 'skill',
-        target: 'pc-workspace',
-      },
-      workdir: repoDir,
-      branch: null,
+      stage: 'stage_3_verify',
+      objective: 'Run Stage 3 integrated verification on detached worktree',
       commit: headSha,
       parameters: {
         worktree: verifyDir,
       },
     });
-    expect(dispatchRes.status).toBe(0);
+    expect(dispatchRes.status, dispatchRes.stderr).toBe(0);
 
+    const resolvedVerifyDir = resolvePath(verifyDir);
     const envelopePath = path.join(receiptRoot, '01-input.json');
     const envelope: TaskInputEnvelope = JSON.parse(fs.readFileSync(envelopePath, 'utf-8'));
+    expect(envelope.task.logical_stage).toBe('stage_3_verify');
     expect(envelope.task.root_issue_id).toBe('150');
     expect(envelope.task.current_issue_id).toBe('150');
+    expect(envelope.environment.working_directory).toBe(resolvedVerifyDir);
     expect(envelope.environment.branch).toBeNull();
     expect(envelope.environment.commit).toBe(headSha);
 
-    const prepRes = runPrepareWorktreeCli(['--input-envelope', envelopePath]);
-    expect(prepRes.status).toBe(0);
-
-    const report: CompactReceiptReport = JSON.parse(prepRes.stdout);
-    const resolvedVerifyDir = resolvePath(verifyDir);
-    expect(report.execution_status).toBe('succeeded');
-    expect(report.result.branch).toBeNull();
-    expect(report.result.commit).toBe(headSha);
-    expect(report.result.worktree).toBe(resolvedVerifyDir);
-    expect(report.summary).toBe(
-      `Prepared detached worktree at ${resolvedVerifyDir} pinned to commit ${headSha}`,
-    );
     expect(fs.existsSync(resolvedVerifyDir)).toBe(true);
     expect(git(resolvedVerifyDir, 'rev-parse', 'HEAD')).toBe(headSha);
     expect(git(resolvedVerifyDir, 'branch', '--show-current')).toBe('');
 
-    const receiptContent = fs.readFileSync(report.receipt_path, 'utf-8');
-    expect(receiptContent).toContain('- root_issue_id: 150');
-    expect(receiptContent).toContain('- current_issue_id: 150');
-    expect(receiptContent).toContain('- branch: null');
-    expect(receiptContent).toContain(`- commit: ${headSha}`);
-    expect(receiptContent).toContain('- Worktree ownership: created fresh detached worktree.');
+    const state = JSON.parse(fs.readFileSync(path.join(receiptRoot, 'state.json'), 'utf-8'));
+    expect(state.prepared_workspaces).toEqual([
+      {
+        step_index: 1,
+        stage: 'stage_3_verify',
+        issue_id: '150',
+        kind: 'detached_commit',
+        worktree: resolvedVerifyDir,
+        branch: null,
+        commit: headSha,
+        created: true,
+      },
+    ]);
   }, 20000);
 });

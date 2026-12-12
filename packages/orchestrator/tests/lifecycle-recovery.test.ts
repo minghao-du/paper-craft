@@ -18,9 +18,9 @@ test('dispatch recovery retains the original authorization, step and budget', ()
     const pendingPath = path.join(env.dir, 'pending-commit.json');
     const initialState = JSON.parse(fs.readFileSync(statePath, 'utf8'));
     const request = {
-      request_id: 'plan-79',
-      stage: 'stage_1_plan', objective: 'Plan issue 79',
-      provider: { type: 'skill', target: 'pc-issue-plan' }, workdir: env.dir,
+      request_id: 'work-79',
+      stage: 'stage_2_work', objective: 'Implement issue 79',
+      provider: { type: 'skill', target: 'pc-issue-work' }, workdir: env.dir,
     };
     const first = runDispatchTaskCli(env.dir, request);
     expect(first.status, first.stderr).toBe(0);

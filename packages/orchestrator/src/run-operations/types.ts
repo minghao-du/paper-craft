@@ -7,11 +7,19 @@
 import type {
   WorkflowBudgets,
   WorkflowDefinition,
+  DeliveryFacts,
   DeliverySequence,
   CleanupInspection,
+  FinalizationClosureIssue,
+  FinalizationState,
+  GateDispositionsView,
+  PreparedWorkspaceRecord,
   SkillProvider,
+  SkippedStageRecord,
   LandingEvidence,
+  NoChangeEvidence,
 } from "../workflow-policy/types.js";
+import type { CleanupRequest, CleanupResult } from "../../../workspace/src/index.js";
 
 export type { SkillProvider, LandingEvidence };
 
@@ -76,6 +84,8 @@ export interface Completion {
   provider?: SkillProvider;
   envelope_path?: string;
   request_identity_version?: number;
+  observed_changed_paths?: string[];
+  decision_record?: DecisionRecord;
   [key: string]: unknown;
 }
 
@@ -95,10 +105,13 @@ export interface DecisionRecord {
   options?: string[];
   next_stage?: string;
   plan_dispatch_id?: string;
+  no_change_dispatch_id?: string;
+  no_change_base?: string;
   current_issue?: string;
   mark_landed?: string;
   landing_dispatch_id?: string | null;
   complete_sequence?: boolean;
+  skip_stages?: string[];
   timestamp: string;
   [key: string]: unknown;
 }
@@ -123,6 +136,10 @@ export interface RuntimeState {
     decision_index: number;
   };
   root_landing_evidence?: LandingEvidence;
+  root_no_change_evidence?: NoChangeEvidence;
+  prepared_workspaces?: PreparedWorkspaceRecord[];
+  skipped_stages?: SkippedStageRecord[];
+  finalization?: FinalizationState;
   protocol_error?: ProtocolError | null;
   orchestrator_decision?: string;
   originating_stage_for_replan?: string | null;
@@ -190,6 +207,20 @@ export interface CompleteOptions {
   receipt_root: string;
   dispatch_id?: string;
   report: unknown;
+  inline_resolve?: Omit<ResolveOptions, "receipt_root">;
+}
+
+export interface ResolveFinishHooks {
+  closeTree?: (params: {
+    repoCheckout: string;
+    repository: string;
+    rootIssueId: string;
+    accepted: Array<{ repository: string; number: number; receipt: string }>;
+  }) => {
+    status: "closed";
+    verifiedClosed: FinalizationClosureIssue[];
+  };
+  cleanup?: (request: CleanupRequest) => CleanupResult;
 }
 
 export interface ResolveOptions {
@@ -199,11 +230,11 @@ export interface ResolveOptions {
   options?: string[];
   next_stage?: string | null;
   plan_dispatch_id?: string;
-  current_issue?: string | number | null;
-  mark_landed?: string | number | null;
-  /** Dispatch id of the completed pc-pr-land record that proves mark_landed. */
+  no_change_dispatch_id?: string;
+  /** Dispatch id of the completed pc-pr-land record to settle delivery. */
   landing_dispatch_id?: string | null;
-  complete_sequence?: boolean;
+  skip_stages?: string[];
+  hooks?: ResolveFinishHooks;
 }
 
 export interface InspectOptions {
@@ -233,6 +264,9 @@ export interface RunInspection {
   blocking_reasons: string[];
   finish_check: FinishCheck;
   cleanup?: CleanupInspection;
+  gate_dispositions?: GateDispositionsView;
+  delivery_facts?: DeliveryFacts;
+  finalization?: FinalizationState;
   last_updated: string;
   delivery_sequence?: DeliverySequence;
   legacy?: boolean;

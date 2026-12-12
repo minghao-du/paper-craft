@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { collectDiffSummary } from '../../workspace/src/index.js';
 import { landReviewed } from '../src/landing.js';
 import { capture, readback, verify } from '../src/evidence.js';
+import { verifyPreMergeHygiene } from '../src/hygiene.js';
 
 const baseSha = 'a'.repeat(40);
 const mergedSha = 'b'.repeat(40);
@@ -14,13 +16,20 @@ describe('GitHub pull request evidence', () => {
   let options: Parameters<typeof capture>[0];
 
   function mockGitHub({ headRepo = 'contributor/project', base = 'main', baseCommit = baseSha,
-    merged = false, required = false, allReported = false, inaccessible = false, loseReadback = false } = {}) {
+    merged = false, required = false, allReported = false, inaccessible = false, loseReadback = false,
+    title, body }: {
+    headRepo?: string; base?: string; baseCommit?: string; merged?: boolean;
+    required?: boolean; allReported?: boolean; inaccessible?: boolean; loseReadback?: boolean;
+    title?: string; body?: string;
+  } = {}) {
     const responses = {
       pr: {
         number: 12, html_url: 'https://github.com/project-owner/project/pull/12',
         draft: false, merged, state: merged ? 'closed' : 'open',
         merged_at: merged ? '2026-11-27T10:00:00Z' : null,
         merge_commit_sha: merged ? mergedSha : 'c'.repeat(40),
+        ...(title !== undefined ? { title } : {}),
+        ...(body !== undefined ? { body } : {}),
         base: { ref: base, repo: { full_name: 'project-owner/project' } },
         head: { ref: 'feature', repo: { full_name: headRepo }, sha: options.commit },
       },
@@ -141,5 +150,112 @@ console.log(JSON.stringify(response));
     expect(readback(options, reviewed)).toMatchObject({ state: 'merged', merged: true, mergedCommit: mergedSha });
     mockGitHub({ merged: true, headRepo: 'another-fork/project' });
     expect(() => readback({ ...options, headRepository: undefined }, reviewed)).toThrow('headRepository mismatch');
+  });
+
+  it('collects diff summary for oversized blobs and cruft while allowing lightweight smoke fixtures', () => {
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: options.workingDirectory, encoding: 'utf-8' }).trim();
+    const baseCommit = git('rev-parse', 'HEAD');
+
+    const writeRepoFile = (relPath: string, content: string | Buffer) => {
+      const full = path.join(options.workingDirectory, relPath);
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    };
+
+    writeRepoFile('src/model.pkl', 'pickle-bytes');
+    writeRepoFile('src/__pycache__/mod.cpython-312.pyc', 'pyc');
+    writeRepoFile('results/metrics.csv', 'a,b\n');
+    writeRepoFile('big.bin', Buffer.alloc(102401, 'x'));
+    writeRepoFile('tests/data/smoke/contracts/s1/sample.parquet', 'PAR1-smoke');
+    writeRepoFile('tests/data/smoke/raw/s1/bad.pkl', 'smoke-pickle');
+    git('add', '-A');
+    git('-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+      'commit', '-m', 'Add diff artifacts');
+    const headCommit = git('rev-parse', 'HEAD');
+
+    const diff = collectDiffSummary(options.workingDirectory, baseCommit, headCommit);
+    expect(diff.oversizedBlobs).toEqual([{ path: 'big.bin', size: 102401 }]);
+    expect(diff.forbiddenCruft).toEqual(
+      expect.arrayContaining([
+        'src/model.pkl',
+        'src/__pycache__/mod.cpython-312.pyc',
+        'results/metrics.csv',
+        'tests/data/smoke/raw/s1/bad.pkl',
+      ]),
+    );
+    expect(diff.forbiddenCruft).not.toContain('tests/data/smoke/contracts/s1/sample.parquet');
+
+    const badHygiene = verifyPreMergeHygiene({
+      workingDirectory: options.workingDirectory,
+      baseCommit,
+      headCommit,
+      title: 'WIP: ' + 'x'.repeat(80),
+      body: 'Closes #42\nMissing sections',
+      issue: 42,
+    });
+    expect(badHygiene.ok).toBe(false);
+    expect(badHygiene.defects.join('\n')).toMatch(/102400/);
+    expect(badHygiene.defects.join('\n')).toMatch(/src\/model\.pkl/);
+    expect(badHygiene.defects.join('\n')).toMatch(/72/);
+    expect(badHygiene.defects.join('\n')).toMatch(/WIP/);
+    expect(badHygiene.defects.join('\n')).toMatch(/## Summary/);
+    expect(badHygiene.defects.join('\n')).toMatch(/## Test plan/);
+    expect(badHygiene.defects.join('\n')).toMatch(/auto-closing/);
+  });
+
+  it('blocks landReviewed before gh pr merge when enforceHygiene detects cruft, >100KB blobs, or Closes #42', () => {
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: options.workingDirectory, encoding: 'utf-8' }).trim();
+    const realBaseCommit = git('rev-parse', 'HEAD');
+
+    const writeRepoFile = (relPath: string, content: string | Buffer) => {
+      const full = path.join(options.workingDirectory, relPath);
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    };
+
+    writeRepoFile('artifact.pkl', 'bad-pkl');
+    writeRepoFile('payload.dat', Buffer.alloc(102401, 'y'));
+    git('add', '-A');
+    git('-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+      'commit', '-m', 'Feature with cruft and large blob');
+    options = { ...options, commit: git('rev-parse', 'HEAD') };
+
+    mockGitHub({
+      baseCommit: realBaseCommit,
+      title: 'Add feature implementation',
+      body: '## Summary\nAdds feature.\n\n## Test plan\n- vitest\n\nCloses #42',
+    });
+    const reviewed = capture(options);
+    const blocked = landReviewed(options, reviewed, '42', { enforceHygiene: true });
+
+    expect(blocked).toMatchObject({
+      outcome: 'rework_needed',
+      merged: false,
+    });
+    const defectsText = 'hygieneDefects' in blocked ? (blocked.hygieneDefects ?? []).join('\n') : '';
+    expect(defectsText).toMatch(/artifact\.pkl/);
+    expect(defectsText).toMatch(/payload\.dat/);
+    expect(defectsText).toMatch(/auto-closing/);
+    expect(existsSync(path.join(directory, 'merges'))).toBe(false);
+
+    // Clean up cruft/oversized blob and switch to Refs #42 -> merge proceeds
+    git('rm', 'artifact.pkl', 'payload.dat');
+    writeRepoFile('tests/data/smoke/contracts/s1/ok.parquet', 'PAR1-ok');
+    git('add', '-A');
+    git('-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+      'commit', '-m', 'Clean feature with smoke fixture');
+    options = { ...options, commit: git('rev-parse', 'HEAD') };
+
+    mockGitHub({
+      baseCommit: realBaseCommit,
+      title: 'Add feature implementation',
+      body: '## Summary\nAdds feature.\n\n## Test plan\n- vitest\n\nRefs #42',
+    });
+    const cleanReview = capture(options);
+    const landed = landReviewed(options, cleanReview, '42', { enforceHygiene: true });
+    expect(landed).toMatchObject({ outcome: 'landed', mergedCommit: mergedSha });
+    expect(readFileSync(path.join(directory, 'merges'), 'utf8')).toBe('attempt\n');
   });
 });

@@ -8,8 +8,14 @@
 export {
   SCHEMA_VERSION,
   CONFIG_REL_PATH,
+  ALLOWED_PAPER_CRAFT_FILES,
+  ALLOWED_WORKSPACE_CONFIG_KEYS,
   DEFAULT_WORKTREE_CONTAINER,
   DEFAULT_WORKFLOW,
+  DEFAULT_PRESERVE_PATHS,
+  DEFAULT_CLEANABLE_IGNORED,
+  resolvePreservePaths,
+  resolveCleanableIgnored,
   DEFAULT_DELIVERY_ATTEMPTS_MAX,
   DEFAULT_REPLANS_MAX,
   type ResolvedWorkspaceConfig,
@@ -17,21 +23,19 @@ export {
   type ResolveWorkspaceConfigOptions,
   type LoadWorkspaceConfigOptions,
   type SavedWorkspaceConfig,
-  atomicWriteJson,
-  runGit,
-  findRepoRoot,
+  type SharedPathHygieneErrorCode,
+  type SharedPathHygieneResult,
   findPrimaryCheckout,
-  getConfigFilePath,
   parseRepoFromUrl,
-  probeGitRemotes,
-  probeDefaultBranch,
-  loadWorkspaceConfig,
   normalizeRelativePathList,
+  validateSharedPathGitHygiene,
+  loadWorkspaceConfig,
   validateWorkspaceConfig,
   resolveWorkspaceConfig,
 } from './config.js';
 
 export {
+  findUnknownWorkspaceConfigKeys,
   prepareWorkspaceConfigInitialization,
   saveWorkspaceConfigInitialization,
   type WorkspaceConfigDraft,
@@ -42,3 +46,11 @@ export {
 } from './initialization.js';
 
 export { prepareSnakemakeCleanup } from './snakemake-cleanup.js';
+
+export {
+  auditWorkspaceProject,
+  type FilesystemEntryKind,
+  type PaperCraftDirEntryAudit,
+  type RootEntryAudit,
+  type WorkspaceProjectAudit,
+} from './audit.js';

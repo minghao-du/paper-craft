@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { dispatchTask, initWorkflow } from '../src/run-operations/index.js';
 import {
   createTestDir,
   runEnvelopeCli,
@@ -38,11 +39,11 @@ describe('Task Input Envelope Core Features', () => {
     ]);
 
     const result = runDispatchTaskCli(testEnv.dir, {
-      stage: 'workspace_prepare',
+      stage: 'stage_2_work',
       objective: 'Prepare feature worktree for issue 42',
       provider: {
         type: 'skill',
-        target: 'pc-workspace',
+        target: 'pc-issue-work',
       },
       workdir: testEnv.dir,
       branch: 'issue-42',
@@ -63,12 +64,12 @@ describe('Task Input Envelope Core Features', () => {
     );
 
     expect(savedContent.schema_version).toBe('1.0');
-    expect(savedContent.task.logical_stage).toBe('workspace_prepare');
+    expect(savedContent.task.logical_stage).toBe('stage_2_work');
     expect(savedContent.task.step_index).toBe(1);
     expect(savedContent.task.root_issue_id).toBe('42');
     expect(savedContent.task.current_issue_id).toBe('42');
     expect(savedContent.provider.type).toBe('skill');
-    expect(savedContent.provider.target).toBe('pc-workspace');
+    expect(savedContent.provider.target).toBe('pc-issue-work');
     expect(savedContent.environment.working_directory).toBe(
       path.resolve(testEnv.dir),
     );
@@ -144,13 +145,14 @@ describe('Task Input Envelope Core Features', () => {
   });
 
   it('F1.4: show subcommand retrieves nested fields with --field', () => {
-    runLifecycleKernelCli([
-      'init',
-      '--receipt-root', testEnv.dir,
-      '--root-issue', '99',
-    ]);
+    initWorkflow({
+      receipt_root: testEnv.dir,
+      root_issue: 99,
+    });
 
-    const prepRes = runDispatchTaskCli(testEnv.dir, {
+    const prepData = dispatchTask({
+      receipt_root: testEnv.dir,
+      request_id: 'f14-dispatch',
       stage: 'stage_4_refactor_execute',
       objective: 'Refactor snakemake rules',
       provider: {
@@ -160,8 +162,6 @@ describe('Task Input Envelope Core Features', () => {
       },
       workdir: testEnv.dir,
     });
-    expect(prepRes.status).toBe(0);
-    const prepData = JSON.parse(prepRes.stdout);
     const envelopePath = prepData.envelope_path;
     const receiptPath = prepData.receipt_path;
 
@@ -185,6 +185,21 @@ describe('Task Input Envelope Core Features', () => {
     ]);
     expect(providerArgsField.status).toBe(0);
     expect(JSON.parse(providerArgsField.stdout)).toEqual(['--dry-run']);
+
+    const stageFieldJson = runEnvelopeCli([
+      'show', envelopePath,
+      '--field', 'task.logical_stage',
+      '--json',
+    ]);
+    expect(stageFieldJson.status).toBe(0);
+    expect(JSON.parse(stageFieldJson.stdout)).toBe('stage_4_refactor_execute');
+
+    const firstArgField = runEnvelopeCli([
+      'show', envelopePath,
+      '--field', 'provider.args.0',
+    ]);
+    expect(firstArgField.status).toBe(0);
+    expect(firstArgField.stdout.trim()).toBe('--dry-run');
   });
 
   it('F1.5: budgets and limits are correctly serialized and bounded', () => {
@@ -312,11 +327,11 @@ describe('Stage-Provider Decoupling Core Features', () => {
       '--root-issue', '50',
     ]);
     const result = runDispatchTaskCli(testEnv.dir, {
-      stage: 'workspace_prepare',
-      objective: 'Prepare workspace via skill',
+      stage: 'stage_2_work',
+      objective: 'Implement issue via skill',
       provider: {
         type: 'skill',
-        target: 'pc-workspace',
+        target: 'pc-issue-work',
       },
       workdir: testEnv.dir,
     });
@@ -325,7 +340,7 @@ describe('Stage-Provider Decoupling Core Features', () => {
     const envelopePath = JSON.parse(result.stdout).envelope_path;
     const env: TaskInputEnvelope = JSON.parse(fs.readFileSync(envelopePath, 'utf-8'));
     expect(env.provider.type).toBe('skill');
-    expect(env.provider.target).toBe('pc-workspace');
+    expect(env.provider.target).toBe('pc-issue-work');
     expect(env.provider.args).toEqual([]);
   });
 
@@ -431,7 +446,17 @@ describe('Stage-Provider Decoupling Core Features', () => {
 
     // The task structure, environment structure, contract structure and schema version are invariant
     expect(env1.schema_version).toBe(env2.schema_version);
-    expect(env1.budgets).toEqual(env2.budgets);
+    expect(Object.keys(env1.budgets)).toEqual(Object.keys(env2.budgets));
+    expect(env1.budgets).toEqual({
+      delivery_attempts_used: 0,
+      delivery_attempts_max: 3,
+      replans_used: 0,
+      replans_max: 2,
+    });
+    expect(env2.budgets).toEqual({
+      ...env1.budgets,
+      delivery_attempts_used: 1,
+    });
     expect(Object.keys(env1)).toEqual(Object.keys(env2));
   }, 20000);
 });
@@ -569,11 +594,11 @@ describe('Envelope Boundary & Corner Cases (B2.1-B2.8)', () => {
     const criteria2 = '输出回执符合 { execution_status, result, receipt_path, summary }';
 
     const result = runDispatchTaskCli(rootB26, {
-      stage: 'workspace_prepare',
+      stage: 'stage_1_plan',
       objective: complexObjective,
       provider: {
         type: 'skill',
-        target: 'pc-workspace',
+        target: 'pc-issue-plan',
       },
       workdir: testEnv.dir,
       scope: complexScope,
@@ -626,5 +651,9 @@ describe('Envelope Boundary & Corner Cases (B2.1-B2.8)', () => {
     const result = runEnvelopeCli(['show', envelopePath, '--field', 'non.existent.field']);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("Error: Field 'non.existent.field' not found");
+
+    const protoResult = runEnvelopeCli(['show', envelopePath, '--field', 'task.constructor']);
+    expect(protoResult.status).not.toBe(0);
+    expect(protoResult.stderr).toContain("Error: Field 'task.constructor' not found in envelope.");
   });
 });

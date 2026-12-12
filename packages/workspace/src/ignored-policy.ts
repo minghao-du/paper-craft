@@ -2,58 +2,29 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DEFAULT_CLEANABLE_IGNORED,
   loadWorkspaceConfig,
   normalizeRelativePathList,
+  resolvePreservePaths,
+  validateSharedPathGitHygiene,
 } from '../../workspace-config/src/index.js';
-import { isParentDir, resolvePath, runGit } from './git.js';
+import { isParentDir, resolvePath } from './git.js';
 import { type SharedPathStatus, WorkspaceError } from './types.js';
 
-/**
- * Default regenerable runtime/tool cache, OS metadata, and disposable worktree
- * `_ignore` patterns safe to remove during verified worktree cleanup. Real
- * `.venv` directories are intentionally excluded unless configured via
- * `shared_paths` (symlink) or `cleanable_ignored`.
- */
-export const DEFAULT_CLEANABLE_IGNORED: readonly string[] = [
-  '.pytest_cache',
-  '__pycache__',
-  '*.pyc',
-  '*.pyo',
-  '.ruff_cache',
-  '.mypy_cache',
-  '.snakemake',
-  '.coverage',
-  '.coverage.*',
-  '.hypothesis',
-  '.nox',
-  '.tox',
-  '.tsbuildinfo',
-  '*.tsbuildinfo',
-  '.eslintcache',
-  '.vite',
-  '.turbo',
-  'coverage',
-  'node_modules',
-  '.DS_Store',
-  '_ignore',
-];
+export { DEFAULT_CLEANABLE_IGNORED };
 
 export interface IgnoredCleanupPolicy {
   sharedPaths: string[];
   cleanableIgnored: string[];
   protectedIgnored: string[];
+  preservePaths: string[];
 }
 
 export interface WorktreeStatusEntries {
-  nonIgnored: string[];
+  trackedChanges: string[];
+  untracked: string[];
   ignored: string[];
-}
-
-export interface IgnoredCleanupPlan {
-  safe: boolean;
-  symlinksToUnlink: string[];
-  pathsToRemove: string[];
-  blockingPaths: string[];
+  incomplete: boolean;
 }
 
 function toPosix(relPath: string): string {
@@ -107,7 +78,7 @@ function matchPatternRoot(relPath: string, pattern: string): string | null {
   return null;
 }
 
-function matchesAnyPattern(relPath: string, patterns: readonly string[]): string | null {
+export function matchesAnyPattern(relPath: string, patterns: readonly string[]): string | null {
   for (const pattern of patterns) {
     const root = matchPatternRoot(relPath, pattern);
     if (root !== null) return root;
@@ -166,10 +137,11 @@ export function loadIgnoredCleanupPolicy(repoDir: string): IgnoredCleanupPolicy 
       sharedPaths: [],
       cleanableIgnored: [],
       protectedIgnored: [],
+      preservePaths: resolvePreservePaths([]),
     };
   }
   const parseField = (
-    key: 'shared_paths' | 'cleanable_ignored' | 'protected_ignored',
+    key: 'shared_paths' | 'preserve_paths' | 'cleanable_ignored' | 'protected_ignored',
     allowGlobs: boolean,
   ): string[] => {
     const raw = loaded.data[key];
@@ -184,126 +156,40 @@ export function loadIgnoredCleanupPolicy(repoDir: string): IgnoredCleanupPolicy 
     sharedPaths: parseField('shared_paths', false),
     cleanableIgnored: parseField('cleanable_ignored', true),
     protectedIgnored: parseField('protected_ignored', true),
+    preservePaths: resolvePreservePaths(parseField('preserve_paths', false)),
   };
 }
 
 /**
  * List non-ignored and ignored paths from `git status --porcelain=v1 -z`.
  */
-export function listWorktreeStatus(worktreeDir: string): WorktreeStatusEntries {
+export function listWorktreeStatus(worktreeDir: string, pathspecs: string[] = []): WorktreeStatusEntries {
   const res = spawnSync(
     'git',
-    ['status', '--porcelain=v1', '--untracked-files=all', '--ignored', '-z'],
-    { cwd: worktreeDir, encoding: 'utf8' },
+    ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '--ignored', '-z', '--', ...pathspecs, ':(top,exclude)_ignore'],
+    { cwd: worktreeDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   );
-  if (res.status !== 0) {
-    const msg = (res.stderr || res.stdout || '').trim() || `git status failed (${res.status})`;
-    throw new WorkspaceError('COMMAND_FAILED', msg, { directory: worktreeDir });
-  }
-
-  const nonIgnored: string[] = [];
-  const ignored: string[] = [];
+  const entries: WorktreeStatusEntries = {
+    trackedChanges: [], untracked: [], ignored: [], incomplete: res.status !== 0,
+  };
   const records = (res.stdout ?? '').split('\0');
-
+  // A killed status command can supply a prefix. Only include complete records
+  // in its diagnostic and always block cleanup when the inventory is incomplete.
+  records.pop();
   for (let i = 0; i < records.length; i += 1) {
     const record = records[i];
-    if (!record) continue;
     const xy = record.slice(0, 2);
-    const entryPath = toPosix(record.slice(3));
+    const entryPath = record.slice(3).replace(/\/+$/, '');
     if (xy === '!!') {
-      ignored.push(entryPath);
+      entries.ignored.push(entryPath);
+    } else if (xy === '??') {
+      entries.untracked.push(entryPath);
     } else {
-      nonIgnored.push(entryPath);
-      if (xy[0] === 'R' || xy[0] === 'C') {
-        i += 1;
-      }
+      entries.trackedChanges.push(entryPath);
+      if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') i += 1;
     }
   }
-
-  return { nonIgnored, ignored };
-}
-
-/**
- * Classify ignored worktree entries into managed symlinks, safe caches, and
- * blocking entries without mutating the filesystem.
- */
-export function planIgnoredCleanup(
-  worktreeDir: string,
-  primaryCheckout: string,
-  ignoredEntries: readonly string[],
-  policy: IgnoredCleanupPolicy,
-): IgnoredCleanupPlan {
-  const symlinks = new Set<string>();
-  const removeRoots = new Set<string>();
-  const blockingPaths: string[] = [];
-  const cleanablePatterns = [...DEFAULT_CLEANABLE_IGNORED, ...policy.cleanableIgnored];
-
-  for (const rawEntry of ignoredEntries) {
-    const entry = toPosix(rawEntry);
-    if (!entry) continue;
-
-    if (matchesAnyPattern(entry, policy.protectedIgnored) !== null) {
-      blockingPaths.push(entry);
-      continue;
-    }
-
-    if (isManagedSharedSymlink(worktreeDir, primaryCheckout, entry, policy.sharedPaths)) {
-      symlinks.add(entry);
-      continue;
-    }
-
-    const matchedRoot = matchesAnyPattern(entry, cleanablePatterns);
-    if (matchedRoot !== null) {
-      removeRoots.add(matchedRoot);
-    } else {
-      blockingPaths.push(entry);
-    }
-  }
-
-  const sortedRoots = [...removeRoots].sort((a, b) => a.length - b.length);
-  const dedupedRoots: string[] = [];
-  for (const root of sortedRoots) {
-    if (!dedupedRoots.some((parent) => root === parent || root.startsWith(`${parent}/`))) {
-      dedupedRoots.push(root);
-    }
-  }
-
-  return {
-    safe: blockingPaths.length === 0,
-    symlinksToUnlink: [...symlinks],
-    pathsToRemove: dedupedRoots,
-    blockingPaths,
-  };
-}
-
-/**
- * Remove only pre-validated managed symlinks and safe cleanable cache paths.
- */
-export function executeIgnoredCleanupPlan(
-  worktreeDir: string,
-  plan: IgnoredCleanupPlan,
-): void {
-  if (!plan.safe) {
-    throw new WorkspaceError(
-      'UNCLEAN_CHECKOUT',
-      'Refusing to execute unsafe ignored cleanup plan.',
-    );
-  }
-  for (const relLink of plan.symlinksToUnlink) {
-    const absLink = path.join(worktreeDir, ...relLink.split('/'));
-    if (fs.lstatSync(absLink).isSymbolicLink()) {
-      fs.unlinkSync(absLink);
-    }
-  }
-  for (const relPath of plan.pathsToRemove) {
-    const absTarget = path.join(worktreeDir, ...relPath.split('/'));
-    try {
-      fs.lstatSync(absTarget);
-      fs.rmSync(absTarget, { recursive: true, force: true });
-    } catch {
-      // Path already absent
-    }
-  }
+  return entries;
 }
 
 /**
@@ -318,44 +204,21 @@ export function syncSharedPathsInWorktree(
   const statuses: SharedPathStatus[] = [];
 
   for (const relPath of sharedPaths) {
-    const segments = relPath.split('/');
+    const hygiene = validateSharedPathGitHygiene(targetPath, primaryCheckout, relPath);
+    if (!hygiene.ok) {
+      if (hygiene.code === 'TRACKED') {
+        throw new WorkspaceError('WORKTREE_CONFLICT', hygiene.message);
+      }
+      throw new WorkspaceError('CONFIG_INVALID', hygiene.message);
+    }
+
+    const segments = hygiene.relPath.split('/');
     const primaryTarget = path.join(primaryCheckout, ...segments);
     const worktreeLink = path.join(targetPath, ...segments);
 
-    if (!isParentDir(primaryCheckout, primaryTarget) || !isParentDir(targetPath, worktreeLink)) {
-      throw new WorkspaceError(
-        'CONFIG_INVALID',
-        `Shared path '${relPath}' resolves outside the repository boundary.`,
-      );
-    }
-
-    const trackedCheck = runGit(targetPath, 'ls-files', '--error-unmatch', '--', relPath);
-    if (trackedCheck.code === 0) {
-      throw new WorkspaceError(
-        'WORKTREE_CONFLICT',
-        `Shared path '${relPath}' is tracked by Git and cannot be symlinked.`,
-      );
-    }
-
-    const exactIgnored = runGit(targetPath, 'check-ignore', '-q', '--', relPath).code === 0;
-    const dirIgnored = runGit(targetPath, 'check-ignore', '-q', '--', `${relPath}/`).code === 0;
-    if (!exactIgnored && !dirIgnored) {
-      throw new WorkspaceError(
-        'CONFIG_INVALID',
-        `Shared path '${relPath}' is not ignored by Git. Add '${relPath}' (without trailing slash) to .gitignore.`,
-      );
-    }
-
-    if (!fs.existsSync(primaryTarget)) {
-      statuses.push({ path: relPath, status: 'skipped_absent' });
+    if (!hygiene.targetExists) {
+      statuses.push({ path: hygiene.relPath, status: 'skipped_absent' });
       continue;
-    }
-
-    if (fs.statSync(primaryTarget).isDirectory() && !exactIgnored) {
-      throw new WorkspaceError(
-        'CONFIG_INVALID',
-        `Shared path '${relPath}' is ignored only with a trailing slash ('${relPath}/'), which Git does not apply to symlinks. Add '${relPath}' without a trailing slash to .gitignore.`,
-      );
     }
 
     let existingStat: fs.Stats | null;
@@ -380,13 +243,13 @@ export function syncSharedPathsInWorktree(
           `Existing symlink at '${relPath}' points to '${actualTarget ?? 'invalid'}', expected '${expectedTarget}'.`,
         );
       }
-      statuses.push({ path: relPath, status: 'reused' });
+      statuses.push({ path: hygiene.relPath, status: 'reused' });
       continue;
     }
 
     fs.mkdirSync(path.dirname(worktreeLink), { recursive: true });
     fs.symlinkSync(primaryTarget, worktreeLink);
-    statuses.push({ path: relPath, status: 'linked' });
+    statuses.push({ path: hygiene.relPath, status: 'linked' });
   }
 
   return statuses;

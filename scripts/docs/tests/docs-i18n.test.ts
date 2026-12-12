@@ -1,12 +1,110 @@
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { test, expect } from 'vitest';
-import { REPO_ROOT, TSX_LOADER_PATH } from '../../../tests/support/index.js';
+import { executeInProcessCli } from '../../../tests/support/index.js';
+import { runCli as runDocsI18nCli } from '../docs-i18n.js';
 
-const script = resolve(REPO_ROOT, 'scripts/docs/docs-i18n.ts');
-const tsx = TSX_LOADER_PATH;
+function stagedFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'pc-docs-staged-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, timeout: 5000 });
+  const put = (path: string, content: string) => writeFileSync(join(root, path), content);
+  const run = (...args: string[]) => {
+    const result = executeInProcessCli(() => runDocsI18nCli(args), { cwd: root });
+    expect(result.stderr).toBe('');
+    return result;
+  };
+  const check = () => run('check', '--staged');
+
+  const policy = (exclude: string[]) => JSON.stringify({ include: ['*.md'], exclude, backlog: {} });
+  return { root, git, put, run, check, policy };
+}
+
+function initStagedFixture(git: ReturnType<typeof stagedFixture>['git']) {
+  git('init', '-q');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.test');
+}
+
+const en = (content: string) =>
+  `# Guide\n\n[中文](Guide.zh.md)\n\n${content}\n\n[Asset](asset.txt)\n`;
+const zh = (content: string) =>
+  `# 指南\n\n[English](Guide.md)\n\n${content}\n\n[附件](asset.txt)\n`;
+
+function stageGuide({ git, put, run, policy }: ReturnType<typeof stagedFixture>) {
+  initStagedFixture(git);
+  put('docs-i18n.json', policy([]));
+  put('Guide.md', en('First edition'));
+  put('Guide.zh.md', zh('第一版'));
+  put('asset.txt', 'asset');
+  expect(run('record', 'Guide.md').status).toBe(0);
+  git('add', '.');
+  git('commit', '-qm', 'baseline');
+}
+
+test('staged checks read partially staged documents, records and link targets from the index', () => {
+  const fixture = stagedFixture();
+  const { root, git, put, run, check } = fixture;
+  try {
+    stageGuide(fixture);
+    put('Guide.md', en('Second edition'));
+    git('add', 'Guide.md');
+    expect(check().stdout).toContain('stale or missing confirmation');
+    expect(run('record', 'Guide.md').status).toBe(0);
+    expect(check().status).toBe(1); // The refreshed record is still unstaged.
+    git('add', 'Guide.i18n.json');
+    put('Guide.zh.md', zh('第三版'));
+    rmSync(join(root, 'asset.txt'));
+    expect(check().status).toBe(0);
+    git('add', 'Guide.zh.md');
+    expect(check().status).toBe(1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 45000);
+
+test('staged checks detect orphaned pair artifacts after deletions and renames', () => {
+  const fixture = stagedFixture();
+  const { root, git, check } = fixture;
+  try {
+    stageGuide(fixture);
+    git('rm', '--cached', 'Guide.i18n.json');
+    expect(check().stdout).toContain('missing Guide.i18n.json');
+    git('restore', '--staged', '--', 'Guide.i18n.json');
+    git('rm', '--cached', 'Guide.zh.md');
+    expect(check().stdout).toContain('missing Guide.zh.md');
+    git('restore', '--staged', '--', 'Guide.zh.md');
+    git('mv', 'Guide.md', 'Renamed.md');
+    expect(check().stdout).toContain('Guide.md: missing Guide.md');
+    git('restore', '--staged', '--worktree', '--', 'Guide.md', 'Renamed.md');
+    git('rm', 'Guide.md', 'Guide.zh.md', 'Guide.i18n.json');
+    expect(check().status).toBe(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 45000);
+
+test('a staged manifest change checks newly eligible unchanged documents', () => {
+  const { root, git, put, check, policy } = stagedFixture();
+  try {
+    initStagedFixture(git);
+    put('docs-i18n.json', policy(['Draft.md']));
+    git('add', 'docs-i18n.json');
+    git('commit', '-qm', 'baseline');
+    put('Draft.md', '# Draft\n');
+    git('add', 'Draft.md');
+    expect(check().stdout).toBe('');
+    git('commit', '-qm', 'Keep draft excluded');
+    put('docs-i18n.json', policy([]));
+    git('add', 'docs-i18n.json');
+    put('docs-i18n.json', policy(['Draft.md']));
+    expect(check().stdout).toContain('missing Draft.zh.md');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 45000);
+
 test('reviewed pairs detect stale content, preserve unrelated sections and only record named pairs', () => {
   const root = mkdtempSync(join(tmpdir(), 'pc-docs-'));
   const put = (p: string, s: string) => {
@@ -19,11 +117,7 @@ test('reviewed pairs detect stale content, preserve unrelated sections and only 
     );
   };
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, ['--import', tsx, script, ...args], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
+    executeInProcessCli(() => runDocsI18nCli(args), { cwd: root });
   try {
     spawnSync('git', ['init', '-q'], { cwd: root });
     put('docs-i18n.json', JSON.stringify({ include: ['*.md'], exclude: ['AGENTS.md'], backlog: {} }));
@@ -71,11 +165,7 @@ test('adoption backlog permits only existing unpaired documents and orphan artif
   };
   const git = (...args: string[]) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, ['--import', tsx, script, ...args], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
+    executeInProcessCli(() => runDocsI18nCli(args), { cwd: root });
   try {
     git('init', '-q');
     git('config', 'user.name', 'Fixture');
@@ -123,11 +213,7 @@ test('adoption snapshot cannot move forward to exempt newly introduced documents
   const git = (...args: string[]) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
   const put = (p: string, text: string) => writeFileSync(join(root, p), text);
   const check = () =>
-    spawnSync(process.execPath, ['--import', tsx, script, 'check'], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
+    executeInProcessCli(() => runDocsI18nCli(['check']), { cwd: root });
   try {
     git('init', '-q');
     git('config', 'user.name', 'Fixture');

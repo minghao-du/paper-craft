@@ -101,7 +101,7 @@ describe('Issue publication', () => {
     const draft = join(directory(), 'ISSUE-worker.md');
     const body = '# Worker scope\r\n\r\nExact markdown $HOME.\r\n';
     writeFileSync(draft, body);
-    const archive = join(worktree, '_ignore', 'ISSUE-worker.md');
+    const archive = join(worktree, '.paper-craft', 'issues', 'archive', 'ISSUE-worker.md');
     trackerState.onCreate.callback = () => writeFileSync(archive, 'unrelated file');
     const inputs = { worktree, draft, repository: ref(1).repository };
 

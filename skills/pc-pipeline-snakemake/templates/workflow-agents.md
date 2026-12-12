@@ -1,5 +1,22 @@
 # Workflow Agent Guidance
 
-## Cluster Execution (SLURM)
+## Stage Registry
 
-When running on SLURM, always use Snakemake's native scheduler and executor plugin (`snakemake-executor-plugin-slurm`) configured via profile (`config/profiles/slurm/config.yaml`). Unless strictly necessary (specifically, a minimal 1-CPU controller daemon script at `config/profiles/slurm/controller.sbatch` when site policy strictly forbids long-lived processes on login nodes), do not use or author standalone `sbatch` scripts or submission wrappers for workflow steps.
+| Module (`<stage>[/<substage>]`) | Domain contract | Rule file | Aggregate target | Env / Track | Upstream contracts |
+| --- | --- | --- | --- | --- | --- |
+| `<stage>` | `<core entity or question>` | `workflow/rules/<stage>.smk` | `<stage>` | `<Track A/B/C>` | `—` |
+
+## Global Hive Partition Axis Order
+
+Order leaf `key=value` directory partitions strictly left-to-right from coarse experimental setup to fine analytical unit:
+
+`modality -> model -> track -> trait -> fold`
+
+Place structural artifact group names to the left of `key=value` leaves (`<root>/<stage>[/<substage>]/[<artifact_group>/][axis1={v1}/axis2={v2}/]<stem>.<ext>`).
+
+## Architectural Invariants
+
+- **Six-Plane Isomorphism**: keep identical `<stage>[/<substage>]` prefixes across `workflow/rules/`, `workflow/scripts/`, `tests/`, `processed/`, `results/`, and `logs/`. Keep leaf script dirs flat with zero `workflow/**/__init__.py` and zero `common.smk`.
+- **Contracts**: resolve cross-stage inputs solely through `workflow/rules/_contracts.smk` so `--config isolated_stage=<stage>` works autonomously.
+- **Pure CLI Scripts**: pass 100% of inputs, outputs, and parameters via CLI flags; keep scripts independent of `config/*.yaml` reads and `Path(__file__).parents` guesses.
+- **Cluster Execution (SLURM)**: drive all SLURM execution through Snakemake's native executor plugin (`snakemake-executor-plugin-slurm`) via `config/profiles/slurm/config.yaml`. Use `config/profiles/slurm/controller.sbatch` (1 CPU, `<= 4096M`) only when site policy forbids long-lived login-node processes; keep step-level `.sbatch` scripts and submission loops out of the repo.

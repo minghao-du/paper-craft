@@ -5,7 +5,13 @@ import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import {
+  auditWorkspaceProject,
+} from './audit.js';
+import {
+  findPrimaryCheckout,
   loadWorkspaceConfig,
+  resolveCleanableIgnored,
+  resolveWorkspaceConfig,
   validateWorkspaceConfig,
   type SavedWorkspaceConfig,
 } from './config.js';
@@ -25,6 +31,8 @@ const options = {
   workflow: { type: 'string' as const },
   'delivery-attempts-max': { type: 'string' as const },
   'replans-max': { type: 'string' as const },
+  'config-json': { type: 'string' as const },
+  'prune-unknown': { type: 'boolean' as const },
   defaults: { type: 'boolean' as const },
   yes: { type: 'boolean' as const },
   force: { type: 'boolean' as const },
@@ -36,12 +44,14 @@ function errorMessage(err: unknown): string {
 }
 
 function printHelp(): void {
-  console.log(`Usage: pc-workspace-config [options] [command]
+  console.log(`Usage: /pc-config [options] [command]
 
 Commands:
   init      Initialize workspace configuration (.paper-craft/workspace-config.json)
   show      Show current workspace configuration
+  artifact-policy  Export effective durable roots for an HPC handoff declaration
   validate  Validate workspace configuration against repository and schema
+  audit     Audit repository config, .paper-craft/ contents, and Git hygiene as JSON
 
 Options:
   --repo-dir <path>             Path to Git repository checkout (defaults to '.')
@@ -53,13 +63,101 @@ Options:
   --workflow <name>             Workflow name (default: 'default')
   --delivery-attempts-max <n>   Max delivery attempts (default: 3)
   --replans-max <n>             Max replans (default: 2)
+  --config-json <json>          Explicit configuration JSON object for init
+  --prune-unknown               Strip keys outside the canonical config schema on init
   --defaults, --yes             Accept defaults non-interactively
   --force                       Overwrite existing configuration
   -h, --help                    Show this help message
 `);
 }
 
+function cmdInitFromJson(values: Record<string, unknown>, repoDir: string): number {
+  const pruneUnknownKeys = Boolean(values['prune-unknown']);
+  if (typeof values['config-json'] !== 'string') {
+    process.stderr.write('Error: --config-json must be a JSON string.\n');
+    return 1;
+  }
+  let parsedConfig: unknown;
+  try {
+    parsedConfig = JSON.parse(values['config-json']);
+  } catch (err: unknown) {
+    process.stderr.write(`Error: Invalid JSON passed to --config-json: ${errorMessage(err)}\n`);
+    return 1;
+  }
+
+  if (parsedConfig === null || typeof parsedConfig !== 'object' || Array.isArray(parsedConfig)) {
+    process.stderr.write('Error: --config-json must be a JSON object.\n');
+    return 1;
+  }
+
+  let primaryCheckout: string;
+  try {
+    primaryCheckout = findPrimaryCheckout(repoDir);
+  } catch (err: unknown) {
+    process.stderr.write(`Error: ${errorMessage(err)}\n`);
+    return 1;
+  }
+
+  try {
+    const result = saveWorkspaceConfigInitialization({
+      primaryCheckout,
+      config: parsedConfig,
+      force: Boolean(values.force),
+      pruneUnknownKeys,
+    });
+    console.log(JSON.stringify(result.config, null, 2));
+    return 0;
+  } catch (err: unknown) {
+    process.stderr.write(`Error: ${errorMessage(err)}\n`);
+    return 1;
+  }
+}
+
+function cmdInitNonInteractive(values: Record<string, unknown>, repoDir: string): number {
+  if (values['config-json'] !== undefined) {
+    return cmdInitFromJson(values, repoDir);
+  }
+  const pruneUnknownKeys = Boolean(values['prune-unknown']);
+  let preparation: WorkspaceConfigInitPreparation;
+  try {
+    preparation = prepareWorkspaceConfigInitialization(repoDir, values);
+  } catch (err: unknown) {
+    process.stderr.write(`Error: ${errorMessage(err)}\n`);
+    return 1;
+  }
+
+  const isDefaults = Boolean(values.defaults || values.yes);
+  if (preparation.removedCleanupRules.length && !isDefaults) {
+    process.stderr.write('Review the removal of legacy output-deletion rules with /pc-config or pass --defaults to accept them.\n');
+    return 1;
+  }
+
+  try {
+    const result = saveWorkspaceConfigInitialization({
+      primaryCheckout: preparation.primaryCheckout,
+      config: preparation.draft,
+      force: true,
+      pruneUnknownKeys,
+    });
+    console.log(JSON.stringify(result.config, null, 2));
+    return 0;
+  } catch (err: unknown) {
+    process.stderr.write(`${errorMessage(err)}\n`);
+    return 1;
+  }
+}
+
 async function cmdInit(values: Record<string, unknown>, repoDir: string): Promise<number> {
+  const pruneUnknownKeys = Boolean(values['prune-unknown']);
+
+  if (values['config-json'] !== undefined) {
+    return cmdInitFromJson(values, repoDir);
+  }
+
+  if (!process.stdin.isTTY) {
+    return cmdInitNonInteractive(values, repoDir);
+  }
+
   let preparation: WorkspaceConfigInitPreparation;
   try {
     preparation = prepareWorkspaceConfigInitialization(repoDir, values);
@@ -71,21 +169,14 @@ async function cmdInit(values: Record<string, unknown>, repoDir: string): Promis
   const isDefaults = Boolean(values.defaults || values.yes);
 
   if (preparation.configExists && !values.force && !isDefaults) {
-    if (process.stdin.isTTY) {
-      process.stderr.write(`Configuration already exists at ${preparation.configPath}. Use --force to overwrite.\n`);
-      return 1;
-    }
-  }
-
-  let { draft } = preparation;
-  const { primaryCheckout, isFork, addedCleanupRules } = preparation;
-
-  if (addedCleanupRules.length && !process.stdin.isTTY && !isDefaults) {
-    process.stderr.write('Review the proposed Snakemake cleanup rules with pc-workspace-config or pass --defaults to accept them.\n');
+    process.stderr.write(`Configuration already exists at ${preparation.configPath}. Use --force to overwrite.\n`);
     return 1;
   }
 
-  const isInteractive = process.stdin.isTTY && !isDefaults;
+  let { draft } = preparation;
+  const { primaryCheckout, isFork, removedCleanupRules } = preparation;
+
+  const isInteractive = !isDefaults;
   if (isInteractive) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     try {
@@ -131,10 +222,10 @@ async function cmdInit(values: Record<string, unknown>, repoDir: string): Promis
         worktree_container: worktreeContainer,
       };
 
-      if (addedCleanupRules.length) {
-        console.log('Ignored outputs matching these rules can be deleted during eligible worktree cleanup:');
-        for (const rule of addedCleanupRules) console.log(`  + ${rule}`);
-        const answer = (await rl.question('  Save configuration with these rules? [y/N] ')).trim();
+      if (removedCleanupRules.length) {
+        console.log('Remove these legacy deletion rules for preserved paths:');
+        for (const rule of removedCleanupRules) console.log(`  - ${rule}`);
+        const answer = (await rl.question('  Save this migration? [y/N] ')).trim();
         if (!/^y(es)?$/i.test(answer)) return 1;
       }
     } catch {
@@ -159,6 +250,7 @@ async function cmdInit(values: Record<string, unknown>, repoDir: string): Promis
       primaryCheckout,
       config: draft,
       force,
+      pruneUnknownKeys,
     });
     console.log(JSON.stringify(result.config, null, 2));
     return 0;
@@ -168,7 +260,7 @@ async function cmdInit(values: Record<string, unknown>, repoDir: string): Promis
   }
 }
 
-async function cmdShow(repoDir: string): Promise<number> {
+function cmdShow(repoDir: string): number {
   let saved: SavedWorkspaceConfig | null;
   try {
     saved = loadWorkspaceConfig({ repoDir });
@@ -179,7 +271,7 @@ async function cmdShow(repoDir: string): Promise<number> {
 
   if (!saved) {
     process.stderr.write(
-      `Error: Workspace configuration missing for repository at ${repoDir}.\nPlease run 'pc-workspace-config' to initialize configuration.\n`,
+      `Error: Workspace configuration missing for repository at ${repoDir}.\nPlease run '/pc-config' to initialize configuration.\n`,
     );
     return 1;
   }
@@ -188,7 +280,7 @@ async function cmdShow(repoDir: string): Promise<number> {
   return 0;
 }
 
-async function cmdValidate(repoDir: string): Promise<number> {
+function cmdValidate(repoDir: string): number {
   let saved: SavedWorkspaceConfig | null;
   try {
     saved = loadWorkspaceConfig({ repoDir });
@@ -199,7 +291,7 @@ async function cmdValidate(repoDir: string): Promise<number> {
 
   if (!saved) {
     process.stderr.write(
-      `Error: Workspace configuration is missing for repository at ${repoDir}.\nPlease run 'pc-workspace-config' to initialize.\n`,
+      `Error: Workspace configuration is missing for repository at ${repoDir}.\nPlease run '/pc-config' to initialize.\n`,
     );
     return 1;
   }
@@ -207,7 +299,7 @@ async function cmdValidate(repoDir: string): Promise<number> {
   const errors = validateWorkspaceConfig(saved.data, saved.primaryCheckout);
   if (errors.length) {
     process.stderr.write(
-      `Error: Workspace configuration at ${saved.configPath} is invalid:\n  - ${errors.join('\n  - ')}\nPlease run 'pc-workspace-config' to reconfigure.\n`,
+      `Error: Workspace configuration at ${saved.configPath} is invalid:\n  - ${errors.join('\n  - ')}\nPlease run '/pc-config' to reconfigure.\n`,
     );
     return 1;
   }
@@ -216,10 +308,20 @@ async function cmdValidate(repoDir: string): Promise<number> {
   return 0;
 }
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
-  let parsed;
+function cmdAudit(repoDir: string): number {
   try {
-    parsed = parseArgs({
+    const report = auditWorkspaceProject(repoDir);
+    console.log(JSON.stringify(report, null, 2));
+    return 0;
+  } catch (err: unknown) {
+    process.stderr.write(`Error: ${errorMessage(err)}\n`);
+    return 1;
+  }
+}
+
+function parseCliArgs(argv: string[]) {
+  try {
+    return parseArgs({
       args: argv,
       options,
       allowPositionals: true,
@@ -227,9 +329,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     });
   } catch (err: unknown) {
     process.stderr.write(`Error: ${errorMessage(err)}\n`);
-    return 1;
+    return undefined;
   }
+}
 
+function runCommonCommands(
+  parsed: NonNullable<ReturnType<typeof parseCliArgs>>,
+  initHandler: (values: Record<string, unknown>, repoDir: string) => number,
+): number {
   if (parsed.values.help) {
     printHelp();
     return 0;
@@ -253,7 +360,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     }
     if (!saved) {
       process.stderr.write(
-        `Error: Workspace configuration is missing for repository at ${repoDir}.\nPlease run 'pc-workspace-config init' to initialize.\n`,
+        `Error: Workspace configuration is missing for repository at ${repoDir}.\nPlease run '/pc-config' to initialize.\n`,
       );
       return 1;
     }
@@ -263,15 +370,54 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
   switch (subcommand) {
     case 'init':
-      return cmdInit(parsed.values, repoDir);
+      return initHandler(parsed.values, repoDir);
     case 'show':
       return cmdShow(repoDir);
+    case 'artifact-policy': {
+      try {
+        const config = resolveWorkspaceConfig({ repoDir });
+        console.log(
+          JSON.stringify(
+            {
+              outputs: config.preserve_paths,
+              required: [],
+              disposable: resolveCleanableIgnored(config.cleanable_ignored),
+            },
+            null,
+            2,
+          ),
+        );
+        return 0;
+      } catch (err) {
+        process.stderr.write(`Error: ${errorMessage(err)}\n`);
+        return 1;
+      }
+    }
     case 'validate':
       return cmdValidate(repoDir);
+    case 'audit':
+      return cmdAudit(repoDir);
     default:
-      process.stderr.write(`Error: Unknown subcommand '${subcommand}'. Expected 'init', 'show', or 'validate'.\n`);
+      process.stderr.write(`Error: Unknown subcommand '${subcommand}'. Expected 'init', 'show', 'artifact-policy', 'validate', or 'audit'.\n`);
       return 1;
   }
+}
+
+export function runNonInteractiveCli(argv: string[] = process.argv.slice(2)): number {
+  const parsed = parseCliArgs(argv);
+  if (!parsed) return 1;
+  return runCommonCommands(parsed, cmdInitNonInteractive);
+}
+
+/* v8 ignore start -- interactive TTY wizard and direct CLI process bootstrap are covered by built-cli-smoke */
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const parsed = parseCliArgs(argv);
+  if (!parsed) return 1;
+  if (parsed.positionals[0] === 'init' && !parsed.values.help && parsed.positionals.length <= 1) {
+    const repoDir = parsed.values['repo-dir'] ? String(parsed.values['repo-dir']) : '.';
+    return cmdInit(parsed.values, repoDir);
+  }
+  return runCommonCommands(parsed, cmdInitNonInteractive);
 }
 
 function isMainEntry(): boolean {
@@ -291,3 +437,4 @@ if (isMainEntry()) {
     process.exit(1);
   });
 }
+/* v8 ignore stop */

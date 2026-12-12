@@ -414,4 +414,53 @@ describe('Workspace Preparation (prepare)', () => {
       }),
     ).toThrowError(/trailing slash/);
   });
+
+  it('fetches origin/main automatically for remote-only detached commits and resolves base when commit is omitted', () => {
+    const otherClone = path.join(ctx.tempDir, 'other-clone');
+    runGit(ctx.tempDir, 'clone', ctx.originBare, otherClone);
+    runGit(otherClone, 'config', 'user.name', 'Remote Tester');
+    runGit(otherClone, 'config', 'user.email', 'remote@example.com');
+    runGit(otherClone, 'config', 'commit.gpgsign', 'false');
+
+    // Push a commit from another clone so ctx.repoDir does not have it locally yet
+    fs.writeFileSync(path.join(otherClone, 'remote-only.txt'), 'from remote\n', 'utf-8');
+    runGit(otherClone, 'add', 'remote-only.txt');
+    runGit(otherClone, 'commit', '-m', 'Remote commit 1');
+    const remoteCommit1 = runGit(otherClone, 'rev-parse', 'HEAD');
+    runGit(otherClone, 'push', 'origin', 'main');
+
+    const detached1 = path.join(ctx.tempDir, 'worktrees', 'detached-remote-1');
+    const res1 = prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'detached', commit: remoteCommit1, path: detached1 },
+    });
+    expect(res1.disposition).toBe('created');
+    expect(res1.branch).toBeNull();
+    expect(res1.commit).toBe(remoteCommit1);
+    expect(fs.readFileSync(path.join(detached1, 'remote-only.txt'), 'utf-8')).toBe('from remote\n');
+
+    // Push a second commit and omit target.commit -> resolves fetched origin/main
+    fs.writeFileSync(path.join(otherClone, 'remote-latest.txt'), 'latest\n', 'utf-8');
+    runGit(otherClone, 'add', 'remote-latest.txt');
+    runGit(otherClone, 'commit', '-m', 'Remote commit 2');
+    const remoteCommit2 = runGit(otherClone, 'rev-parse', 'HEAD');
+    runGit(otherClone, 'push', 'origin', 'main');
+
+    const detached2 = path.join(ctx.tempDir, 'worktrees', 'detached-remote-2');
+    const res2 = prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'detached', path: detached2 },
+    });
+    expect(res2.disposition).toBe('created');
+    expect(res2.branch).toBeNull();
+    expect(res2.commit).toBe(remoteCommit2);
+    expect(fs.readFileSync(path.join(detached2, 'remote-latest.txt'), 'utf-8')).toBe('latest\n');
+
+    const reused2 = prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'detached', path: detached2 },
+    });
+    expect(reused2.disposition).toBe('reused');
+    expect(reused2.commit).toBe(remoteCommit2);
+  });
 });

@@ -74,24 +74,25 @@ classifying depth. Ordinary related-issue links establish context only.
 
 Root status establishes hierarchy depth. For a root, decide delivery granularity separately in Step 2.
 
-### Step 2: Identify verifiable execution stages
-For a root issue, produce a stage table before choosing an outcome. Cover every proposed phase and parent acceptance requirement, recording each candidate's deliverable or observable state, automated acceptance gate, and prerequisites. Record retained stages and reasons for merging or rejecting candidates. A clear objective, one module, or a single feasible PR can still contain multiple stages.
+### Step 2: Evaluate Correctness & Risk-Driven Decomposition
+Always run this assessment on root issues. Default to `direct` for single cohesive modules or tightly coupled changes where intermediate splits would create partial interfaces or redundant PR churn.
 
-Consider cleanup and contract repair, data preparation, feasibility validation, remaining execution, and analysis or synthesis where the work requires them. Each candidate must have a meaningful completion checkpoint that enables downstream work or can be accepted separately. Keep routine commands and small implementation steps inside their owning stage.
+Decompose a root issue (`outcome: "decomposed"`) only when at least one of these **3 Correctness & Risk-Driven Decomposition criteria** applies:
+1. **Pre-compute / experimental feasibility gate:** Expensive compute, long-running training/HPC jobs, or multi-configuration sweeps require an explicit feasibility, wiring, or contract-repair gate before launching downstream runs.
+2. **Orthogonal deep-module boundaries:** Distinct subsystems or pipeline modules have clean seams whose intermediate states are independently verifiable and safely mergeable on `main` without dangling partial interfaces.
+3. **Single-PR cognitive / context ceiling:** Keeping the work in a single PR would exceed review/context limits and risk missed edge cases, conflated failure modes, or review overload.
 
-For multiple configurations or batch runs, inspect existing evidence for the shared execution path under the current data and workflow. If feasibility remains unverified, separate a representative configuration and make the remaining runs depend on its passing feasibility gate. Group the remaining configurations that share the same procedure and acceptance contract. Existing applicable evidence can justify a combined execution stage.
-
-An issue **must be decomposed** (`outcome: "decomposed"`) when at least two such stages exist. Module boundaries, delivery budgets, and experimental uncertainty can help locate checkpoints.
-
-Return `direct` only when the table leaves one cohesive delivery stage. Explain why each other candidate lacks a meaningful separate acceptance checkpoint. Shared files, sequential execution, and a common final scientific gate alone do not justify merging independently verifiable stages. Include the table and rationale in the planning report for either outcome.
+When `direct` applies, return `direct` with a concise rationale explaining why the work fits a single cohesive delivery (no mandatory hypothetical stage rejection table is required):
 
 ```json
 {
   "outcome": "direct",
   "summary": "Atomic issue delivery",
-  "reason": "<Why the work has one cohesive delivery stage and no further meaningful acceptance checkpoints>"
+  "reason": "<Concise rationale: single cohesive module / tightly coupled change with no pre-compute gate, orthogonal split seam, or single-PR cognitive ceiling risk>"
 }
 ```
+
+When decomposition applies, summarize the retained stages, dependencies, and parent-requirement coverage in the planning report before filing children in Step 3.
 
 ### Step 3: Plan children (Decomposition)
 When decomposition is required, propose bounded child issues and actionable worker briefs:
@@ -112,13 +113,10 @@ Incorporate strategic review discipline before finalizing children:
 - **Dependency & collision graph:** Distinguish strict prerequisites (`blockedBy`) from resource/file collision constraints.
 
 #### Sub-issue drafting and filing
-1. For each planned child, draft an issue specification following project conventions:
-   - Concise imperative title.
-   - Stage-specific problem statement and falsifiable success criteria.
-   - Expected output artifacts or state evidence and relevant paths.
-   - Scope boundaries (in scope / out of scope).
-   - Test plan with concrete execution commands.
-2. Write local drafts as `ISSUE-<slug>.md`.
+1. For each planned child, draft a stage-specific issue following the [issue brief](../lib/issue-brief.md), with the stage's artifacts or state evidence and its own falsifiable success criteria.
+   - 将适用于本阶段的父级决定、约束、实现自由度和假设写入子 issue 对应章节。若依赖其他阶段，写清上游交付物在哪里、何时可用、需要哪些字段或接口，以及本阶段怎样使用它并验证输出。
+   - 规划涉及领域方法、模拟规则或基准评测时，通过 [/pc-retrieval](../pc-retrieval/SKILL.md) 按项目绑定范围（project-bound；仅在父 issue 明确授权外部检索时扩大范围）只读检索，把本阶段采用的规则、参数和验收依据写入子 issue 正文。按[引用索引规则](../lib/issue-brief.md#local-reference-index)核实并收录本阶段继承和新增的来源，包括具体知识条目及原始论文路径。
+2. 将各子任务存到主检出目录的 `.paper-craft/issues/drafts/ISSUE-<slug>.md`。逐份对照 issue brief 做冷启动检查，确认实现者无需打开父 issue、兄弟 issue 或引用即可实施并验收该阶段，再标记就绪或发布。 对照阶段输入和验收证据核实 GitHub 引用及本地文件，区分已有材料和待创建的输出。缺少必要来源时，指出具体缺口并将该子任务保留为待定。
 3. A request to execute or deliver the root issue authorizes creating the necessary children: complete filing and relationship verification before returning the execution plan. Explicit assessment-only or draft-only requests stop at the report and local drafts. Reconcile the plan with existing native children and tasklist entries before creating anything. Reuse matching issues. Submit new drafts via `/pc-issue-file` with explicit CREATE intent and target repository, distinguishing the parent reference from an issue to update.
 4. Run `plan` from the [Issue tree helper](references/issue-tree.md) with the full set of authorized
    child identities. Supply only children from the accepted plan. On partial failure, report filed
@@ -165,7 +163,7 @@ A planning task is complete only when all criteria are met:
 
 - Direct execution: `{ outcome: "direct", summary: "...", reason: "..." }`
 - Decomposed execution: `{ outcome: "decomposed", summary: "...", plan: { tasks: [...] } }`
-- Root planning report with the stage table, candidate disposition reasons, and parent-requirement coverage.
+- Root planning report: concise `direct` rationale, or (when `decomposed`) stage/dependency table and parent-requirement coverage.
 - Scope reassessment: `{ outcome: "revised_plan" | "optional_improvement" | "decision_required", summary: "...", ... }` with the supporting assessment described above.
 - Filed GitHub child issues, verified native parent/child relationships, and updated parent tasklist for delivery or issue-filing requests.
 - Report the decision or plan directly to the calling agent or user.

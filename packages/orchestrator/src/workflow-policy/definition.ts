@@ -2,48 +2,276 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  SkillProvider,
   WorkflowDefinition,
   WorkflowStage,
 } from "./types.js";
-import {
-  BUILTIN_AUXILIARY_ROLES,
-  BUILTIN_NON_AUXILIARY_NON_REPLAN_ROLES,
-  BUILTIN_REPLAN_ROLES,
-} from "./stage.js";
 
-export { resolveCanonicalStage } from "./stage.js";
+function resolveSkillAsset(relPath: string): string {
+  const candidates = [
+    fileURLToPath(new URL(`../../../../skills/${relPath}`, import.meta.url)),
+    fileURLToPath(new URL(`../../../../../skills/${relPath}`, import.meta.url)),
+    fileURLToPath(new URL(`../../../skills/${relPath}`, import.meta.url)),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0];
+}
 
-const candidateTemplate = fileURLToPath(
-  new URL(
-    "../../../../skills/pc-orchestrator/templates/subagent-receipt.template.md",
-    import.meta.url,
-  ),
+export const DEFAULT_RECEIPT_TEMPLATE = resolveSkillAsset(
+  "pc-orchestrator/templates/subagent-receipt.template.md",
 );
-const fallbackTemplate = fileURLToPath(
-  new URL(
-    "../../../skills/pc-orchestrator/templates/subagent-receipt.template.md",
-    import.meta.url,
-  ),
-);
-export const DEFAULT_RECEIPT_TEMPLATE = fs.existsSync(candidateTemplate)
-  ? candidateTemplate
-  : fallbackTemplate;
 
-const candidateDefault = fileURLToPath(
-  new URL(
-    "../../../../skills/pc-orchestrator/workflows/default.json",
-    import.meta.url,
-  ),
+export const DEFAULT_WORKFLOW_PATH = resolveSkillAsset(
+  "pc-orchestrator/workflows/default.json",
 );
-const fallbackDefault = fileURLToPath(
-  new URL(
-    "../../../skills/pc-orchestrator/workflows/default.json",
-    import.meta.url,
-  ),
-);
-export const DEFAULT_WORKFLOW_PATH = fs.existsSync(candidateDefault)
-  ? candidateDefault
-  : fallbackDefault;
+
+/**
+ * Resolves a stage reference (exact id or logical_task alias) against workflow stages.
+ * Rules (Section 7.1):
+ * 1. Reject empty or non-string references.
+ * 2. Match exact stage ID first. If exact id and logical_task collide, exact id wins.
+ * 3. Otherwise match exactly one logical_task alias.
+ * 4. If multiple stages match the logical_task, throw error with candidate IDs.
+ * 5. Unmatched reference throws error; never fabricates a missing stage.
+ */
+export function resolveCanonicalStage(
+  workflow: WorkflowDefinition,
+  stageRef: string,
+): WorkflowStage {
+  if (typeof stageRef !== "string" || !stageRef.trim()) {
+    throw new Error("Stage reference must be a non-empty string.");
+  }
+  const ref = stageRef.trim();
+
+  const stages = workflow.stages ?? [];
+
+  const exactMatch = stages.find((s) => s.id === ref);
+  if (exactMatch) {
+    return exactMatch;
+  }
+
+  const aliasMatches = stages.filter((s) => s.logical_task === ref);
+  if (aliasMatches.length === 1) {
+    return aliasMatches[0];
+  }
+  if (aliasMatches.length > 1) {
+    const candidateIds = aliasMatches.map((s) => `'${s.id}'`).join(", ");
+    throw new Error(
+      `Ambiguous stage reference '${ref}': matches multiple stages (${candidateIds}). Please specify an explicit stage ID.`,
+    );
+  }
+
+  throw new Error(
+    `Stage '${ref}' is not defined in workflow '${workflow.name}'.`,
+  );
+}
+
+export function tryResolveStage(
+  workflow: WorkflowDefinition,
+  stageRef?: string,
+): WorkflowStage | undefined {
+  if (!stageRef || !stageRef.trim()) return undefined;
+  try {
+    return resolveCanonicalStage(workflow, stageRef);
+  } catch {
+    return undefined;
+  }
+}
+
+export const BUILTIN_AUXILIARY_ROLES = new Set<string>([
+  "workspace_prepare",
+  "workspace_cleanup",
+]);
+
+export const BUILTIN_REPLAN_ROLES = new Set<string>(["scope_replan"]);
+
+export const BUILTIN_NON_AUXILIARY_NON_REPLAN_ROLES = new Set<string>([
+  "issue_plan",
+  "issue_work",
+  "pipeline_refactor_execute",
+  "issue_land",
+  "pipeline_refactor_redeliver",
+  "issue_verify",
+  "pipeline_refactor_audit",
+  "issue_finalize",
+  "research_record",
+]);
+
+export const SKIPPABLE_LOGICAL_TASKS = new Set<string>([
+  "pipeline_refactor_audit",
+  "issue_verify",
+  "research_record",
+]);
+
+export function isInitialPlanStage(stage: WorkflowStage): boolean {
+  if (Boolean(stage.replan) || stage.logical_task === "scope_replan") {
+    return false;
+  }
+  return stage.logical_task === "issue_plan";
+}
+
+export function isReplanStage(stage: WorkflowStage): boolean {
+  return Boolean(stage.replan) || stage.logical_task === "scope_replan";
+}
+
+export function isLandingStage(stage: WorkflowStage): boolean {
+  return (
+    stage.logical_task === "issue_land" ||
+    stage.logical_task === "pipeline_refactor_redeliver"
+  );
+}
+
+export function isVerificationStage(stage: WorkflowStage): boolean {
+  return (
+    stage.logical_task === "issue_verify" ||
+    stage.logical_task === "pipeline_refactor_audit"
+  );
+}
+
+export function isFinalizationStage(stage: WorkflowStage): boolean {
+  return stage.logical_task === "issue_finalize";
+}
+
+export function isCleanupStage(stage: WorkflowStage): boolean {
+  return stage.logical_task === "workspace_cleanup";
+}
+
+export function isAuxiliaryStage(stage: WorkflowStage): boolean {
+  return (
+    Boolean(stage.auxiliary) ||
+    stage.logical_task === "workspace_prepare" ||
+    stage.logical_task === "workspace_cleanup"
+  );
+}
+
+export function isResearchRecordStage(stage: WorkflowStage): boolean {
+  return stage.logical_task === "research_record";
+}
+
+export function isContentChangingStage(stage: WorkflowStage): boolean {
+  if (
+    stage.logical_task === "issue_work" ||
+    stage.logical_task === "pipeline_refactor_execute"
+  ) {
+    return true;
+  }
+  if (
+    isAuxiliaryStage(stage) ||
+    isReplanStage(stage) ||
+    isInitialPlanStage(stage) ||
+    isLandingStage(stage) ||
+    isVerificationStage(stage) ||
+    isFinalizationStage(stage) ||
+    isCleanupStage(stage) ||
+    isResearchRecordStage(stage)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function isEvidenceSensitiveStage(stage: WorkflowStage): boolean {
+  return (
+    isInitialPlanStage(stage) ||
+    isLandingStage(stage) ||
+    isVerificationStage(stage) ||
+    isFinalizationStage(stage) ||
+    isCleanupStage(stage) ||
+    isReplanStage(stage)
+  );
+}
+
+export function allocatesDeliveryAttempt(stage: WorkflowStage): boolean {
+  return isContentChangingStage(stage);
+}
+
+export function allowsReworkIssue(stage: WorkflowStage): boolean {
+  if (
+    isInitialPlanStage(stage) ||
+    isVerificationStage(stage) ||
+    stage.logical_task === "pipeline_refactor_execute" ||
+    stage.logical_task === "pipeline_refactor_redeliver" ||
+    isResearchRecordStage(stage) ||
+    isFinalizationStage(stage) ||
+    isCleanupStage(stage)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function invalidatesLanding(stage: WorkflowStage): boolean {
+  return isContentChangingStage(stage);
+}
+
+export function invalidatesVerification(stage: WorkflowStage): boolean {
+  return isContentChangingStage(stage) || isLandingStage(stage);
+}
+
+/** Returns true when a workflow snapshot explicitly declares legacy finalization/cleanup stages. */
+export function hasLegacyFinalizationWorkflow(
+  workflow: WorkflowDefinition,
+): boolean {
+  return (workflow.stages ?? []).some(
+    (s) => isFinalizationStage(s) || isCleanupStage(s),
+  );
+}
+
+/**
+ * Validates and normalizes provider override according to sensitive provider rules.
+ */
+export function validateProviderOverride(
+  stage: WorkflowStage,
+  override?: SkillProvider,
+): SkillProvider {
+  if (!override) {
+    return {
+      type: "skill",
+      target: stage.provider.target,
+      args: stage.provider.args ? [...stage.provider.args] : [],
+    };
+  }
+
+  const pType = override.type ?? "skill";
+  if (pType !== "skill") {
+    throw new Error(`Provider 'type' must be 'skill', received '${pType}'`);
+  }
+  if (!override.target || !override.target.trim()) {
+    throw new Error("Provider 'target' must be a non-empty string.");
+  }
+  const trimmedTarget = override.target.trim();
+
+  if (isEvidenceSensitiveStage(stage)) {
+    if (trimmedTarget !== stage.provider.target) {
+      throw new Error(
+        `Cannot override provider for evidence-sensitive stage '${stage.id}': target '${trimmedTarget}' does not match stage provider '${stage.provider.target}'.`,
+      );
+    }
+
+    const expectedArgs = stage.provider.args ?? [];
+    const overrideArgs = override.args ?? [];
+    const argsMatch =
+      overrideArgs.length === expectedArgs.length &&
+      overrideArgs.every((arg, idx) => arg === expectedArgs[idx]);
+
+    if (!argsMatch) {
+      throw new Error(
+        `Cannot override provider for evidence-sensitive stage '${stage.id}': arguments must match stage definition.`,
+      );
+    }
+
+    return {
+      type: "skill",
+      target: stage.provider.target,
+      args: [...expectedArgs],
+    };
+  }
+
+  return {
+    type: "skill",
+    target: trimmedTarget,
+    args: override.args ? [...override.args] : [],
+  };
+}
 
 function normalizeDependencyList(
   raw: unknown,
@@ -139,10 +367,10 @@ function validateWorkflow(
     }
     rawStage.logical_task = rawStage.logical_task.trim();
 
-    if (rawStage.skill && !rawStage.provider) {
+    if (typeof rawStage.skill === "string" && rawStage.skill.trim() && !rawStage.provider) {
       rawStage.provider = {
         type: "skill",
-        target: String(rawStage.skill).trim(),
+        target: rawStage.skill.trim(),
       };
     }
     const p = rawStage.provider as Record<string, unknown> | undefined;
@@ -196,11 +424,11 @@ function validateWorkflow(
       );
     }
 
-    // Contradictory declarations for all built-in roles
     const logicalTask = rawStage.logical_task as string;
     const isBuiltinAux = BUILTIN_AUXILIARY_ROLES.has(logicalTask);
     const isBuiltinReplan = BUILTIN_REPLAN_ROLES.has(logicalTask);
-    const isBuiltinStandard = BUILTIN_NON_AUXILIARY_NON_REPLAN_ROLES.has(logicalTask);
+    const isBuiltinStandard =
+      BUILTIN_NON_AUXILIARY_NON_REPLAN_ROLES.has(logicalTask);
 
     if (rawStage.auxiliary === true && (isBuiltinStandard || isBuiltinReplan)) {
       throw new Error(
@@ -323,8 +551,33 @@ function validateWorkflow(
     }
   }
 
-  // Cross-reference checks for stage references
   const stageList = wf.stages as Array<Record<string, unknown>>;
+
+  if (wf.delivery_complete_stage !== undefined) {
+    if (wf.completion_policy !== "issue_delivery") {
+      throw new Error(
+        "Workflow 'delivery_complete_stage' requires the issue_delivery completion policy.",
+      );
+    }
+    if (
+      typeof wf.delivery_complete_stage !== "string" ||
+      !wf.delivery_complete_stage.trim()
+    ) {
+      throw new Error(
+        "Workflow 'delivery_complete_stage' must be a non-empty stage reference.",
+      );
+    }
+    const stage = resolveCanonicalStage(
+      wf as unknown as WorkflowDefinition,
+      wf.delivery_complete_stage,
+    );
+    if (isAuxiliaryStage(stage)) {
+      throw new Error(
+        "Workflow 'delivery_complete_stage' must select a non-auxiliary stage.",
+      );
+    }
+    wf.delivery_complete_stage = stage.id;
+  }
 
   for (const rawStage of stageList) {
     const stageId = rawStage.id as string;
@@ -358,16 +611,14 @@ function validateWorkflow(
     }
 
     for (const key of ["next", "on_success", "on_failure", "next_stage"]) {
-      if (rawStage[key] !== undefined) {
-        if (
-          typeof rawStage[key] !== "string" ||
-          !(rawStage[key] as string).trim()
-        ) {
+      const rawRef = rawStage[key];
+      if (rawRef !== undefined) {
+        if (typeof rawRef !== "string" || !rawRef.trim()) {
           throw new Error(
             `Stage '${stageId}' field '${key}' must be a non-empty string.`,
           );
         }
-        const target = (rawStage[key] as string).trim();
+        const target = rawRef.trim();
         rawStage[key] = target;
         if (!ids.has(target)) {
           const matches = stageList.filter((s) => s.logical_task === target);
@@ -387,7 +638,6 @@ function validateWorkflow(
     }
   }
 
-  // initial_stage normalization / validation
   if (mode === "source") {
     if (
       wf.initial_stage === undefined ||
@@ -413,13 +663,12 @@ function validateWorkflow(
             `Workflow 'initial_stage' '${target}' is ambiguous: matches multiple stages (${candidateIds}).`,
           );
         }
-        wf.initial_stage = matches[0].id as string;
+        wf.initial_stage = matches[0].id;
       } else {
         wf.initial_stage = target;
       }
     }
   } else {
-    // mode === "snapshot": strict validation, no new defaults added
     if (wf.initial_stage !== undefined) {
       if (typeof wf.initial_stage !== "string") {
         throw new Error("Workflow 'initial_stage' must be a string.");
@@ -438,7 +687,7 @@ function validateWorkflow(
             `Workflow 'initial_stage' '${target}' is ambiguous: matches multiple stages (${candidateIds}).`,
           );
         }
-        wf.initial_stage = matches[0].id as string;
+        wf.initial_stage = matches[0].id;
       } else {
         wf.initial_stage = target;
       }
@@ -470,7 +719,6 @@ export function loadAndValidateWorkflow(
     return validateWorkflow(rawWf, mode);
   }
 
-  // mode === "source"
   let data: Record<string, unknown>;
   let baseDir: string | undefined;
 

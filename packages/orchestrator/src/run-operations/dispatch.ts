@@ -1,10 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { commitRun, loadRun } from "../run-store/index.js";
 import {
-  evaluateDispatch,
-} from "../workflow-policy/index.js";
+  prepare,
+  reconcilePrimaryCheckout,
+  type WorkspaceOverrides,
+} from "../../../workspace/src/index.js";
+import { commitRun, loadRun } from "../run-store/index.js";
+import { evaluateDispatch } from "../workflow-policy/index.js";
+import type {
+  EnvironmentIntent,
+  PreparedWorkspaceRecord,
+} from "../workflow-policy/types.js";
 import { createEnvelope } from "./envelope.js";
 import { toDeliveryState, applyNextDeliveryState } from "./domain-state.js";
 import {
@@ -22,6 +29,10 @@ import type {
   NormalizedDispatchRequest,
   RuntimeState,
 } from "./types.js";
+
+function isGitCheckoutDir(dir: string): boolean {
+  return fs.existsSync(dir) && fs.existsSync(path.join(dir, ".git"));
+}
 
 function resolveDispatchEnvironment(
   request: NormalizedDispatchRequest,
@@ -59,6 +70,151 @@ function resolveDispatchEnvironment(
     workingDirectory,
     resolvedBranch,
     resolvedCommit,
+  };
+}
+
+function materializeEnvironmentIntent(params: {
+  intent: EnvironmentIntent;
+  step: number;
+  stage: string;
+  issueId: string;
+  repoCheckout: string;
+  repository: string;
+  baseBranch: string;
+  baseRemote: string;
+  pushRemote?: string;
+  worktreeContainer?: string;
+  worktreeContainerResolved?: string;
+  preparedWorkspaces: readonly PreparedWorkspaceRecord[];
+}): {
+  workingDirectory: string;
+  resolvedBranch: string | null;
+  resolvedCommit: string;
+  preparedRecord: PreparedWorkspaceRecord;
+} {
+  const {
+    intent,
+    step,
+    stage,
+    issueId,
+    repoCheckout,
+    repository,
+    baseBranch,
+    baseRemote,
+    pushRemote,
+    worktreeContainer,
+    worktreeContainerResolved,
+    preparedWorkspaces,
+  } = params;
+
+  const overrides: WorkspaceOverrides = {
+    ...(repository ? { deliveryTarget: repository } : {}),
+    ...(baseRemote ? { baseRemote } : {}),
+    ...(pushRemote ? { pushRemote } : {}),
+    ...(baseBranch ? { baseBranch } : {}),
+    ...(worktreeContainer ? { worktreeContainer } : {}),
+  };
+  const expectedRepository =
+    repository && repository !== "local/repo" ? repository : undefined;
+  const containerResolved = worktreeContainerResolved
+    ? path.resolve(worktreeContainerResolved)
+    : path.resolve(repoCheckout, worktreeContainer || "../project-worktrees");
+
+  if (intent.kind === "primary_checkout") {
+    const reconciled = reconcilePrimaryCheckout({
+      workingDirectory: repoCheckout,
+      expectedRepository,
+      baseRemote,
+      baseBranch,
+      minIntegratedCommit: intent.minIntegratedCommit,
+    });
+    return {
+      workingDirectory: reconciled.workingDirectory,
+      resolvedBranch: reconciled.branch,
+      resolvedCommit: reconciled.commit,
+      preparedRecord: {
+        step_index: step,
+        stage,
+        issue_id: issueId,
+        kind: "primary_checkout",
+        worktree: reconciled.workingDirectory,
+        branch: reconciled.branch,
+        commit: reconciled.commit,
+        created: false,
+      },
+    };
+  }
+
+  if (
+    intent.kind === "fresh_feature_branch" ||
+    intent.kind === "reuse_unmerged_feature"
+  ) {
+    const existingPrep =
+      intent.kind === "reuse_unmerged_feature"
+        ? preparedWorkspaces.findLast(
+            (p) => p.issue_id === intent.issueId && p.branch === intent.branch,
+          )
+        : undefined;
+    const targetPath =
+      existingPrep?.worktree ?? path.join(containerResolved, intent.branch);
+    const prepared = prepare({
+      sourceCheckout: repoCheckout,
+      target: {
+        kind: "branch",
+        branch: intent.branch,
+        path: targetPath,
+        ...(intent.kind === "reuse_unmerged_feature" && intent.expectedHead
+          ? { expectedHead: intent.expectedHead }
+          : {}),
+      },
+      overrides,
+      ...(expectedRepository ? { expectedRepository } : {}),
+    });
+    return {
+      workingDirectory: prepared.path,
+      resolvedBranch: prepared.branch,
+      resolvedCommit: prepared.commit,
+      preparedRecord: {
+        step_index: step,
+        stage,
+        issue_id: issueId,
+        kind: intent.kind,
+        worktree: prepared.path,
+        branch: prepared.branch,
+        commit: prepared.commit,
+        created: prepared.disposition === "created",
+      },
+    };
+  }
+
+  // detached_commit
+  const targetPath = intent.worktree
+    ? path.resolve(intent.worktree)
+    : path.join(containerResolved, `verify-issue-${issueId}-step-${step}`);
+  const prepared = prepare({
+    sourceCheckout: repoCheckout,
+    target: {
+      kind: "detached",
+      ...(intent.commit ? { commit: intent.commit } : {}),
+      path: targetPath,
+    },
+    overrides,
+    ...(expectedRepository ? { expectedRepository } : {}),
+  });
+  return {
+    workingDirectory: prepared.path,
+    resolvedBranch: null,
+    resolvedCommit: prepared.commit,
+    preparedRecord: {
+      step_index: step,
+      stage,
+      issue_id: issueId,
+      kind: "detached_commit",
+      worktree: prepared.path,
+      branch: null,
+      commit: prepared.commit,
+      created: prepared.disposition === "created",
+    },
   };
 }
 
@@ -103,7 +259,6 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
 
   let request: NormalizedDispatchRequest;
 
-  // 1-3. If matching request_id exists, resolve identity before applying admission rules or dynamic defaults.
   if (replay) {
     const idVersion = replay.request_identity_version;
     if (idVersion === 2) {
@@ -167,10 +322,8 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     }
   }
 
-  // 4. For an unmatched ID, validate and normalize using the strict new-request contract.
   request = parseDispatchRequest(requestInput);
 
-  // 5. Only for a genuinely new request, check run admission and evaluate dynamic defaults/domain rules.
   if (active) {
     throw new Error(
       `Cannot dispatch task: Active dispatch '${active.dispatch_id}' already has launch authorization. Verify the original execution and submit its completion report with 'complete'.`,
@@ -186,8 +339,7 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
 
   const context = state.context ?? {};
   const config = state.config_snapshot ?? {};
-  const { workingDirectory, resolvedBranch, resolvedCommit } =
-    resolveDispatchEnvironment(request, context, config);
+
   for (const item of request.predecessor_receipts) {
     if (typeof item !== "string" || !item.trim()) {
       throw new Error("Predecessor receipt path must be a non-empty string.");
@@ -229,7 +381,11 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
       receipt_template: request.receipt_template,
       attempt_intent: request.attempt_intent,
       rework_issue: request.rework_issue,
-      originating_stage: request.parameters?.originating_stage as string | undefined,
+      originating_stage: request.parameters?.originating_stage as
+        | string
+        | undefined,
+      branch: request.branch,
+      commit: request.commit,
     },
     environmentDefaults: {
       delivery_target:
@@ -247,6 +403,14 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
         (context.worktree_container as string | undefined),
     },
     completedStages: state.completed_stages ?? [],
+    preparedWorkspaces: state.prepared_workspaces ?? [],
+    context: {
+      branch: (context.branch as string | null | undefined) ?? undefined,
+      commit: (context.commit as string | null | undefined) ?? undefined,
+      worktree:
+        (context.worktree as string | undefined) ??
+        (context.working_directory as string | undefined),
+    },
   });
   const task = evaluation.task;
 
@@ -268,6 +432,19 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     (state.config_snapshot?.base_branch as string | undefined) ||
     (state.context?.base_branch as string | undefined) ||
     "main";
+  const baseRemote =
+    (state.config_snapshot?.base_remote as string | undefined) ||
+    (state.context?.base_remote as string | undefined) ||
+    "origin";
+  const pushRemote =
+    (state.config_snapshot?.push_remote as string | undefined) ||
+    (state.context?.push_remote as string | undefined);
+  const worktreeContainer =
+    (state.config_snapshot?.worktree_container as string | undefined) ||
+    (state.context?.worktree_container as string | undefined);
+  const worktreeContainerResolved = state.config_snapshot
+    ?.worktree_container_resolved as string | undefined;
+
   const primaryCheckoutRaw =
     (state.config_snapshot?.repo_checkout as string | undefined) ||
     (state.context?.repo_checkout as string | undefined) ||
@@ -275,6 +452,37 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
   const primaryCheckout = primaryCheckoutRaw?.trim()
     ? path.resolve(primaryCheckoutRaw.trim())
     : undefined;
+
+  let workingDirectory: string;
+  let resolvedBranch: string | null;
+  let resolvedCommit: string | null;
+  let preparedRecord: PreparedWorkspaceRecord | undefined;
+
+  if (!request.workdir && primaryCheckout && isGitCheckoutDir(primaryCheckout)) {
+    const materialized = materializeEnvironmentIntent({
+      intent: task.environmentIntent,
+      step,
+      stage: task.stage,
+      issueId: String(task.issueId),
+      repoCheckout: primaryCheckout,
+      repository,
+      baseBranch,
+      baseRemote,
+      pushRemote,
+      worktreeContainer,
+      worktreeContainerResolved,
+      preparedWorkspaces: state.prepared_workspaces ?? [],
+    });
+    workingDirectory = materialized.workingDirectory;
+    resolvedBranch = materialized.resolvedBranch;
+    resolvedCommit = materialized.resolvedCommit;
+    preparedRecord = materialized.preparedRecord;
+  } else {
+    const env = resolveDispatchEnvironment(request, context, config);
+    workingDirectory = env.workingDirectory;
+    resolvedBranch = env.resolvedBranch;
+    resolvedCommit = env.resolvedCommit;
+  }
 
   const envelope = createEnvelope({
     schema_version: "1.0",
@@ -320,6 +528,14 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
   const nextState: RuntimeState = {
     ...state,
     ...applyNextDeliveryState(state, evaluation.nextDeliveryState),
+    ...(preparedRecord
+      ? {
+          prepared_workspaces: [
+            ...(state.prepared_workspaces ?? []),
+            preparedRecord,
+          ],
+        }
+      : {}),
     current_stage: task.stage,
     stage_status: "in_progress",
     next_step_index: step + 1,

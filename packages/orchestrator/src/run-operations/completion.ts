@@ -1,12 +1,22 @@
 /**
  * Completion lifecycle operation.
  */
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  collectDiffSummary,
+  isValidCommitSha,
+} from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
-import { missingWorkEvidence, resolveCanonicalStage } from "../workflow-policy/index.js";
-import { compareCompleteReports } from "./requests.js";
-import { parseReportInput, ProtocolError } from "../protocol/index.js";
+import {
+  evaluateWorkEvidence,
+  missingFinalizationEvidence,
+  resolveCanonicalStage,
+} from "../workflow-policy/index.js";
+import { compareCompleteReports, parseResolveOptions } from "./requests.js";
+import { parseReportInput, ProtocolError, isNonEmptyString } from "../protocol/index.js";
+import { resolveDecision } from "./resolve.js";
 import type {
   CompactReport,
   CompletedDispatch,
@@ -18,16 +28,95 @@ interface IncompleteWork {
   action: "continue_same_dispatch";
   dispatch_id: string;
   missing_evidence: string[];
+  diagnostics?: string[];
   execution_status?: never;
 }
 
-export function completeDispatch(o: CompleteOptions): CompletedDispatch | IncompleteWork {
+function resolveWorkingDirectoryForDispatch(
+  state: RuntimeState,
+  envelopePath?: string,
+  stepIndex?: number,
+): string | undefined {
+  if (envelopePath && fs.existsSync(envelopePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(envelopePath, "utf8")) as {
+        environment?: { working_directory?: string };
+      };
+      if (isNonEmptyString(parsed.environment?.working_directory)) {
+        return path.resolve(parsed.environment.working_directory);
+      }
+    } catch {
+      // Fall through to prepared_workspaces / config_snapshot.
+    }
+  }
+  if (stepIndex !== undefined) {
+    const prep = state.prepared_workspaces?.findLast(
+      (p) => p.step_index === stepIndex,
+    );
+    if (prep?.worktree) return path.resolve(prep.worktree);
+  }
+  const repoCheckout = state.config_snapshot?.repo_checkout;
+  return isNonEmptyString(repoCheckout) ? path.resolve(repoCheckout) : undefined;
+}
+
+function tryCollectObservedChangedPaths(
+  state: RuntimeState,
+  workingDirectory: string | undefined,
+  headCommit: string,
+): string[] | undefined {
+  if (!workingDirectory || !fs.existsSync(workingDirectory)) return undefined;
+  const inside = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
+    cwd: workingDirectory,
+    encoding: "utf8",
+  });
+  if (inside.status !== 0 || inside.stdout.trim() !== "true") {
+    return undefined;
+  }
+
+  const baseRemote =
+    (state.config_snapshot?.base_remote as string | undefined) ||
+    (state.context?.base_remote as string | undefined) ||
+    "origin";
+  const baseBranch =
+    (state.config_snapshot?.base_branch as string | undefined) ||
+    (state.context?.base_branch as string | undefined) ||
+    "main";
+  const candidateRefs = [`${baseRemote}/${baseBranch}`, baseBranch];
+  const baseRef = candidateRefs.find((ref) => {
+    const check = spawnSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
+      cwd: workingDirectory,
+      encoding: "utf8",
+    });
+    return check.status === 0;
+  });
+  if (!baseRef) return undefined;
+
+  try {
+    const summary = collectDiffSummary(workingDirectory, baseRef, headCommit);
+    return summary.changedPaths;
+  } catch {
+    return undefined;
+  }
+}
+
+export function completeDispatch(
+  o: CompleteOptions,
+): CompletedDispatch | IncompleteWork {
   const explicitId = o.dispatch_id?.trim();
   if (o.dispatch_id !== undefined && !explicitId) {
     throw new Error("--dispatch-id must be a non-empty string when provided");
   }
 
   const root = path.resolve(o.receipt_root);
+  if (o.inline_resolve !== undefined) {
+    const rest: Record<string, unknown> = { ...o.inline_resolve };
+    delete rest.hooks;
+    parseResolveOptions({
+      receipt_root: root,
+      ...rest,
+    });
+  }
+
   const state = loadRun<RuntimeState>(root);
   if (state.schema_version === "1.0") {
     throw new Error(
@@ -45,8 +134,6 @@ export function completeDispatch(o: CompleteOptions): CompletedDispatch | Incomp
   const active = state.active_dispatch;
   const history = state.completed_stages ?? [];
 
-  // Correctable defects of the *current* dispatch are recorded against it; input that
-  // cannot be correlated to the active dispatch is rejected without touching state.
   const reject = (errorType: string, message: string): never => {
     if (dispatchId && active?.dispatch_id === dispatchId) {
       const now = new Date().toISOString();
@@ -103,10 +190,18 @@ export function completeDispatch(o: CompleteOptions): CompletedDispatch | Incomp
     dispatchId = match.dispatch_id;
   }
 
-  // Historical completion replay must work even when a later dispatch is active.
   const settled = history.findLast((entry) => entry.dispatch_id === dispatchId);
   if (settled) {
-    if (compareCompleteReports(settled, report)) return settled;
+    if (compareCompleteReports(settled, report)) {
+      if (o.inline_resolve) {
+        const decision_record = resolveDecision({
+          receipt_root: root,
+          ...o.inline_resolve,
+        });
+        return { ...settled, decision_record };
+      }
+      return settled;
+    }
     throw new Error(
       `Conflicting report for already settled dispatch '${settled.dispatch_id}': execution_status, result, receipt_path, or summary differs. The recorded completion is unchanged.`,
     );
@@ -138,9 +233,14 @@ export function completeDispatch(o: CompleteOptions): CompletedDispatch | Incomp
   }
 
   const stage = resolveCanonicalStage(state.workflow_snapshot, active.task_name);
-  const missing = missingWorkEvidence(stage, report);
+  const { missing, diagnostics } = evaluateWorkEvidence(stage, report);
   if (missing.length) {
-    return { action: "continue_same_dispatch", dispatch_id: dispatchId, missing_evidence: missing };
+    return {
+      action: "continue_same_dispatch",
+      dispatch_id: dispatchId,
+      missing_evidence: missing,
+      ...(diagnostics.length > 0 ? { diagnostics } : {}),
+    };
   }
 
   if (!fs.existsSync(assignedReceipt)) {
@@ -154,6 +254,39 @@ export function completeDispatch(o: CompleteOptions): CompletedDispatch | Incomp
     return reject(
       "receipt_empty",
       `Receipt file at ${assignedReceipt} is empty (0 bytes).`,
+    );
+  }
+
+  const missingFinalization = missingFinalizationEvidence({
+    workflow: state.workflow_snapshot,
+    stage,
+    deliveryState: { rootIssueId: state.root_issue_id, sequence: state.delivery_sequence },
+    history,
+    issueId: String(active.issue_id ?? state.root_issue_id),
+    assignedScope: (active.request?.scope ?? stage.scope)?.trim(),
+    report,
+  });
+  if (missingFinalization.length > 0) {
+    return { action: "continue_same_dispatch", dispatch_id: dispatchId, missing_evidence: missingFinalization };
+  }
+
+  let observedChangedPaths: string[] | undefined;
+  if (
+    (stage.logical_task === "issue_work" ||
+      stage.logical_task === "pipeline_refactor_execute") &&
+    report.execution_status === "succeeded" &&
+    isNonEmptyString(report.result.commit) &&
+    isValidCommitSha(report.result.commit)
+  ) {
+    const workdir = resolveWorkingDirectoryForDispatch(
+      state,
+      active.envelope_path,
+      active.step_index,
+    );
+    observedChangedPaths = tryCollectObservedChangedPaths(
+      state,
+      workdir,
+      String(report.result.commit).trim(),
     );
   }
 
@@ -176,6 +309,9 @@ export function completeDispatch(o: CompleteOptions): CompletedDispatch | Incomp
     ...(active.request_identity_version !== undefined
       ? { request_identity_version: active.request_identity_version }
       : {}),
+    ...(observedChangedPaths !== undefined
+      ? { observed_changed_paths: observedChangedPaths }
+      : {}),
     envelope_path: active.envelope_path,
   };
 
@@ -188,7 +324,6 @@ export function completeDispatch(o: CompleteOptions): CompletedDispatch | Incomp
     ...state,
     completed_stages: [...history, entry],
     active_dispatch: null,
-    // Only the corrected dispatch's own protocol error is cleared.
     protocol_error:
       state.protocol_error &&
       state.protocol_error.dispatch_id &&
@@ -203,6 +338,14 @@ export function completeDispatch(o: CompleteOptions): CompletedDispatch | Incomp
     expected_previous_state: expectedPreviousState,
     target_state: nextState,
   });
+
+  if (o.inline_resolve) {
+    const decision_record = resolveDecision({
+      receipt_root: root,
+      ...o.inline_resolve,
+    });
+    return { ...entry, decision_record };
+  }
 
   return entry;
 }

@@ -1,23 +1,12 @@
 {
   "name": "default",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "initial_stage": "stage_1_plan",
   "completion_policy": "issue_delivery",
   "target": "End-to-end issue delivery lifecycle",
-  "description": "Default issue delivery workflow coordinating workspace preparation, planning, implementation with self-review, landing, verification, refactoring, research recording, finalization, and cleanup.\n",
+  "description": "Default issue delivery workflow coordinating planning, implementation with self-review, landing, pipeline refactoring, integrated verification, and research recording over kernel-managed environment preparation and checkpointed closure/cleanup.\n",
+  "delivery_complete_stage": "stage_4_refactor_audit",
   "stages": [
-    {
-      "id": "workspace_prepare",
-      "logical_task": "workspace_prepare",
-      "name": "Workspace Lifecycle Preparation",
-      "auxiliary": true,
-      "provider": {
-        "type": "skill",
-        "target": "pc-workspace",
-        "args": []
-      },
-      "description": "Prepare and validate the Git execution directory (persistent checkout, isolated feature worktree, or pinned detached worktree) required for the target logical stage.\n"
-    },
     {
       "id": "stage_1_plan",
       "logical_task": "issue_plan",
@@ -49,23 +38,12 @@
         "target": "pc-pr-land",
         "args": []
       },
-      "description": "Review, verify pre-merge checks, and land (merge) implementation changes into base branch.\n"
-    },
-    {
-      "id": "stage_3_verify",
-      "logical_task": "issue_verify",
-      "name": "Stage 3 — Integrated Acceptance Verification",
-      "provider": {
-        "type": "skill",
-        "target": "pc-issue-verify",
-        "args": []
-      },
-      "description": "Verify every original parent requirement and acceptance threshold against the integrated HEAD and combined delivery artifacts.\n"
+      "description": "Push branch, open/update PR, enforce PR hygiene, verify pre-merge checks, and land (merge) implementation changes into base branch.\n"
     },
     {
       "id": "stage_4_refactor_audit",
       "logical_task": "pipeline_refactor_audit",
-      "name": "Stage 4.1 — Pipeline Refactoring Audit & Plan",
+      "name": "Stage 3.1 — Pipeline Refactoring Audit & Plan",
       "provider": {
         "type": "skill",
         "target": "pc-pipeline-refactor",
@@ -78,7 +56,7 @@
     {
       "id": "stage_4_refactor_execute",
       "logical_task": "pipeline_refactor_execute",
-      "name": "Stage 4.2 — Pipeline Refactoring Execution",
+      "name": "Stage 3.2 — Pipeline Refactoring Execution",
       "provider": {
         "type": "skill",
         "target": "pc-pipeline-refactor",
@@ -91,13 +69,24 @@
     {
       "id": "stage_5_redeliver",
       "logical_task": "pipeline_refactor_redeliver",
-      "name": "Stage 5 — Re-delivery of Pipeline Changes",
+      "name": "Stage 4 — Re-delivery of Pipeline Changes",
       "provider": {
         "type": "skill",
         "target": "pc-pr-land",
         "args": []
       },
       "description": "Deliver and merge refactored pipeline files.\n"
+    },
+    {
+      "id": "stage_3_verify",
+      "logical_task": "issue_verify",
+      "name": "Stage 5 — Integrated Acceptance Verification",
+      "provider": {
+        "type": "skill",
+        "target": "pc-issue-verify",
+        "args": []
+      },
+      "description": "Verify every original parent requirement and acceptance threshold against the final integrated HEAD after pipeline audit and any approved refactor delivery, using all delivery artifacts.\n"
     },
     {
       "id": "stage_6_research_record",
@@ -109,31 +98,6 @@
         "args": []
       },
       "description": "Record final research state, artifact locations, and reproduction entry points.\n"
-    },
-    {
-      "id": "issue_finalize",
-      "logical_task": "issue_finalize",
-      "name": "Issue Closure and Scope Reconciliation",
-      "provider": {
-        "type": "skill",
-        "target": "pc-issue-verify",
-        "args": []
-      },
-      "description": "Execute acceptance-backed closure and inventory reconciliation across root and descendants.\n"
-    },
-    {
-      "id": "workspace_cleanup",
-      "logical_task": "workspace_cleanup",
-      "name": "Workspace Lifecycle Cleanup",
-      "auxiliary": true,
-      "provider": {
-        "type": "skill",
-        "target": "pc-workspace",
-        "args": [
-          "--cleanup"
-        ]
-      },
-      "description": "Remove eligible worktrees and merged task branches belonging to root issue tree.\n"
     },
     {
       "id": "scope_replan",

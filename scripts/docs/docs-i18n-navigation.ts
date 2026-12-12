@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import type { Nodes, Root } from 'mdast';
 import { markdown } from './docs-i18n.js';
+import { localDestination, type DocsFiles } from './docs-i18n-files.js';
 
 function visit(node: Nodes, fn: (node: Nodes) => void) {
   fn(node);
@@ -66,8 +66,13 @@ function fragments(text: string) {
 }
 
 /** Validate language switches and corresponding offline navigation before freshness confirmation. */
-export function validateNavigation(enPath: string, en: string, zh: string, active: Set<string>) {
-  const root = realpathSync(process.cwd());
+export function validateNavigation(
+  enPath: string,
+  en: string,
+  zh: string,
+  active: Set<string>,
+  files: DocsFiles,
+) {
   const zhPath = enPath.replace(/\.md$/, '.zh.md');
   const trees = [markdown(en), markdown(zh)];
   const paths = [enPath, zhPath];
@@ -97,29 +102,31 @@ export function validateNavigation(enPath: string, en: string, zh: string, activ
     } catch {
       throw new Error(`${source}: invalid encoded link ${url}`);
     }
-    if (!existsSync(target)) throw new Error(`${source}: missing local destination ${url}`);
-    const inside = relative(root, realpathSync(target));
-    if (inside.startsWith('..') || inside.startsWith('/'))
-      throw new Error(`${source}: local destination leaves repository ${url}`);
     const rel = relative(process.cwd(), target);
+    let targetEntry;
+    try {
+      targetEntry = localDestination(rel, files);
+    } catch (error) {
+      throw new Error(`${source}: ${(error as Error).message} ${url}`, { cause: error });
+    }
     const canonical = rel.replace(/\.zh\.md$/, '.md');
     const paired = active.has(canonical);
     if (paired && source.endsWith('.zh.md') !== rel.endsWith('.zh.md'))
       throw new Error(`${source}: wrong-language destination ${url}`);
-    if (fragment && statSync(target).isFile() && target.endsWith('.md')) {
+    if (fragment && targetEntry.isFile && target.endsWith('.md')) {
       if (paired) {
         const counterpart = canonical.replace(/\.md$/, '.zh.md');
         for (const file of [canonical, counterpart]) {
-          if (!existsSync(file)) throw new Error(`missing paired destination ${file}`);
-          if (!explicitAnchors(readFileSync(file, 'utf8')).has(fragment))
+          if (!files.entry(file)?.isFile) throw new Error(`missing paired destination ${file}`);
+          if (!explicitAnchors(files.read(file)).has(fragment))
             throw new Error(`${source}: missing shared explicit anchor ${fragment} in ${file}`);
         }
         if (
-          anchorSection(readFileSync(canonical, 'utf8'), fragment) !==
-          anchorSection(readFileSync(counterpart, 'utf8'), fragment)
+          anchorSection(files.read(canonical), fragment) !==
+          anchorSection(files.read(counterpart), fragment)
         )
           throw new Error(`${source}: shared anchor ${fragment} points to different sections`);
-      } else if (!fragments(readFileSync(target, 'utf8')).has(fragment))
+      } else if (!fragments(files.read(rel)).has(fragment))
         throw new Error(`${source}: missing anchor ${fragment} in ${url}`);
     }
     return {

@@ -93,11 +93,11 @@ if __name__ == "__main__":
       '--root-issue', '12',
     ]);
     const prepRes = runDispatchTaskCli(testEnv.dir, {
-      stage: 'workspace_prepare',
-      objective: 'Prepare workspace tree',
+      stage: 'stage_1_plan',
+      objective: 'Plan workspace tree',
       provider: {
         type: 'skill',
-        target: 'pc-workspace',
+        target: 'pc-issue-plan',
       },
       workdir: testEnv.dir,
     });

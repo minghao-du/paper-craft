@@ -4,9 +4,9 @@
 
 Development principles for paper-craft.
 
-## Agents Execute, Humans Steer
+## Minimize Human-in-the-Loop
 
-Automate execution up to the point where judgment is required. Autonomous workers handle implementation, testing, and quality gates independently. Humans choose the direction of work and resolve genuine ambiguities (design questions, fuzzy requirements, architectural trade-offs).
+Keep human involvement as small as possible; agents complete tasks autonomously by default. For reversible decisions, choose the most reasonable option, record the assumption and rationale in the receipt, and continue. When a human is genuinely needed, finish everything that can proceed first, then batch the questions into one Decision Board, each with a recommended answer.
 
 ## Skills Are the Product
 

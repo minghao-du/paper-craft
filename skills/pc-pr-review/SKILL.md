@@ -1,12 +1,12 @@
 ---
 name: pc-pr-review
-description: Run comprehensive pre-merge quality checklist for current branch's PR
+description: Run comprehensive pre-merge quality checklist for standalone, external, or unreviewed pull requests
 allowed-tools: Bash, Read, Edit, Write, Glob, Grep, Task
 ---
 
 # /pc-pr-review
 
-Authoritative instructions for conducting a comprehensive quality review before merging a pull request.
+Authoritative instructions for conducting a comprehensive pre-merge quality review on standalone, external, or manually prepared pull requests (branches prepared via orchestrated `pc-issue-work` or `pc-pipeline-refactor` already carry completed self-review and quality gates and are gated at landing via `pr-evidence` `land --enforce-hygiene`).
 This skill can be invoked directly by a human or agent with an ordinary task prompt or parameters.
 This skill strictly reviews the specified revision, returns structured conclusions and evidence, and does not modify source code, execute automatic rebase/push operations, or schedule next steps.
 
@@ -80,21 +80,19 @@ gh pr view "<prNumber>" --repo "<repository>" --json title,body
 First check for custom project guidelines:
 1. Look for `PRE-MERGE-CHECKLIST.md` in the repo root.
 2. If not found, inspect `AGENTS.md` or `CLAUDE.md` for a "Pre-PR Quality Checklist" or "Pre-Merge Checklist" section.
-3. If a project-specific checklist is present, incorporate its requirements into the checks.
+3. If a project-specific checklist is present, apply its PR-specific requirements.
 
-Detect applicable project types to determine appropriate review modes:
+Use the following project indicators to select code/domain reviewers:
 
 | Indicator | Project Type | Reviewers / Skills |
 |-----------|--------------|-------------------|
-| `workflow/*.smk` or `Snakefile` | Snakemake pipeline | `pc-pipeline-snakemake` |
+| `workflow/**/*.smk` or `Snakefile` | Snakemake pipeline | `pc-pipeline-snakemake` |
 | `*.py` files in `src/` or root | Python project | `pc-review-clean-code` + `pc-review-code-reuse` |
 | `package.json` | Node.js / TypeScript | `pc-review-clean-code` + `pc-review-code-reuse` |
 | `build.zig` or `*.zig` | Zig project | `pc-review-zig` |
 | `go.mod` | Go project | `pc-review-clean-code` + `pc-review-code-reuse` |
 
-When both apply, run them in parallel:
-- **Clean code reviewer:** Audits the diff against clean-code principles (naming, single responsibility, function length, DRY within hunks).
-- **Code reuse reviewer:** Surveys the surrounding codebase first to audit for missed reuse of existing helpers, constants, patterns, and conventions.
+When both code audits apply, run them in parallel.
 
 ### Step 4: Check for large files and transient cruft in diff
 
@@ -104,41 +102,18 @@ Scan changed files for artifacts that should never be committed:
   `<commit>:<path>` as a single argument to `git cat-file -s` and flag sizes above 102400 bytes.
   Flag any detected cruft or oversized files as blocking issues.
 
-### Step 5: Run automated quality checks
+### Step 5: Quality checks
 
-Before running any check, inspect `.paper-craft/compute.md` (if present) and honor its execution boundary:
-- When `.paper-craft/compute.md` restricts local execution to static checks/linting (disallowing local tests or business code), execute **only** static/lint/format checks locally and verify automated test execution from the implementation receipt or remote compute evidence rather than invoking `pytest` / test suites locally.
+Run the project-configured type, lint, format, and test checks using the project toolchain and checklist commands. Honor `.paper-craft/compute.md` execution boundaries and use remote results for checks required there. Verify successful completion, compliance with the project's mock policy, and individual test runtimes under 120 seconds.
 
-Resolve check tools strictly from the project's declared configuration (`pyproject.toml`, `package.json`, `PRE-MERGE-CHECKLIST.md`, or `AGENTS.md`) and project-local environment (`.venv/bin/<tool>`, `uv run`, `node_modules/.bin/<tool>`). When a project-specific checklist from Step 3 specifies exact check commands, run those commands; skip any tool absent from both project configuration and project-local environment and record it as not configured.
+### Step 6: Test assertions
 
-| Tool Indicator | Check Commands |
-|----------------|----------------|
-| `package.json` (TypeScript/JS) | `npm run typecheck && npm run lint && npm test` (omit `npm test` locally if `.paper-craft/compute.md` forbids local tests) |
-| `pyproject.toml` with declared `ruff` or `.venv/bin/ruff` | Verify project-local tool (`test -f .venv/bin/ruff` or `uv run ruff --version`); run `.venv/bin/ruff check .` (plus `.venv/bin/pytest` only when `.paper-craft/compute.md` allows local tests), else run project-declared linters/tests |
-| `pixi.toml` | `pixi run check` or `pixi run test` |
-| `Makefile` with `check` | `make check` |
-| `build.zig` | `zig build test && zig fmt --check src/ tests/` |
-| `go.mod` | `go test ./... && go vet ./...` |
-| `Snakefile` | Run main entry via project env (e.g. `.venv/bin/snakemake --lint -s workflow/Snakefile`), applying any project baseline exclusions from Step 3 |
-
-- **Remote CI**: For landing, use the shared helper to verify live GitHub requirements. Local workflow files do not establish which checks are required.
-
-Verify all applicable automated checks exit 0 without errors.
-
-### Step 6: Test quality audit
-
-Audit the test changes for substantive verification:
-1. **No placeholder tests:** Ensure tests have real assertions, not just empty bodies or `pass`.
-2. **No forbidden mocks:** Adhere to project guidelines regarding real vs mocked dependencies.
-3. **No trivial assertions:** Check for `assert True`, `expect(true).toBe(true)`, or meaningless tautologies.
-4. **No swallowed exceptions:** Verify test code does not catch and silently discard unexpected errors.
-5. **Test budget:** Verify that individual test execution stays well within the project budget (under 120 seconds).
+Inspect changed tests for empty or placeholder bodies, trivial assertions, and silently swallowed exceptions.
 
 ### Step 7: Conditional domain reviews
 
 - **Scientific Conclusion Skeptic (conditional):**
-  If the PR claims benchmark improvements, accuracy figures, or algorithmic comparisons:
-  Follow `pc-skeptic` to audit methodology, data splits, fair comparisons, and plausible effect sizes.
+  Run `pc-skeptic` on benchmark, accuracy, or comparison claims in the PR.
 - **Rendered Notebook Cold Read (conditional):**
   If the PR adds or updates committed `.html` notebook renders:
   Perform a cold read to ensure the stated question and answer are immediately clear from the first screen.
@@ -164,10 +139,8 @@ Compile findings into a structured report:
 - [x] PR Title: descriptive and under 70 characters
 - [x] PR Body: squashed summary (no commit logs or chronological round noise)
 - [x] No transient cruft or oversized binaries
-- [x] Automated static checks (lint, typecheck) passed
-- [x] Automated test suite passed within budget
-- [x] Test audit: no placeholder tests, trivial assertions, or forbidden mocks
-- [x] Clean-code & code-reuse reviews completed
+- [x] Changed tests contain meaningful assertions and surface unexpected errors
+- [ ] Quality checks and applicable code audits: `<results>`
 - [ ] Domain-specific audits: `<result or skipped>`
 
 ### Findings & Action Items
@@ -180,10 +153,9 @@ Compile findings into a structured report:
 1. **Pass (`pass`):**
    - All acceptance criteria are satisfied.
    - Worktree is clean and PR metadata (title and squashed body) meets standards.
-   - Zero blocking defects in clean-code and code-reuse audits.
-   - All automated checks (typecheck, lint, tests) pass.
+   - All applicable reviews are free of blocking defects.
    - Zero transient cruft or unauthorized large files.
-   - High test quality with real assertions and execution within budget.
+   - Changed tests pass the Step 6 audit and Step 5 quality checks pass.
 2. **Rework (`rework`):**
    - Actionable defects, test failures, linter/typecheck errors, PR body commit noise, or architectural violations requiring code changes.
    - Detail the defect list and reproduction steps in `findings`.

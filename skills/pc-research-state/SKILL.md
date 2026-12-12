@@ -15,8 +15,8 @@ This skill can be invoked directly by a human or agent with an update brief.
 
 Follow [the environment contract](../pc-workspace/references/environment.md) in the prepared
 working directory supplied by the caller. For manual use, select an existing checkout or prepare
-one with [pc-workspace](../pc-workspace/SKILL.md) before starting. Resolve the shared research
-entry independently of that checkout and write to its fixed home.
+one with [pc-workspace](../pc-workspace/SKILL.md) before starting. In orchestrated runs (`stage_6_research_record`), the lifecycle kernel dispatches this skill on `primary_checkout` with scoped receipts when `research_state_impact === "required"`. Resolve the shared research
+entry independently of any disposable checkout and write to its fixed home.
 
 ## Task Inputs
 

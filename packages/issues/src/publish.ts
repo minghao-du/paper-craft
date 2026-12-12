@@ -76,7 +76,14 @@ export function publishIssue(github: GitHubIssues, request: Request) {
   const supplied = isAbsolute(request.draft) ? resolve(request.draft) : resolve(worktree, request.draft);
   const draft = join(realpathSync(dirname(supplied)), basename(supplied));
   const draftPath = relative(worktree, draft);
-  if (!draftPath || draftPath.split(sep)[0] === '_ignore') {
+  if (draft.split(sep).includes('_ignore') && !supplied.split(sep).includes('_ignore')) {
+    throw new Error('Use the explicit path for a draft in the user-private directory');
+  }
+  const issueDir = join(worktree, '.paper-craft', 'issues');
+  const archiveDir = join(issueDir, 'archive');
+  const ledger = join(issueDir, '.issue-file');
+  if (!draftPath || [archiveDir, ledger].some((directory) =>
+    draft === directory || draft.startsWith(directory + sep))) {
     throw new Error('Draft must be outside the assigned checkout archive');
   }
   if (request.mode === 'update') {
@@ -100,10 +107,8 @@ export function publishIssue(github: GitHubIssues, request: Request) {
     return { status: 'updated', ...ref, url: updated.url, draft };
   }
 
-  const archive = join(worktree, '_ignore', basename(draft));
-  const archiveDir = dirname(archive);
-  const ledger = join(archiveDir, '.issue-file');
-  for (const directory of [archiveDir, ledger]) {
+  const archive = join(archiveDir, basename(draft));
+  for (const directory of [dirname(issueDir), issueDir, archiveDir, ledger]) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (realpathSync(directory) !== directory) throw new Error('Archive directory must not be a symbolic link: ' + directory);
   }

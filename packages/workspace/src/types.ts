@@ -11,7 +11,7 @@
 export type PrepareTarget =
   | { kind: 'issue'; issue: number; branch?: string; path?: string; expectedHead?: string }
   | { kind: 'branch'; branch: string; path: string; expectedHead?: string }
-  | { kind: 'detached'; commit: string; path: string };
+  | { kind: 'detached'; commit?: string; path: string };
 
 export interface WorkspaceOverrides {
   deliveryTarget?: string;
@@ -71,7 +71,7 @@ export type PreparedWorkspaceResult = {
 
 export interface PrDeliveryEvidence {
   number: number;
-  state: 'MERGED' | 'OPEN' | 'CLOSED' | string;
+  state: string;
   merged?: boolean;
   headRepository?: string;
   headBranch?: string;
@@ -86,6 +86,18 @@ export interface OwnershipEvidence {
   issue?: string | number;
   issueId?: string | number;
   source?: string;
+  pushedRepository?: string;
+}
+
+export interface VenvConfirmation {
+  destination: string;
+  fingerprint: string;
+  source: string;
+}
+
+export interface VerifiedMergeEvidence {
+  mergedCommit: string;
+  headRepository?: string;
 }
 
 export interface TaskBranchCleanupCandidate {
@@ -98,9 +110,12 @@ export interface TaskBranchCleanupCandidate {
   baseRemote?: string;
   pushRemote?: string;
   pr?: number | string | PrDeliveryEvidence;
+  verifiedMerge?: VerifiedMergeEvidence;
+  noChangeBase?: string;
   created?: boolean;
   ownershipEvidence?: OwnershipEvidence;
   consumersFinished?: boolean;
+  venvConfirmation?: VenvConfirmation;
 }
 
 export interface DetachedCleanupCandidate {
@@ -113,6 +128,7 @@ export interface DetachedCleanupCandidate {
   pushRemote?: string;
   ownershipEvidence?: OwnershipEvidence;
   consumersFinished?: boolean;
+  venvConfirmation?: VenvConfirmation;
   verificationCompleted?: boolean;
 }
 
@@ -124,11 +140,41 @@ export interface ResourceDisposition {
   reason?: string;
 }
 
+export interface CleanupPreservation {
+  destination: string;
+  count: number;
+}
+
 export interface CandidateCleanupResult {
   candidate: CleanupCandidate;
+  preservation?: CleanupPreservation;
   worktree?: ResourceDisposition;
   localBranch?: ResourceDisposition;
   remoteBranch?: ResourceDisposition;
+}
+
+export interface PrimarySyncOutcome {
+  status: 'synced' | 'skipped';
+  reason?: string;
+}
+
+export interface ReconcilePrimaryRequest {
+  workingDirectory: string;
+  expectedRepository?: string;
+  baseRemote?: string;
+  baseBranch?: string;
+  minIntegratedCommit?: string;
+  configPath?: string;
+}
+
+export interface ReconcilePrimaryResult {
+  workingDirectory: string;
+  repository: string;
+  baseRemote: string | null;
+  baseBranch: string;
+  branch: string | null;
+  commit: string;
+  sync: PrimarySyncOutcome;
 }
 
 export interface CleanupRequest {
@@ -137,17 +183,29 @@ export interface CleanupRequest {
   candidates: CleanupCandidate[];
   unresolved?: string[];
   protectedPaths: string[];
+  reconcilePrimary?: {
+    expectedRepository?: string;
+    baseRemote?: string;
+    baseBranch?: string;
+    targetCommit?: string;
+  };
 }
 
 export interface CleanupResult {
   outcome: 'cleaned' | 'incomplete';
   candidates: CandidateCleanupResult[];
   unresolved: string[];
+  primaryCheckout?: PrimarySyncOutcome & {
+    branch: string | null;
+    commit: string;
+    targetCommit?: string;
+  };
 }
 
 // External 4-list contract compatible with Orchestrator/Workflow
 export interface ExternalCleanupReport {
   outcome: 'cleaned' | 'incomplete';
+  preservation?: CleanupPreservation;
   /** Worktree paths removed during cleanup or verified to be already absent. */
   removed_paths: string[];
   retained_paths: Array<{ path: string; reason: string }>;
@@ -158,6 +216,13 @@ export interface ExternalCleanupReport {
     already_absent?: boolean;
   }>;
   retained_branches: Array<{ branch: string | null; reason: string }>;
+  primary_checkout?: {
+    status: 'synced' | 'skipped';
+    branch: string | null;
+    commit: string;
+    target_commit?: string;
+    reason?: string;
+  };
 }
 
 // ============================================================================

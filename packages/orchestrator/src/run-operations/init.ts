@@ -140,15 +140,15 @@ function assertRestoreMatchesExisting(
     );
   }
 
-  const savedRepo =
-    existing.config_snapshot?.repo_checkout ??
-    (existing.context?.repo_checkout as string | undefined);
+  const rawSavedRepo =
+    existing.config_snapshot?.repo_checkout ?? existing.context?.repo_checkout;
+  const savedRepo = typeof rawSavedRepo === "string" ? rawSavedRepo : undefined;
   const explicitRepoDir =
     o.repo_dir !== undefined && String(o.repo_dir).trim() !== ""
       ? String(o.repo_dir)
       : undefined;
   const repoToCheck = explicitRepoDir ?? resolvedRepoCheckout;
-  if (repoToCheck && savedRepo && !sameRepository(repoToCheck, String(savedRepo))) {
+  if (repoToCheck && savedRepo && !sameRepository(repoToCheck, savedRepo)) {
     throw new Error(
       "Run identity conflict: existing state belongs to another issue, workflow, or repository. Use a new receipt root for a separate run.",
     );
@@ -159,7 +159,7 @@ function assertRestoreMatchesExisting(
       ? String(o.workflow)
       : undefined;
   if (explicitWorkflow) {
-    const savedBase = savedRepo ? path.resolve(String(savedRepo)) : undefined;
+    const savedBase = savedRepo ? path.resolve(savedRepo) : undefined;
     const savedLocator =
       normalizeWorkflowLocator(existing.workflow_locator, savedBase) ??
       normalizeWorkflowLocator(existing.config_snapshot?.workflow, savedBase);
@@ -185,7 +185,7 @@ function assertRestoreMatchesExisting(
     const saved = getSavedCreateOptionValue(existing, key);
     if (saved !== undefined && incoming !== saved) {
       throw new Error(
-        `Cannot override '${key}' when resuming an existing run (saved '${String(saved)}', received '${String(incoming)}'). Start a new receipt root to change run configuration.`,
+        `Cannot override '${key}' when resuming an existing run (saved '${JSON.stringify(saved)}', received '${JSON.stringify(incoming)}'). Start a new receipt root to change run configuration.`,
       );
     }
   }

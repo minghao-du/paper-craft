@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { readFileSync, statSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ghAt, GitHubIssues, issueNumber, readRef, repositoryName } from './github.js';
 import { PartialIssuePublication, publishIssue } from './publish.js';
@@ -17,8 +18,9 @@ const usage = [
   '  reopen --issue <number>',
 ].join('\n');
 
-function main() {
+function executeCommand(argv: string[]) {
   const { positionals, values } = parseArgs({
+    args: argv,
     allowPositionals: true,
     options: {
       help: { type: 'boolean', short: 'h' }, worktree: { type: 'string' }, repository: { type: 'string' },
@@ -75,14 +77,32 @@ function main() {
   throw new Error(usage);
 }
 
-try {
-  const result = main();
-  if (result) console.log(JSON.stringify(result));
-} catch (error) {
-  console.error(JSON.stringify({
-    error: error instanceof Error ? error.message : String(error),
-    ...(error instanceof PartialIssueTree || error instanceof PartialIssuePublication ? { progress: error.progress } : {}),
-    ...(error instanceof Error && error.cause instanceof Error ? { cause: error.cause.message } : {}),
-  }));
-  process.exitCode = 1;
+export function runCli(argv: string[] = process.argv.slice(2)): number {
+  try {
+    const result = executeCommand(argv);
+    if (result) console.log(JSON.stringify(result));
+    return 0;
+  } catch (error) {
+    console.error(JSON.stringify({
+      error: error instanceof Error ? error.message : String(error),
+      ...(error instanceof PartialIssueTree || error instanceof PartialIssuePublication ? { progress: error.progress } : {}),
+      ...(error instanceof Error && error.cause instanceof Error ? { cause: error.cause.message } : {}),
+    }));
+    return 1;
+  }
 }
+
+/* v8 ignore start -- direct CLI process bootstrap is covered by tests/e2e/built-cli-smoke.test.ts */
+function isMainEntry(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMainEntry()) {
+  process.exitCode = runCli(process.argv.slice(2));
+}
+/* v8 ignore stop */

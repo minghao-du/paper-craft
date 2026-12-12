@@ -1,6 +1,12 @@
-import { WorkspaceError } from '../../workspace/src/types.js';
+import { WorkspaceError } from '../../workspace/src/index.js';
 import { readback, RevisionMismatch, verify, type CaptureOptions, type reviewedIdentity } from './evidence.js';
 import { runGitHub } from './github-command.js';
+import { verifyPreMergeHygiene } from './hygiene.js';
+
+export interface LandOptions {
+  enforceHygiene?: boolean;
+  maxBlobBytes?: number;
+}
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -11,7 +17,12 @@ function isRevisionMismatch(error: unknown): boolean {
 }
 
 /** Attempt at most one merge. Live PR state resolves interrupted and already-completed attempts. */
-export function landReviewed(options: CaptureOptions, review: ReturnType<typeof reviewedIdentity>, issue?: string) {
+export function landReviewed(
+  options: CaptureOptions,
+  review: ReturnType<typeof reviewedIdentity>,
+  issue?: string,
+  landOptions?: LandOptions,
+) {
   if (issue !== undefined && !/^[1-9][0-9]*$/.test(issue)) throw new Error('Expected a positive issue number');
 
   const identity = { repository: review.repository, prNumber: review.prNumber, evaluatedCommit: review.commit };
@@ -19,6 +30,26 @@ export function landReviewed(options: CaptureOptions, review: ReturnType<typeof 
   let failure: unknown;
   try {
     const verified = verify(options, review);
+    if (landOptions?.enforceHygiene) {
+      const hygiene = verifyPreMergeHygiene({
+        workingDirectory: options.workingDirectory,
+        baseCommit: verified.baseCommit,
+        headCommit: verified.commit,
+        title: verified.title,
+        body: verified.body,
+        issue,
+        maxBlobBytes: landOptions.maxBlobBytes,
+      });
+      if (!hygiene.ok) {
+        return {
+          ...identity,
+          outcome: 'rework_needed' as const,
+          merged: false,
+          hygieneDefects: hygiene.defects,
+          reason: hygiene.defects.join('; '),
+        };
+      }
+    }
     attempted = true;
     runGitHub(options.workingDirectory, 'pr', 'merge', String(verified.prNumber), '--repo', verified.repository,
       '--squash', '--match-head-commit', verified.commit, ...(issue ? ['--body', `Refs #${issue}`] : []));

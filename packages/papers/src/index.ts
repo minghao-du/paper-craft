@@ -1,0 +1,37 @@
+export { canonicalPath, formatBibtex } from './jsonl-repo.js'
+export { PaperStore } from './store.js'
+export { cleanDoi, parseZoteroDate, ZoteroSqliteSource } from './zotero.js'
+
+export type {
+  AddResult,
+  ExportOptions,
+  IdChange,
+  ListOptions,
+  ListResult,
+  MetadataSource,
+  PaperContext,
+  PaperHit,
+  ProjectCheckOptions,
+  ProjectCheckResult,
+  ProjectCheckStatus,
+  ProjectSyncWarning,
+  PublicationDate,
+  ReadOptions,
+  ReadRange,
+  ReadResult,
+  Reference,
+  ReferenceAuthor,
+  ReferenceView,
+  RemoveResult,
+  SearchMatchMode,
+  SearchRequest,
+  SearchResult,
+  SearchScope,
+  SearchSort,
+  SyncOptions,
+  SyncResult,
+  WriteNoteOptions,
+  WriteNoteResult,
+  ZoteroSnapshot,
+  ZoteroSourceItem,
+} from './types.js'

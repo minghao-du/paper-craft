@@ -11,6 +11,12 @@ export interface WorktreeEntry {
   prunable?: boolean;
 }
 
+export interface DiffSummary {
+  changedPaths: string[];
+  oversizedBlobs: Array<{ path: string; size: number }>;
+  forbiddenCruft: string[];
+}
+
 /**
  * Resolve symlink prefixes and return canonical absolute path,
  * matching pathlib.resolve(strict=False).
@@ -300,6 +306,9 @@ export function removeWorktree(
   worktreePath: string,
   options?: { force?: boolean },
 ): void {
+  if (fs.lstatSync(path.join(worktreePath, '_ignore'), { throwIfNoEntry: false })) {
+    throw new WorkspaceError('WORKTREE_CONFLICT', 'Worktree contains the user-private _ignore path');
+  }
   const args = ['worktree', 'remove'];
   if (options?.force) args.push('--force');
   args.push(worktreePath);
@@ -338,4 +347,117 @@ export function removeBranchConfig(directory: string, branch: string): void {
       runGit(directory, 'config', '--local', '--remove-section', `branch.${branch}`);
     }
   }
+}
+
+const DEFAULT_MAX_BLOB_BYTES = 102400;
+
+const FORBIDDEN_CRUFT_PATTERNS: RegExp[] = [
+  /(?:^|\/)__pycache__\//,
+  /(?:^|\/)node_modules\//,
+  /(?:^|\/)dist\//,
+  /^output\//,
+  /^results\//,
+  /\.(?:pkl|npy|joblib|pt|html|gz|zip|tar)$/i,
+];
+
+function isForbiddenCruftPath(filePath: string): boolean {
+  return FORBIDDEN_CRUFT_PATTERNS.some((pattern) => pattern.test(filePath));
+}
+
+/**
+ * Collect changed paths between baseRef and headCommit, flagging oversized blobs and transient cruft present at headCommit.
+ */
+export function collectDiffSummary(
+  directory: string,
+  baseRef: string,
+  headCommit: string,
+  options?: { maxBlobBytes?: number },
+): DiffSummary {
+  if (!baseRef.trim() || !headCommit.trim()) {
+    throw new WorkspaceError('COMMAND_FAILED', 'collectDiffSummary requires non-empty baseRef and headCommit.', {
+      directory,
+      baseRef,
+      headCommit,
+    });
+  }
+
+  const diffResult = runGitWithRawStdout(
+    directory,
+    '-c',
+    'core.quotePath=false',
+    'diff',
+    '--name-only',
+    '-z',
+    `${baseRef}...${headCommit}`,
+    '--',
+  );
+  if (diffResult.code !== 0) {
+    const errorMsg =
+      diffResult.stderr ||
+      diffResult.stdout.trim() ||
+      `git diff --name-only ${baseRef}...${headCommit} failed with exit code ${diffResult.code}`;
+    throw new WorkspaceError('COMMAND_FAILED', errorMsg, {
+      directory,
+      baseRef,
+      headCommit,
+      code: diffResult.code,
+      stderr: diffResult.stderr,
+    });
+  }
+
+  const changedPaths = diffResult.stdout.split('\0').filter(Boolean);
+  if (changedPaths.length === 0) {
+    return { changedPaths: [], oversizedBlobs: [], forbiddenCruft: [] };
+  }
+
+  const maxBlobBytes = options?.maxBlobBytes ?? DEFAULT_MAX_BLOB_BYTES;
+  const batchInput = changedPaths.map((p) => `${headCommit}:${p}\n`).join('');
+  const batchResult = spawnSync('git', ['cat-file', '--batch-check'], {
+    cwd: directory,
+    input: batchInput,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (batchResult.status !== 0) {
+    const errorMsg =
+      batchResult.stderr?.trim() ||
+      String(batchResult.error ?? '') ||
+      `git cat-file --batch-check failed with exit code ${batchResult.status ?? 1}`;
+    throw new WorkspaceError('COMMAND_FAILED', errorMsg, {
+      directory,
+      headCommit,
+      code: batchResult.status ?? 1,
+    });
+  }
+
+  const lines = (batchResult.stdout ?? '').replace(/\r?\n$/, '').split(/\r?\n/);
+  if (lines.length !== changedPaths.length) {
+    throw new WorkspaceError(
+      'COMMAND_FAILED',
+      `Unexpected git cat-file --batch-check line count: expected ${changedPaths.length}, got ${lines.length}.`,
+      { directory, headCommit },
+    );
+  }
+
+  const oversizedBlobs: Array<{ path: string; size: number }> = [];
+  const forbiddenCruft: string[] = [];
+
+  for (let i = 0; i < changedPaths.length; i += 1) {
+    const filePath = changedPaths[i];
+    const line = lines[i];
+    const blobMatch = /^[0-9a-fA-F]{40,64}\s+blob\s+(\d+)$/.exec(line);
+    if (!blobMatch) {
+      // Path was deleted or is a non-blob (tree/submodule) at headCommit; skip size/cruft checks.
+      continue;
+    }
+    const size = Number(blobMatch[1]);
+    if (size > maxBlobBytes) {
+      oversizedBlobs.push({ path: filePath, size });
+    }
+    if (isForbiddenCruftPath(filePath)) {
+      forbiddenCruft.push(filePath);
+    }
+  }
+
+  return { changedPaths, oversizedBlobs, forbiddenCruft };
 }

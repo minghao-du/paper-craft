@@ -236,7 +236,9 @@ export function parseDispatchRequest(raw: unknown): NormalizedDispatchRequest {
       : {}),
     attempt_intent: (record.attempt_intent as "same" | "new") ?? "same",
     rework_issue:
-      record.rework_issue != null ? String(record.rework_issue).trim() : null,
+      typeof record.rework_issue === "string" || typeof record.rework_issue === "number"
+        ? String(record.rework_issue).trim()
+        : null,
   };
 }
 
@@ -292,7 +294,7 @@ export function parseHistoricalDispatchRequest(
     const p = record.provider as Record<string, unknown>;
     parsedProvider = {
       type: "skill",
-      target: String(p.target ?? "").trim(),
+      target: typeof p.target === "string" ? p.target.trim() : "",
       args: Array.isArray(p.args) ? (p.args as string[]) : [],
     };
   } else if (providerTarget) {
@@ -344,7 +346,9 @@ export function parseHistoricalDispatchRequest(
       : {}),
     attempt_intent: (record.attempt_intent as "same" | "new") ?? "same",
     rework_issue:
-      record.rework_issue != null ? String(record.rework_issue).trim() : null,
+      typeof record.rework_issue === "string" || typeof record.rework_issue === "number"
+        ? String(record.rework_issue).trim()
+        : null,
   };
 }
 
@@ -368,24 +372,23 @@ const DEPRECATED_RESOLVE_KEYS = [
   "child_issue",
   "child-issues",
   "child-issue",
+  "mark_landed",
+  "mark-landed",
+  "current_issue",
+  "current-issue",
+  "complete_sequence",
+  "complete-sequence",
 ] as const;
 
 const FORBIDDEN_PLAN_ACCEPTANCE_KEYS = [
-  "current_issue",
-  "current-issue",
-  "mark_landed",
-  "mark-landed",
   "landing_dispatch_id",
   "landing-dispatch-id",
-  "complete_sequence",
-  "complete-sequence",
+  "no_change_dispatch_id",
+  "no-change-dispatch-id",
+  "skip_stages",
+  "skip-stage",
   "options",
   "option",
-  "plan",
-  "child_issues",
-  "child_issue",
-  "child-issues",
-  "child-issue",
 ] as const;
 
 const RESOLVE_ALLOWED_FIELDS = [
@@ -396,14 +399,12 @@ const RESOLVE_ALLOWED_FIELDS = [
   "next_stage",
   "plan_dispatch_id",
   "plan-dispatch-id",
-  "current_issue",
-  "current-issue",
-  "mark_landed",
-  "mark-landed",
+  "no_change_dispatch_id",
+  "no-change-dispatch-id",
   "landing_dispatch_id",
   "landing-dispatch-id",
-  "complete_sequence",
-  "complete-sequence",
+  "skip_stages",
+  "skip-stage",
 ];
 
 export function parseResolveOptions(
@@ -456,13 +457,6 @@ export function parseResolveOptions(
     }
   }
 
-  const completeSequence = raw.complete_sequence ?? raw["complete-sequence"];
-  if (completeSequence !== undefined) {
-    if (typeof completeSequence !== "boolean") {
-      throw new Error("Field 'complete_sequence' must be a boolean.");
-    }
-  }
-
   let planDispatchId: string | undefined = undefined;
   const rawPlanId = raw.plan_dispatch_id ?? raw["plan-dispatch-id"];
   if (rawPlanId !== undefined) {
@@ -470,6 +464,35 @@ export function parseResolveOptions(
       throw new Error("Field 'plan_dispatch_id' must be a non-empty string.");
     }
     planDispatchId = rawPlanId.trim();
+  }
+
+  let landingDispatchId: string | undefined = undefined;
+  const rawLandingId = raw.landing_dispatch_id ?? raw["landing-dispatch-id"];
+  if (rawLandingId !== undefined && rawLandingId !== null) {
+    if (typeof rawLandingId !== "string" || !rawLandingId.trim()) {
+      throw new Error("Field 'landing_dispatch_id' must be a non-empty string.");
+    }
+    landingDispatchId = rawLandingId.trim();
+  }
+
+  let noChangeDispatchId: string | undefined = undefined;
+  const rawNoChangeId = raw.no_change_dispatch_id ?? raw["no-change-dispatch-id"];
+  if (rawNoChangeId !== undefined) {
+    if (typeof rawNoChangeId !== "string" || !rawNoChangeId.trim()) {
+      throw new Error("Field 'no_change_dispatch_id' must be a non-empty string.");
+    }
+    noChangeDispatchId = rawNoChangeId.trim();
+  }
+
+  const settlementCount = [
+    planDispatchId,
+    landingDispatchId,
+    noChangeDispatchId,
+  ].filter(Boolean).length;
+  if (settlementCount > 1) {
+    throw new Error(
+      "Fields 'plan_dispatch_id', 'landing_dispatch_id', and 'no_change_dispatch_id' are mutually exclusive.",
+    );
   }
 
   if (planDispatchId) {
@@ -495,50 +518,55 @@ export function parseResolveOptions(
         );
       }
     }
-  } else if (raw.next_stage !== undefined && raw.next_stage !== null) {
-    if (typeof raw.next_stage !== "string" || !raw.next_stage.trim()) {
+  } else {
+    if (
+      (landingDispatchId || noChangeDispatchId) &&
+      decision !== "continue"
+    ) {
       throw new Error(
-        "Field 'next_stage' must be a non-empty string if provided.",
+        `Decision must be 'continue' when settling delivery via '${landingDispatchId ? "landing_dispatch_id" : "no_change_dispatch_id"}', got '${decision}'.`,
       );
+    }
+    if (raw.next_stage !== undefined && raw.next_stage !== null) {
+      if (typeof raw.next_stage !== "string" || !raw.next_stage.trim()) {
+        throw new Error(
+          "Field 'next_stage' must be a non-empty string if provided.",
+        );
+      }
     }
   }
 
-  const markLanded = raw.mark_landed ?? raw["mark-landed"];
-  const landingDispatchId =
-    raw.landing_dispatch_id ?? raw["landing-dispatch-id"];
-  const hasMarkLanded =
-    markLanded != null && String(markLanded).trim() !== "";
-  const hasLandingDispatchId =
-    landingDispatchId != null && String(landingDispatchId).trim() !== "";
-  if (hasMarkLanded !== hasLandingDispatchId) {
-    throw new Error(
-      "mark_landed and landing_dispatch_id must be provided together.",
-    );
+  const rawSkipStages = raw.skip_stages ?? raw["skip-stage"];
+  let skipStages: string[] | undefined = undefined;
+  if (rawSkipStages !== undefined) {
+    if (
+      !Array.isArray(rawSkipStages) ||
+      rawSkipStages.some((s) => typeof s !== "string" || !s.trim())
+    ) {
+      throw new Error("Field 'skip_stages' must be an array of non-empty strings.");
+    }
+    skipStages = rawSkipStages.map((s) => s.trim());
+    if (skipStages.length > 0 && decision !== "continue" && decision !== "finish") {
+      throw new Error(
+        `Field 'skip_stages' is only allowed with decision 'continue' or 'finish', got '${decision}'.`,
+      );
+    }
   }
-
-  const currentIssue = raw.current_issue ?? raw["current-issue"];
 
   return {
     receipt_root:
       typeof raw.receipt_root === "string" ? raw.receipt_root.trim() : "",
     decision,
     reason: reason.trim(),
-    ...(raw.next_stage
-      ? { next_stage: (raw.next_stage as string).trim() }
+    ...(typeof raw.next_stage === "string" && raw.next_stage
+      ? { next_stage: raw.next_stage.trim() }
       : {}),
     ...(planDispatchId ? { plan_dispatch_id: planDispatchId } : {}),
+    ...(noChangeDispatchId ? { no_change_dispatch_id: noChangeDispatchId } : {}),
+    ...(landingDispatchId ? { landing_dispatch_id: landingDispatchId } : {}),
     ...(Array.isArray(raw.options) ? { options: raw.options as string[] } : {}),
-    ...(currentIssue != null
-      ? { current_issue: currentIssue as string | number }
-      : {}),
-    ...(markLanded != null
-      ? { mark_landed: markLanded as string | number }
-      : {}),
-    ...(landingDispatchId != null
-      ? { landing_dispatch_id: String(landingDispatchId).trim() }
-      : {}),
-    ...(typeof completeSequence === "boolean"
-      ? { complete_sequence: completeSequence }
+    ...(skipStages && skipStages.length > 0
+      ? { skip_stages: skipStages }
       : {}),
   };
 }

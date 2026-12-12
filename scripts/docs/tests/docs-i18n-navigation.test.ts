@@ -1,23 +1,16 @@
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { test, expect } from 'vitest';
-import { REPO_ROOT, TSX_LOADER_PATH } from '../../../tests/support/index.js';
-
-const script = resolve(REPO_ROOT, 'scripts/docs/docs-i18n.ts');
-const tsx = TSX_LOADER_PATH;
+import { executeInProcessCli } from '../../../tests/support/index.js';
+import { runCli as runDocsI18nCli } from '../docs-i18n.js';
 
 // Command boundary catches invalid reader navigation that freshness hashes cannot detect.
 test('recording and checking require reciprocal switches and corresponding local destinations and anchors', () => {
   const root = mkdtempSync(join(tmpdir(), 'pc-nav-'));
   const put = (p: string, s: string) => writeFileSync(join(root, p), s);
   const run = (...args: string[]) =>
-    spawnSync(
-      process.execPath,
-      ['--import', tsx, script, ...args],
-      { cwd: root, encoding: 'utf8', timeout: 10000 },
-    );
+    executeInProcessCli(() => runDocsI18nCli(args), { cwd: root });
   const en = '# Guide\n\n[中文](Guide.zh.md)\n\n';
   const zh = '# 指南\n\n[English](Guide.md)\n\n';
   try {
@@ -58,11 +51,7 @@ test('complete pair renames and deletes require updated inbound references', () 
   const root = mkdtempSync(join(tmpdir(), 'pc-nav-rename-'));
   const put = (p: string, s: string) => writeFileSync(join(root, p), s);
   const run = (...args: string[]) =>
-    spawnSync(
-      process.execPath,
-      ['--import', tsx, script, ...args],
-      { cwd: root, encoding: 'utf8', timeout: 10000 },
-    );
+    executeInProcessCli(() => runDocsI18nCli(args), { cwd: root });
   const pair = (name: string, link = '') => {
     put(
       `${name}.md`,

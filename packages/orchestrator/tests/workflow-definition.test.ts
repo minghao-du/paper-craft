@@ -22,13 +22,10 @@ import {
   loadEnvelope,
 } from '../src/run-operations/index.js';
 import {
+  allocatesDeliveryAttempt,
+  allowsReworkIssue,
   DEFAULT_RECEIPT_TEMPLATE,
   evaluateDispatch,
-  loadAndValidateWorkflow,
-  resolveCanonicalStage,
-} from '../src/workflow-policy/index.js';
-import {
-  allocatesDeliveryAttempt,
   invalidatesLanding,
   invalidatesVerification,
   isAuxiliaryStage,
@@ -41,7 +38,9 @@ import {
   isReplanStage,
   isResearchRecordStage,
   isVerificationStage,
-} from '../src/workflow-policy/stage.js';
+  loadAndValidateWorkflow,
+  resolveCanonicalStage,
+} from '../src/workflow-policy/index.js';
 import type { DeliveryState, WorkflowDefinition } from '../src/workflow-policy/types.js';
 import {
   createTestDir,
@@ -63,10 +62,10 @@ export function parseWorkflowStages(workflowPath: string): ParsedWorkflowStage[]
   const manifest = loadAndValidateWorkflow(workflowPath);
   return manifest.stages.map((s) => ({
     id: s.id,
-    logicalTask: s.logical_task!,
+    logicalTask: s.logical_task,
     providerType: 'skill',
-    providerTarget: s.provider!.target,
-    providerArgs: s.provider!.args ?? [],
+    providerTarget: s.provider.target,
+    providerArgs: s.provider.args ?? [],
     replan: Boolean(s.replan),
   }));
 }
@@ -111,9 +110,9 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
     const stages = parseWorkflowStages(defaultWorkflowJsonPath);
 
     expect(manifest.name).toBe('default');
-    expect(manifest.version).toBe('1.0.0');
+    expect(manifest.version).toBe('2.0.0');
     expect(manifest.initial_stage).toBe('stage_1_plan');
-    expect(manifest.stages.length).toBeGreaterThanOrEqual(12);
+    expect(manifest.stages.length).toBe(9);
     expect(stages.length).toBe(manifest.stages.length);
 
     // Verify all provider targets are skills and exist on disk
@@ -169,7 +168,7 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
   }, 60000);
 
   it('W1.4: provider target substitution preserves state machine and contract invariance', () => {
-    function completeWorkspacePreparation(providerTarget: string) {
+    function completeWorkStage(providerTarget: string) {
       const receiptRoot = path.join(testEnv.dir, providerTarget);
       initWorkflow({
         receipt_root: receiptRoot,
@@ -179,9 +178,9 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
       });
       const dispatch = dispatchTask({
         receipt_root: receiptRoot,
-        request_id: 'prepare-workspace',
-        stage: 'workspace_prepare',
-        objective: 'Prepare workspace for issue 200',
+        request_id: 'work-stage',
+        stage: 'stage_2_work',
+        objective: 'Implement issue 200',
         provider: { type: 'skill', target: providerTarget },
         workdir: testEnv.dir,
       });
@@ -189,21 +188,27 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
       expect(envelope.provider.target).toBe(providerTarget);
       expect(envelope.contract.receipt_path).toBe(dispatch.receipt_path);
 
-      fs.writeFileSync(dispatch.receipt_path, '# Receipt\nOutcome: prepared');
+      fs.writeFileSync(dispatch.receipt_path, '# Receipt\nOutcome: completed');
       completeDispatch({
         receipt_root: receiptRoot,
         dispatch_id: dispatch.dispatch_id,
         report: {
           execution_status: 'succeeded',
-          result: { outcome: 'prepared' },
+          result: {
+            outcome: 'completed',
+            commit: 'a'.repeat(40),
+            quality_gates: 'passed',
+            self_review: 'completed',
+            external_compute: 'none',
+          },
           receipt_path: dispatch.receipt_path,
-          summary: 'Workspace prepared',
+          summary: 'Work completed',
         },
       });
 
       const state = inspectState({ receipt_root: receiptRoot });
       expect(state).toMatchObject({
-        current_stage: 'workspace_prepare',
+        current_stage: 'stage_2_work',
         stage_status: 'succeeded',
         completed_stages_count: 1,
         active_dispatch: null,
@@ -211,8 +216,8 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
       return { envelope, state };
     }
 
-    const original = completeWorkspacePreparation('pc-workspace');
-    const substituted = completeWorkspacePreparation('pc-issue-plan');
+    const original = completeWorkStage('pc-issue-work');
+    const substituted = completeWorkStage('pc-issue-plan');
 
     expect(substituted.envelope.schema_version).toBe(original.envelope.schema_version);
     expect(substituted.envelope.task).toEqual(original.envelope.task);
@@ -519,8 +524,8 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
       'stage_1_plan',
       'stage_2_land',
       'stage_5_redeliver',
-      'issue_finalize',
-      'workspace_cleanup',
+      'stage_4_refactor_audit',
+      'stage_3_verify',
       'scope_replan',
     ];
 
@@ -540,10 +545,33 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
       ).toThrowError(new RegExp(`Cannot override provider for evidence-sensitive stage '${stage}'`));
     }
 
+    // Legacy workflow fixture preserving workspace_prepare / issue_finalize / workspace_cleanup checks
+    const legacyWf = loadAndValidateWorkflow({
+      name: 'legacy-f10',
+      completion_policy: 'issue_delivery',
+      stages: [
+        ...workflow.stages,
+        { id: 'workspace_prepare', logical_task: 'workspace_prepare', auxiliary: true, provider: { type: 'skill', target: 'pc-workspace', args: [] } },
+        { id: 'issue_finalize', logical_task: 'issue_finalize', provider: { type: 'skill', target: 'pc-issue-finalize', args: [] } },
+        { id: 'workspace_cleanup', logical_task: 'workspace_cleanup', auxiliary: true, provider: { type: 'skill', target: 'pc-workspace', args: ['--cleanup'] } },
+      ],
+    });
+
+    expect(() =>
+      evaluateDispatch({
+        workflow: legacyWf,
+        deliveryState: initialDeliveryState,
+        request: {
+          stage: 'issue_finalize',
+          provider: { type: 'skill', target: 'custom-unauthorized-skill' },
+        },
+      }),
+    ).toThrowError(/Cannot override provider for evidence-sensitive stage 'issue_finalize'/);
+
     // F10: Passing empty args to workspace_cleanup erases '--cleanup' and is rejected
     expect(() =>
       evaluateDispatch({
-        workflow,
+        workflow: legacyWf,
         deliveryState: initialDeliveryState,
         request: {
           stage: 'workspace_cleanup',
@@ -558,7 +586,7 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
 
     // F10: Passing matching args to workspace_cleanup is accepted
     const cleanupEval = evaluateDispatch({
-      workflow,
+      workflow: legacyWf,
       deliveryState: initialDeliveryState,
       request: {
         stage: 'workspace_cleanup',
@@ -578,17 +606,17 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
       workflow,
       deliveryState: initialDeliveryState,
       request: {
-        stage: 'workspace_prepare',
+        stage: 'stage_2_work',
         provider: {
           type: 'skill',
-          target: 'custom-workspace-provider',
+          target: 'custom-work-provider',
         },
       },
     });
 
-    expect(evaluation.task.provider.target).toBe('custom-workspace-provider');
+    expect(evaluation.task.provider.target).toBe('custom-work-provider');
     expect(evaluation.task.provider.args).toEqual([]);
-    expect(evaluation.task.auxiliary).toBe(true);
+    expect(evaluation.task.auxiliary).toBe(false);
     expect(evaluation.task.replan).toBe(false);
   });
 
@@ -884,6 +912,7 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
     expect(isVerificationStage(conflictingVerify)).toBe(true);
     expect(isContentChangingStage(conflictingVerify)).toBe(false);
     expect(allocatesDeliveryAttempt(conflictingVerify)).toBe(false);
+    expect(allowsReworkIssue(conflictingVerify)).toBe(false);
     expect(invalidatesLanding(conflictingVerify)).toBe(false);
     expect(invalidatesVerification(conflictingVerify)).toBe(false);
     expect(isEvidenceSensitiveStage(conflictingVerify)).toBe(true);
@@ -893,6 +922,7 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
     expect(isVerificationStage(conflictingWork)).toBe(false);
     expect(isContentChangingStage(conflictingWork)).toBe(true);
     expect(allocatesDeliveryAttempt(conflictingWork)).toBe(true);
+    expect(allowsReworkIssue(conflictingWork)).toBe(true);
     expect(invalidatesLanding(conflictingWork)).toBe(true);
     expect(invalidatesVerification(conflictingWork)).toBe(true);
     expect(isEvidenceSensitiveStage(conflictingWork)).toBe(false);
@@ -901,18 +931,26 @@ describe('Dispatch Evaluation & Provider Override Rules (evaluateDispatch)', () 
     const customImpl = resolveCanonicalStage(renamedWf, 'stage_1_plan');
     expect(isInitialPlanStage(customImpl)).toBe(false);
     expect(isContentChangingStage(customImpl)).toBe(true);
+    expect(allowsReworkIssue(customImpl)).toBe(true);
     expect(isEvidenceSensitiveStage(customImpl)).toBe(false);
 
     // Renamed built-in roles retain full semantics and evidence sensitivity
     expect(isAuxiliaryStage(resolveCanonicalStage(renamedWf, 'custom_prep'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_prep'))).toBe(true);
     expect(isInitialPlanStage(resolveCanonicalStage(renamedWf, 'custom_plan'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_plan'))).toBe(false);
     expect(isLandingStage(resolveCanonicalStage(renamedWf, 'custom_land'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_land'))).toBe(true);
     expect(isFinalizationStage(resolveCanonicalStage(renamedWf, 'custom_finalize'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_finalize'))).toBe(false);
     expect(isCleanupStage(resolveCanonicalStage(renamedWf, 'custom_cleanup'))).toBe(true);
     expect(isAuxiliaryStage(resolveCanonicalStage(renamedWf, 'custom_cleanup'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_cleanup'))).toBe(false);
     expect(isResearchRecordStage(resolveCanonicalStage(renamedWf, 'custom_research'))).toBe(true);
     expect(isContentChangingStage(resolveCanonicalStage(renamedWf, 'custom_research'))).toBe(false);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_research'))).toBe(false);
     expect(isReplanStage(resolveCanonicalStage(renamedWf, 'custom_replan'))).toBe(true);
+    expect(allowsReworkIssue(resolveCanonicalStage(renamedWf, 'custom_replan'))).toBe(true);
 
     // Provider override on renamed verification stage (stage_2_work / issue_verify) is rejected
     expect(() =>

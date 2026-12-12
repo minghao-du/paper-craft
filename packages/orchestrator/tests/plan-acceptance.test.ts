@@ -311,7 +311,7 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
         } as unknown as Parameters<typeof resolveDecision>[0]),
       ).toThrow(/Resolve option 'child_issues' has been removed/);
 
-      // Forbidden combinations with plan_dispatch_id
+      // Removed legacy options rejected even when combined with plan_dispatch_id
       expect(() =>
         resolveDecision({
           receipt_root: env.dir,
@@ -320,8 +320,8 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
           plan_dispatch_id: "disp-1",
           next_stage: "stage_2_work",
           current_issue: "801",
-        }),
-      ).toThrow(/Field 'current_issue' cannot be combined with 'plan_dispatch_id'/);
+        } as unknown as Parameters<typeof resolveDecision>[0]),
+      ).toThrow(/Resolve option 'current_issue' has been removed/);
 
       expect(() =>
         resolveDecision({
@@ -331,8 +331,8 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
           plan_dispatch_id: "disp-1",
           next_stage: "stage_2_work",
           mark_landed: "801",
-        }),
-      ).toThrow(/Field 'mark_landed' cannot be combined with 'plan_dispatch_id'/);
+        } as unknown as Parameters<typeof resolveDecision>[0]),
+      ).toThrow(/Resolve option 'mark_landed' has been removed/);
 
       expect(() =>
         resolveDecision({
@@ -342,8 +342,19 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
           plan_dispatch_id: "disp-1",
           next_stage: "stage_2_work",
           complete_sequence: false,
+        } as unknown as Parameters<typeof resolveDecision>[0]),
+      ).toThrow(/Resolve option 'complete_sequence' has been removed/);
+
+      expect(() =>
+        resolveDecision({
+          receipt_root: env.dir,
+          decision: "continue",
+          reason: "Mixed with landing_dispatch_id",
+          plan_dispatch_id: "disp-1",
+          next_stage: "stage_2_work",
+          landing_dispatch_id: "land-1",
         }),
-      ).toThrow(/Field 'complete_sequence' cannot be combined with 'plan_dispatch_id'/);
+      ).toThrow(/mutually exclusive/);
 
       expect(() =>
         resolveDecision({
@@ -404,24 +415,30 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
         }),
       ).toThrow(/not found in completed stages/);
 
-      // 2. Non-planning stage (workspace_prepare)
+      // 2. Non-planning stage (stage_2_work)
       const prepAux = dispatchTask({
         receipt_root: env.dir,
         request_id: "aux-req",
-        stage: "workspace_prepare",
-        objective: "Prepare workspace",
-        provider: { type: "skill", target: "pc-workspace" },
+        stage: "stage_2_work",
+        objective: "Implement issue",
+        provider: { type: "skill", target: "pc-issue-work" },
         workdir: env.dir,
       });
-      fs.writeFileSync(prepAux.receipt_path, "# Aux Receipt");
+      fs.writeFileSync(prepAux.receipt_path, "# Work Receipt");
       completeDispatch({
         receipt_root: env.dir,
         dispatch_id: prepAux.dispatch_id,
         report: {
           execution_status: "succeeded",
-          result: { outcome: "prepared" },
+          result: {
+            outcome: "completed",
+            commit: "a".repeat(40),
+            quality_gates: "passed",
+            self_review: "completed",
+            external_compute: "none",
+          },
           receipt_path: prepAux.receipt_path,
-          summary: "Workspace prepared",
+          summary: "Work completed",
         },
       });
 

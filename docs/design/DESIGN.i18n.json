@@ -7,36 +7,40 @@
     "en": "7ac577d46746b118",
     "zh": "a931b86c8e8dc48a"
   },
+  "/paper-craft-design-decisions/knowledge-and-paper-retrieval": {
+    "en": "d29b275961300df8",
+    "zh": "e2a0acc8c42fb7d5"
+  },
   "/paper-craft-design-decisions/skill-and-execution-boundaries": {
-    "en": "31f40372918bf56e",
-    "zh": "ba1977b1a97e52ce"
+    "en": "4c4f0885aad1dc3e",
+    "zh": "4dfc440e4130a14e"
   },
   "/paper-craft-design-decisions/stage-and-skill-decoupling": {
-    "en": "35165ba441d3f559",
-    "zh": "e93d0d505c9219c5"
+    "en": "fe0f4f98bd7b2979",
+    "zh": "3c217b1c1ae6997f"
   },
   "/paper-craft-design-decisions/configuration-and-structured-data": {
-    "en": "92b9fe33002dd69b",
-    "zh": "e153d91815ca4c6a"
+    "en": "ea5103ba0ec6a60c",
+    "zh": "eb63a0f2727b4212"
   },
   "/paper-craft-design-decisions/task-input-envelope": {
     "en": "4bef6dc3135f883b",
     "zh": "b62f0dc4a8f5b112"
   },
   "/paper-craft-design-decisions/deterministic-steps-within-skills": {
-    "en": "1110fb2d3d40b59a",
-    "zh": "0c4a5bb13e83b215"
+    "en": "9b9e44a6a5eb9389",
+    "zh": "1326b13855c7412f"
   },
   "/paper-craft-design-decisions/unified-receipt-contract": {
-    "en": "3ee0f01a3865655a",
-    "zh": "94dae34b6473fd7e"
+    "en": "e455a8edf9e2fb3f",
+    "zh": "508c32a2dfbc02a8"
   },
   "/paper-craft-design-decisions/workspace-ownership": {
-    "en": "bf59753a736cae84",
-    "zh": "ae8203c8b2435c56"
+    "en": "8b883608da06da02",
+    "zh": "5aea48417f9239b6"
   },
   "/paper-craft-design-decisions/workflow-decoupling": {
-    "en": "cef5337440490d4f",
-    "zh": "7904edda65c362d1"
+    "en": "ec258811ddaacf55",
+    "zh": "68889dc128e9e247"
   }
 }

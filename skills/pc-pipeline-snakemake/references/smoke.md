@@ -1,20 +1,55 @@
-# Smoke validation
+# Smoke Validation
 
-A smoke run sends small raw inputs through the production workflow to its final deliverables. It checks integration, not production runtime, memory sizing, or scientific accuracy.
+A smoke run verifies DAG wiring, environment resolution, and contract schemas using small deterministic fixtures through the production workflow. It checks integration, not production runtime, memory sizing, or scientific accuracy.
 
-## Fixture and configuration
+## Change-Surface Verification Tiers (L1 / L2 / L3)
 
-Keep small, deterministic raw inputs in `tests/data/smoke/`, with their origin or generation command documented beside them. Reuse existing fixtures where suitable; stage-specific fixtures remain useful for unit tests.
+Select the verification tier matching the change surface. **Escalate upward whenever uncertain** and record the chosen tier (`L1`, `L2`, or `L3`) and rationale in the receipt or verification report:
 
-Use `config/test.yaml` to select those inputs, reduce sample counts, replicates, and iterations, and route generated files to `processed/smoke/`, `results/smoke/`, and `logs/smoke/`. Retain the normal stage hierarchy beneath each smoke root.
+| Tier | Change Surface | Required Verification Gates |
+| --- | --- | --- |
+| **L1** | Script-internal changes (`workflow/scripts/**/*.py` or `src/<pkg>/**/*.py`) with zero changes to rule CLI flags, `_contracts.smk`, rules, config schema, or Conda/container environments. | Relevant `pytest` unit tests + static lint/typecheck (`uv run ruff check`, `pyright`/`mypy`). |
+| **L2** | Rule, config, or path rewiring (`workflow/rules/**/*.smk`, `Snakefile`, `config/*.yaml`) without `_contracts.smk` schema changes or Conda/container environment changes. | `check_pipeline_layout.py`, `uv run snakefmt --check workflow/`, `uv run snakemake --lint`, and `uv run snakemake -n --configfile config/test.yaml <target>`. Add `isolated_stage` smoke execution only if rule CLI/shell wiring changed. |
+| **L3** | New pipeline or stage/substage, `_contracts.smk` contract schema change, `config/schema.json` change, or Conda/container environment change (`workflow/envs/*.yaml`). | All L1/L2 checks plus full-chain or affected-subgraph `config/test.yaml` smoke execution and output artifact schema/content checks below. |
 
-Use the production rules, scripts, environments, launcher, and scheduler route. Change workload and paths through configuration. Start with raw fixtures and generate intermediates through the DAG; a separate smoke implementation or precomputed downstream outputs would bypass the integration being checked. Include enough data to satisfy each stage's input requirements and exercise the relevant branches.
+## Fixture Layout and Size Limits
 
-## Execute and inspect
+Keep small, deterministic fixtures under `tests/data/smoke/` with provenance or generation commands documented in `tests/AGENTS.md` or an adjacent manifest:
 
-1. Read the project's `.paper-craft/compute.md`, when present, and the selected platform skill before execution. Its execution boundary applies to smoke tests too.
-2. Resolve the smoke DAG with the production launcher and test configuration. For a direct uv workflow, the planning command is `uv run snakemake -n --configfile config/test.yaml <target>`; add `--software-deployment-method conda` when needed. Check that every generated path, including ledgers, is isolated from production outputs.
-3. Execute the same target without `-n`, through the production launch route. Establish the initial full smoke run from empty smoke output roots. During development, rerun the affected chain; before a production batch, run the relevant chain from its raw fixtures through final aggregation with fresh smoke outputs so cached artifacts cannot hide a broken step. Cover relevant configuration branches without enumerating the entire production parameter grid.
-4. Check successful task and workflow exits and every required final output, including attempt ledgers and evaluations. Open the artifacts and validate their expected format, identities, and counts; file existence alone is insufficient. Account for intermediates intentionally removed by `temp()` through their downstream artifacts and execution logs.
+- **`tests/data/smoke/raw/<stage>/`**: minimal raw inputs replacing `data/` for full-chain smoke runs.
+- **`tests/data/smoke/contracts/<stage>/`**: minimal upstream contract artifacts enabling independent single-stage smoke runs via `_contracts.smk`.
 
-**Done:** Record the command, execution environment, fixture/configuration, stages executed, and artifact-check results. Dry-runs and unit-test counts alone leave smoke validation pending. A failed or unavailable execution route leaves the check pending rather than moving it to another machine.
+Fixture hygiene (aligned with `/pc-pr-review`):
+- Keep every committed fixture file **under 50 KB (`51200` bytes)** and in plain or lightweight formats (`.tsv`, `.csv`, `.json`, `.fasta`, `.txt`, or tiny `.parquet` well under 50 KB).
+- Keep the repository free of compressed or binary archive blobs (`.gz`, `.zip`, `.tar`, `.pkl`, `.npy`).
+
+## Configuration and Dual-Mode Execution
+
+Use the single smoke config `config/test.yaml` (no `test-*.yaml` variants):
+- Route roots to `processed_dir: "processed/smoke"`, `results_dir: "results/smoke"`, and `logs_dir: "logs/smoke"`, preserving the `<stage>[/<substage>]/` hierarchy beneath each smoke root.
+- Override active experimental sets (`traits`, `active_models`, `modalities`) as **YAML lists** so Snakemake replaces production lists cleanly rather than deep-merging dictionary keys.
+- Cover relevant workflow branches with reduced sample counts, replicates, and iterations using production rules, scripts, environments, and launchers.
+
+Two execution modes share the same production DAG:
+
+1. **Full-chain smoke** (raw fixtures -> final deliverables):
+   ```bash
+   uv run snakemake --configfile config/test.yaml <target>
+   ```
+2. **Isolated stage smoke** (upstream contracts from `tests/data/smoke/contracts/<upstream>/`):
+   ```bash
+   uv run snakemake --configfile config/test.yaml --config isolated_stage=<stage> <stage>
+   ```
+   Use isolated stage mode when testing a single stage or substage (`isolated_stage=g2p__linear g2p__linear`) on a single-environment node (for example, a CPU workstation lacking upstream GPU PyTorch dependencies).
+
+## Execute and Inspect
+
+1. Check `.paper-craft/compute.md` (when present) and the selected platform skill before execution; its compute boundary applies to smoke tests.
+2. Dry-run the target with `-n` (adding `--software-deployment-method conda` when Conda rules exist) and verify every planned output and log stays isolated under the smoke roots:
+   ```bash
+   uv run snakemake -n --configfile config/test.yaml <target>
+   ```
+3. Execute the same target without `-n` from clean smoke output roots before production batches or when validating changes across an execution chain.
+4. Inspect exit status, logs, and every required output artifact: verify expected schema, columns, row counts, and non-empty identifiers (file existence alone is insufficient). Account for `temp()` intermediates through downstream artifacts and logs.
+
+**Done:** Record the exact command, execution mode (`full-chain` or `isolated_stage=<stage>`), environment, fixture/config, executed stages, and artifact-check results. Dry-runs and unit tests alone leave smoke validation pending; an unavailable execution route leaves the check pending rather than shifting it to another machine.

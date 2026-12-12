@@ -7,9 +7,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  completeDispatch,
   dispatchTask,
   initWorkflow,
   inspectState,
+  resolveDecision,
   type InitOptions,
 } from '../src/run-operations/index.js';
 import {
@@ -384,4 +386,113 @@ describe('Lifecycle Kernel CLI Verification', () => {
       badCwd.cleanup();
     }
   });
+
+  it('inspect --field projects derived RunInspection view and rejects internal, prototype, undefined, and empty paths', () => {
+    const env = createTestDir('pc-inspect-projection-');
+    try {
+      initWorkflow({ receipt_root: env.dir, root_issue: '305' });
+
+      const undefField = runLifecycleKernelCli([
+        'inspect', '--receipt-root', env.dir, '--field', 'budgets.replans_by_stage',
+      ]);
+      expect(undefField.status).not.toBe(0);
+      expect(undefField.stderr).toContain("Field 'budgets.replans_by_stage' not found in inspection.");
+
+      const plan = dispatchTask({
+        receipt_root: env.dir,
+        request_id: 'plan-305',
+        stage: 'stage_1_plan',
+        objective: 'Plan issue 305',
+        provider: { type: 'skill', target: 'pc-issue-plan' },
+        workdir: env.dir,
+      });
+      fs.writeFileSync(plan.receipt_path, '# Plan receipt\n');
+      completeDispatch({
+        receipt_root: env.dir,
+        report: {
+          dispatch_id: plan.dispatch_id,
+          execution_status: 'succeeded',
+          result: {
+            outcome: 'decomposed',
+            plan: {
+              tasks: [
+                { number: 306, blockedBy: [] },
+                { number: 307, blockedBy: [306] },
+              ],
+            },
+          },
+          receipt_path: plan.receipt_path,
+          summary: 'Decomposed into #306 and #307.',
+        },
+      });
+
+      resolveDecision({
+        receipt_root: env.dir,
+        decision: 'continue',
+        reason: 'Accept minimal decomposed plan',
+        plan_dispatch_id: plan.dispatch_id,
+        next_stage: 'stage_2_work',
+      });
+
+      dispatchTask({
+        receipt_root: env.dir,
+        request_id: 'work-306',
+        stage: 'stage_2_work',
+        objective: 'Work child issue 306',
+        provider: { type: 'skill', target: 'pc-issue-work' },
+        workdir: env.dir,
+      });
+
+      const fullCli = runLifecycleKernelCli(['inspect', '--receipt-root', env.dir, '--json']);
+      expect(fullCli.status, fullCli.stderr).toBe(0);
+      const fullView = JSON.parse(fullCli.stdout);
+      const progView = inspectState({ receipt_root: env.dir });
+      expect(fullView).toEqual(progView);
+
+      const finishCli = runLifecycleKernelCli([
+        'inspect', '--receipt-root', env.dir, '--field', 'finish_check', '--json',
+      ]);
+      expect(finishCli.status, finishCli.stderr).toBe(0);
+      expect(JSON.parse(finishCli.stdout)).toEqual(fullView.finish_check);
+
+      const reasonsCli = runLifecycleKernelCli([
+        'inspect', '--receipt-root', env.dir, '--field', 'blocking_reasons', '--json',
+      ]);
+      expect(reasonsCli.status, reasonsCli.stderr).toBe(0);
+      expect(JSON.parse(reasonsCli.stdout)).toEqual(fullView.blocking_reasons);
+
+      const budgetsCli = runLifecycleKernelCli([
+        'inspect', '--receipt-root', env.dir, '--field', 'budgets', '--json',
+      ]);
+      expect(budgetsCli.status, budgetsCli.stderr).toBe(0);
+      const childBudgets = JSON.parse(budgetsCli.stdout);
+      expect(childBudgets).toEqual(progView.budgets);
+      expect(childBudgets.delivery_attempts_used).toBe(1);
+      const rawState = JSON.parse(fs.readFileSync(path.join(env.dir, 'state.json'), 'utf8'));
+      expect(rawState.budgets.delivery_attempts_used).toBe(0);
+
+      const badCli = runLifecycleKernelCli([
+        'inspect', '--receipt-root', env.dir, '--field', 'workflow_snapshot',
+      ]);
+      expect(badCli.status).not.toBe(0);
+      expect(badCli.stderr).toContain("Field 'workflow_snapshot' not found in inspection.");
+
+      for (const badPath of [
+        'workflow_snapshot',
+        'config_snapshot',
+        'next_step_index',
+        'completed_stages',
+        'constructor',
+        'toString',
+        '',
+      ]) {
+        expect(
+          () => inspectState({ receipt_root: env.dir, field: badPath }),
+          `expected error for '${badPath}'`,
+        ).toThrow(`Field '${badPath}' not found in inspection.`);
+      }
+    } finally {
+      env.cleanup();
+    }
+  }, 20000);
 });

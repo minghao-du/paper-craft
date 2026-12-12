@@ -47,16 +47,16 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
 
       const dispatched = dispatchTask({
         receipt_root: env.dir,
-        request_id: 'initial-workspace',
-        stage: 'workspace_prepare',
-        objective: 'Prepare initial workspace',
-        provider: { type: 'skill', target: 'pc-workspace' },
+        request_id: 'initial-plan',
+        stage: 'stage_1_plan',
+        objective: 'Plan initial issue',
+        provider: { type: 'skill', target: 'pc-issue-plan' },
         workdir: env.dir,
       });
       expect(dispatched).toMatchObject({
         launch_granted: true,
         status: 'handed_off',
-        provider: { type: 'skill', target: 'pc-workspace' },
+        provider: { type: 'skill', target: 'pc-issue-plan' },
       });
       const envelopeJson = JSON.parse(
         fs.readFileSync(dispatched.envelope_path, 'utf8'),
@@ -68,16 +68,16 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       });
 
       // Write valid receipt to disk
-      fs.writeFileSync(dispatched.receipt_path, '# Workspace Receipt\nOutcome: prepared\n');
+      fs.writeFileSync(dispatched.receipt_path, '# Plan Receipt\nOutcome: direct\n');
 
       const completed = completeDispatch({
         receipt_root: env.dir,
         dispatch_id: dispatched.dispatch_id,
         report: {
           execution_status: 'succeeded',
-          result: { outcome: 'prepared' },
+          result: { outcome: 'direct' },
           receipt_path: dispatched.receipt_path,
-          summary: 'Workspace prepared successfully.',
+          summary: 'Planning completed successfully.',
         },
       });
       expect(completed.execution_status).toBe('succeeded');
@@ -86,7 +86,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       expect(inspected.active_dispatch).toBeNull();
       expect(inspected.completed_stages_count).toBe(1);
       // Verify stage did not auto-advance before resolve
-      expect(inspected.current_stage).toBe('workspace_prepare');
+      expect(inspected.current_stage).toBe('stage_1_plan');
     } finally {
       env.cleanup();
     }
@@ -111,7 +111,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       expect(first.launch_granted).toBe(true);
       const statePath = getStateFilePath(env.dir);
       const firstState = fs.readFileSync(statePath, 'utf8');
-      expect(JSON.parse(firstState).budgets.delivery_attempts_used).toBe(1);
+      expect(JSON.parse(firstState).budgets.delivery_attempts_used).toBe(0);
 
       const replay = dispatchTask({
         ...request,
@@ -325,7 +325,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       });
 
       const state2 = loadRun<{ budgets: Record<string, unknown> }>(env.dir);
-      expect(state2.budgets.delivery_attempts_used).toBe(1);
+      expect(state2.budgets.delivery_attempts_used).toBe(0);
 
       fs.writeFileSync(p1.receipt_path, '# Plan\n');
       completeDispatch({
@@ -348,7 +348,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       });
 
       const state3 = loadRun<{ budgets: Record<string, unknown> }>(env.dir);
-      expect(state3.budgets.delivery_attempts_used).toBe(1);
+      expect(state3.budgets.delivery_attempts_used).toBe(0);
     } finally {
       env.cleanup();
     }
@@ -403,98 +403,46 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
   it('B2.9: state machine check-budget halts when budget limit is reached', () => {
     const env = createTestDir('pc-b29-');
     try {
-      runLifecycleKernelCli([
-        'init',
-        '--receipt-root', env.dir,
-        '--root-issue', '500',
-        '--delivery-attempts-max', '3',
-      ]);
+      initWorkflow({
+        receipt_root: env.dir,
+        root_issue: 500,
+        delivery_attempts_max: 3,
+      });
 
       // Budget starts at 0/3
-      const checkOk = runLifecycleKernelCli([
-        'inspect',
-        '--receipt-root', env.dir,
-        '--json',
-      ]);
-      expect(checkOk.status).toBe(0);
-      const checkOkData = JSON.parse(checkOk.stdout);
-      expect(checkOkData.budgets.delivery_attempts_used).toBe(0);
+      const checkOkData = inspectState({ receipt_root: env.dir });
+      expect(checkOkData.budgets?.delivery_attempts_used).toBe(0);
       expect(checkOkData.blocking_reasons).not.toEqual(
         expect.arrayContaining([
           expect.stringMatching(/delivery attempt budget exhausted/i),
         ]),
       );
 
-      // Attempt 1
-      const p1 = runDispatchTaskCli(env.dir, {
-        stage: 'stage_2_work',
-        objective: 'Task 1',
-        provider: {
-          type: 'skill',
-          target: 'pc-issue-work',
-        },
-      });
-      const p1Data = JSON.parse(p1.stdout);
-      fs.writeFileSync(p1Data.receipt_path, '# Receipt 1');
-      runLifecycleKernelCli([
-        'complete',
-        '--receipt-root', env.dir,
-        '--dispatch-id', p1Data.dispatch_id,
-        '--report', JSON.stringify({
-          execution_status: 'failed',
-          result: {},
-          receipt_path: p1Data.receipt_path,
-          summary: 'Attempt 1 failed',
-        }),
-      ]);
-
-      // Attempt 2
-      const p2 = runDispatchTaskCli(env.dir, {
-        stage: 'stage_2_work',
-        objective: 'Task 1',
-        provider: {
-          type: 'skill',
-          target: 'pc-issue-work',
-        },
-        attempt_intent: 'new',
-      });
-      const p2Data = JSON.parse(p2.stdout);
-      fs.writeFileSync(p2Data.receipt_path, '# Receipt 2');
-      runLifecycleKernelCli([
-        'complete',
-        '--receipt-root', env.dir,
-        '--dispatch-id', p2Data.dispatch_id,
-        '--report', JSON.stringify({
-          execution_status: 'failed',
-          result: {},
-          receipt_path: p2Data.receipt_path,
-          summary: 'Attempt 2 failed',
-        }),
-      ]);
-
-      // Attempt 3
-      const p3 = runDispatchTaskCli(env.dir, {
-        stage: 'stage_2_work',
-        objective: 'Task 1',
-        provider: {
-          type: 'skill',
-          target: 'pc-issue-work',
-        },
-        attempt_intent: 'new',
-      });
-      const p3Data = JSON.parse(p3.stdout);
-      fs.writeFileSync(p3Data.receipt_path, '# Receipt 3');
-      runLifecycleKernelCli([
-        'complete',
-        '--receipt-root', env.dir,
-        '--dispatch-id', p3Data.dispatch_id,
-        '--report', JSON.stringify({
-          execution_status: 'failed',
-          result: {},
-          receipt_path: p3Data.receipt_path,
-          summary: 'Attempt 3 failed',
-        }),
-      ]);
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        const dispatched = dispatchTask({
+          receipt_root: env.dir,
+          request_id: `b29-attempt-${attempt}`,
+          stage: 'stage_2_work',
+          objective: 'Task 1',
+          provider: {
+            type: 'skill',
+            target: 'pc-issue-work',
+          },
+          workdir: env.dir,
+          ...(attempt > 1 ? { attempt_intent: 'new' as const } : {}),
+        });
+        fs.writeFileSync(dispatched.receipt_path, `# Receipt ${attempt}`);
+        completeDispatch({
+          receipt_root: env.dir,
+          dispatch_id: dispatched.dispatch_id,
+          report: {
+            execution_status: 'failed',
+            result: {},
+            receipt_path: dispatched.receipt_path,
+            summary: `Attempt ${attempt} failed`,
+          },
+        });
+      }
 
       // Now budget is 3/3, which reaches limit
       const checkExceeded = runLifecycleKernelCli([
@@ -520,7 +468,22 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
   it('V6: auxiliary completion preserves pending-stage constraint (W09)', () => {
     const env = createTestDir('pc-v6-');
     try {
-      runLifecycleKernelCli(['init', '--receipt-root', env.dir, '--root-issue', '106']);
+      const auxWfPath = path.join(env.dir, 'aux-workflow.json');
+      fs.writeFileSync(
+        auxWfPath,
+        JSON.stringify({
+          name: 'aux-test',
+          completion_policy: 'issue_delivery',
+          initial_stage: 'stage_1_plan',
+          stages: [
+            { id: 'workspace_prepare', logical_task: 'workspace_prepare', auxiliary: true, provider: { type: 'skill', target: 'pc-workspace', args: [] } },
+            { id: 'stage_1_plan', logical_task: 'issue_plan', provider: { type: 'skill', target: 'pc-issue-plan', args: [] } },
+            { id: 'stage_2_work', logical_task: 'issue_work', provider: { type: 'skill', target: 'pc-issue-work', args: [] } },
+            { id: 'stage_3_verify', logical_task: 'issue_verify', provider: { type: 'skill', target: 'pc-issue-verify', args: [] } },
+          ],
+        }),
+      );
+      runLifecycleKernelCli(['init', '--receipt-root', env.dir, '--root-issue', '106', '--workflow', auxWfPath]);
 
       // 1. Resolve sets next_stage to stage_2_work
       const resolveRes = runLifecycleKernelCli([
@@ -824,15 +787,15 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
         }),
       ).toThrow(/Field 'options' must be an array of strings/i);
 
-      // Non-boolean complete_sequence rejected
+      // Removed legacy flag complete_sequence rejected
       expect(() =>
         resolveDecision({
           receipt_root: env.dir,
           decision: 'continue',
           reason: 'Valid reason',
-          complete_sequence: 'true' as unknown as boolean,
-        }),
-      ).toThrow(/Field 'complete_sequence' must be a boolean/i);
+          complete_sequence: true,
+        } as unknown as Parameters<typeof resolveDecision>[0]),
+      ).toThrow(/Resolve option 'complete_sequence' has been removed/i);
 
       // InspectState returns typed RunInspection
       const inspection = inspectState({ receipt_root: env.dir });

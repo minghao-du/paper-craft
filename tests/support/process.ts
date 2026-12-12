@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { REPO_ROOT, TSX_LOADER_PATH } from './paths.js';
 
 /**
@@ -32,16 +34,32 @@ export function runPython(
 }
 
 /**
- * Execute a TypeScript script with the repository's TypeScript loader.
+ * Execute a TypeScript script using compiled `dist/` when built (and `PC_FORCE_TSX !== '1'`),
+ * falling back to the repository's TypeScript loader otherwise.
  */
 export function runTypeScript(
   scriptPath: string,
   args: string[],
   options?: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number },
 ): ProcessResult {
+  const rel = path.relative(REPO_ROOT, path.resolve(scriptPath));
+  const isRepoTs =
+    !rel.startsWith('..') &&
+    !path.isAbsolute(rel) &&
+    rel.endsWith('.ts');
+  const builtScript = isRepoTs
+    ? path.join(REPO_ROOT, 'dist', rel.replace(/\.ts$/, '.js'))
+    : undefined;
+  const useBuilt =
+    process.env.PC_FORCE_TSX !== '1' &&
+    builtScript !== undefined &&
+    fs.existsSync(builtScript);
+  const spawnArgs = useBuilt
+    ? [builtScript, ...args]
+    : ['--import', TSX_LOADER_PATH, scriptPath, ...args];
   const result = spawnSync(
     process.execPath,
-    ['--import', TSX_LOADER_PATH, scriptPath, ...args],
+    spawnArgs,
     {
       cwd: options?.cwd ?? REPO_ROOT,
       env: { ...process.env, ...options?.env },

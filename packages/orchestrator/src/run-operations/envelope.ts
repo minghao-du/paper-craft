@@ -17,15 +17,22 @@ const candidateTemplate = fileURLToPath(
     import.meta.url,
   ),
 );
+const distTemplate = fileURLToPath(
+  new URL(
+    "../../../../../skills/pc-orchestrator/templates/subagent-receipt.template.md",
+    import.meta.url,
+  ),
+);
 const fallbackTemplate = fileURLToPath(
   new URL(
     "../../../skills/pc-orchestrator/templates/subagent-receipt.template.md",
     import.meta.url,
   ),
 );
-export const DEFAULT_RECEIPT_TEMPLATE = fs.existsSync(candidateTemplate)
-  ? candidateTemplate
-  : fallbackTemplate;
+export const DEFAULT_RECEIPT_TEMPLATE =
+  [candidateTemplate, distTemplate, fallbackTemplate].find((p) =>
+    fs.existsSync(p),
+  ) ?? candidateTemplate;
 
 export class EnvelopeError extends Error {}
 export class EnvelopeCorruptedError extends EnvelopeError {
@@ -91,18 +98,32 @@ export function createEnvelope(
           : [],
       },
       environment: {
-        working_directory: String(o.working_directory || process.cwd()),
+        working_directory:
+          typeof o.working_directory === "string" && o.working_directory
+            ? o.working_directory
+            : process.cwd(),
         ...(o.primary_checkout !== undefined
-          ? { primary_checkout: String(o.primary_checkout) }
+          ? {
+              primary_checkout:
+                typeof o.primary_checkout === "string"
+                  ? o.primary_checkout
+                  : JSON.stringify(o.primary_checkout),
+            }
           : {}),
-        repository: String(o.delivery_target || o.repository || "local/repo"),
-        base_branch: String(o.base_branch || "main"),
+        repository:
+          (typeof o.delivery_target === "string" && o.delivery_target) ||
+          (typeof o.repository === "string" && o.repository) ||
+          "local/repo",
+        base_branch:
+          typeof o.base_branch === "string" && o.base_branch
+            ? o.base_branch
+            : "main",
         branch: (o.branch as string) ?? null,
         commit: (o.commit as string) ?? null,
       },
       inputs: {
         objective: String(o.objective),
-        scope: String(o.scope || ""),
+        scope: typeof o.scope === "string" ? o.scope : "",
         acceptance_criteria: Array.isArray(o.acceptance_criteria)
           ? (o.acceptance_criteria as string[])
           : [],

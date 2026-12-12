@@ -26,7 +26,7 @@ export const LIFECYCLE_KERNEL_SCRIPT = path.join(
 );
 
 /**
- * Absolute path to the workspace configuration CLI script (pc-workspace-config).
+ * Absolute path to the workspace configuration CLI script (/pc-config).
  */
 export const WORKSPACE_CONFIG_SCRIPT = path.join(
   REPO_ROOT,
