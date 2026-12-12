@@ -88,4 +88,49 @@ Inspect task outputs on the execution host after both successful and failed jobs
 and partial results. Before releasing any resource, establish ownership, finished writers and
 consumers, and the disposition of all material. Retain and report unknown entries, conflicting
 destinations and unverified transfers to the user. Report workspace disposition separately from
-scientific acceptance. For local worktrees, use the [cleanup protocol](../SKILL.md#5-cleanup-protocol).
+scientific acceptance. Reserve the [cleanup protocol](../SKILL.md#5-cleanup-protocol) for final release.
+
+## Issue work handoff
+
+Use only a verified feature worktree assigned to this implementation. On assignment failure,
+report the mismatch without authorizing changes. Keep the worktree registered across interruptions.
+
+**Interrupted work.** Before reporting `blocked` or `failed`, check HEAD and inspect
+`git status --porcelain --untracked-files=all`. Report the full verified HEAD in `result.commit`
+when it advanced through this task's own commits. If HEAD changed unexpectedly, record the mismatch
+in the receipt and withhold handoff authorization.
+
+Authorize suspension only once writers and consumers have finished and **every** staged, unstaged
+and untracked change belongs to the task and is safe to store in Git. For managed work, list each
+changed file as a literal repository-relative path in the compact result, for example
+`"workspace_handoff": {"owned_paths": ["src/model.py", "tests/test_model.py"]}`.
+This declaration covers unfinished work only. Keep secrets, logs, data and outputs out of it.
+If any change is unsafe, disputed or in use, omit the declaration, leave everything in place and
+report what needs resolution. Never force a clean worktree or commit unverified changes to enable a retry.
+
+**Managed work.** Completion handles suspension and releases restored work after verified delivery.
+If `inputs.parameters.workspace_handoff.status` is `saved`, leave it pending through prerequisite
+and scope checks. Before implementation, use the current assignment to resume compatible work.
+
+```bash
+node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/cli.ts handoff resume --input-envelope "<envelope-path>"
+```
+
+Use `abandon` in place of `resume` only with explicit authorization to discard saved work. If the
+decision is unclear, return `blocked` and keep the saved work available. Recover active jobs before
+changing files they use.
+
+**Direct work.** Choose a unique scope for the task, record it in the receipt and reuse it across
+interruptions. Supply the verified feature HEAD for each operation.
+
+```bash
+node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/cli.ts handoff "<operation>" --repo-dir "<feature-worktree>" --branch "<branch>" --commit "<full-sha>" --scope "<task-scope>"
+```
+
+Use `inspect` before implementation, then apply the same `resume` or `abandon` decision for saved work.
+On interruption, use `suspend` with one `--owned-path "<file>"` per authorized file. Use `finish`
+only after verified delivery. Record the returned status in the receipt.
+
+`clean` means no pending work, `saved` retains work for continuation, and `restored` makes it
+available for review in the worktree. On `preserved` or command failure, stop and report the reason
+and recovery action. Keep the worktree and any saved work intact.

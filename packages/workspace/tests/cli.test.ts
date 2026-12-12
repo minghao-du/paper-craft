@@ -118,6 +118,29 @@ describe('workspace CLI strict argument parsing', () => {
     return git('rev-parse', 'HEAD');
   }
 
+  it('binds direct handoff to one explicit assignment and requires every changed path', async () => {
+    const repo = path.join(tmp, 'repo');
+    const sha = setupTempGitRepo(repo);
+    expect(runGit(repo, 'switch', '-c', 'work').code).toBe(0);
+    const file = path.join(repo, 'draft.txt');
+    fs.writeFileSync(file, 'untracked work');
+    fs.appendFileSync(path.join(repo, 'README.md'), 'tracked work');
+    const handoff = (action: string, ...args: string[]) => main([
+      'handoff', action, '--repo-dir', repo, '--branch', 'work', '--commit', sha, '--scope', 'manual-1', ...args,
+    ]);
+    expect(await handoff('suspend', '--owned-path', 'README.md')).toBe(1);
+    expect(fs.readFileSync(file, 'utf8')).toBe('untracked work');
+    expect(await handoff('suspend', '--owned-path', 'README.md', '--owned-path', 'draft.txt')).toBe(0);
+    expect(runGit(repo, 'status', '--porcelain').stdout).toBe('');
+    expect(await handoff('abandon', '--scope', 'another')).toBe(1);
+    expect(await handoff('finish')).toBe(1);
+    expect(await handoff('inspect')).toBe(0);
+    expect(JSON.parse(String(logSpy.mock.calls.at(-1)![0]))).toEqual({ status: 'saved' });
+    expect(await handoff('resume')).toBe(0);
+    expect(fs.readFileSync(file, 'utf8')).toBe('untracked work');
+    expect(fs.readFileSync(path.join(repo, 'README.md'), 'utf8')).toContain('tracked work');
+  });
+
   it.each(['source', 'target'])('reports every dirty path in the %s checkout', async (checkout) => {
     const repoDir = path.join(tmp, 'repo');
     const sha = setupTempGitRepo(repoDir);

@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  inspectWork,
+  issueWorkScope,
   prepare,
   reconcilePrimaryCheckout,
   type WorkspaceOverrides,
@@ -506,6 +508,21 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     resolvedCommit = env.resolvedCommit;
   }
 
+  // Only the assigned workspace can advertise pending work. Caller parameters
+  // are also used for request replay and must stay untouched.
+  const parameters = { ...task.parameters };
+  if (task.logicalTask === "issue_work") {
+    delete parameters.workspace_handoff;
+    if (preparedRecord?.kind === "reuse_unmerged_feature" && resolvedBranch && resolvedCommit) {
+      const pending = inspectWork({
+        workingDirectory, branch: resolvedBranch, commit: resolvedCommit,
+        scope: issueWorkScope(receiptPath, task.issueId),
+      });
+      if (pending.status === "preserved") throw new Error(pending.reason);
+      if (pending.status === "saved") parameters.workspace_handoff = pending;
+    }
+  }
+
   const envelope = createEnvelope({
     schema_version: "1.0",
     task: {
@@ -531,7 +548,7 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
       scope: task.scope,
       acceptance_criteria: request.acceptance_criteria,
       predecessor_receipts: predecessors,
-      parameters: task.parameters,
+      parameters,
     },
     contract: {
       receipt_path: receiptPath,

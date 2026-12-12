@@ -1,6 +1,6 @@
 ---
 name: pc-workspace
-description: Prepare, validate, reuse, or clean up local Git workspaces and isolated remote run directories.
+description: Prepare, validate, reuse, or clean up local Git workspaces and isolated remote run directories. Suspend and resume interrupted issue work.
 allowed-tools: Bash, Read, Write, Glob, Grep
 ---
 
@@ -11,10 +11,11 @@ Manage Git working directories for implementation, review, integrated verificati
 
 **Orchestrated vs Manual Boundary:**
 - **Orchestrated workflow runs (`pc-orchestrator` v2.0.0):** The lifecycle kernel automatically resolves each cognitive stage's `EnvironmentIntent` inside `dispatch` (calling `packages/workspace` preparation/validation directly before launch) and executes checkpointed `cleanup` inside `resolve --decision finish`. Separate `workspace_prepare` and `workspace_cleanup` LLM stages are not dispatched, and specialists launched from a kernel-prepared Task Input Envelope skip redundant `verify` calls.
-- **Manual / standalone / fallback use:** Invoke `packages/workspace/src/cli.ts` (`prepare`, `verify`, `cleanup`) and `packages/workspace/src/config-cli.ts` (`init`, `show`, `validate`, `audit`, `artifact-policy`, `compute resolve`, `compute local-check`, `compute set`, `remote-plan`) directly when working outside an orchestrated workflow, debugging/recovering retained resources, running configuration/hygiene audits, resolving compute routes, planning remote runs, or running in a constrained environment.
+- **Manual / standalone / fallback use:** Invoke `packages/workspace/src/cli.ts` (`prepare`, `verify`, `handoff`, `cleanup`) and `packages/workspace/src/config-cli.ts` (`init`, `show`, `validate`, `audit`, `artifact-policy`, `compute resolve`, `compute local-check`, `compute set`, `remote-plan`) directly when working outside an orchestrated workflow, debugging/recovering retained resources, running configuration/hygiene audits, resolving compute routes, planning remote runs, or running in a constrained environment.
 
 Prepared means that Git repository identity, absolute path, branch, revision, and required cleanliness are verified. Project dependency installation, compute connections, and data checks belong to the consuming task.
 To check an existing assignment, use [read-only verification](references/environment.md).
+For interrupted implementation, use the [issue work handoff](references/environment.md#issue-work-handoff) on the assigned feature worktree. It returns workspace status separately from the task receipt.
 For remote execution, follow [remote run workspaces and artifact delivery](references/remote-delivery.md)
 from allocation through release. Use the configured platform skill for remote operations and job facts.
 
@@ -34,7 +35,7 @@ node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-r
 ### Automated Kernel Actions
 Cleanup envelopes (`cleanup --input-envelope`) route to §5 before preparation.
 
-When invoked with `--input-envelope`, the CLI automatically:
+When invoked with `prepare --input-envelope`, the CLI automatically:
 1. Loads and parses the input envelope (`schema_version: "1.0"`).
 2. Extracts source checkout (`environment.working_directory`, falling back to `environment.primary_checkout` when resolving detached/branch worktrees), base branch (`environment.base_branch`), issue identity (`task.current_issue_id` or `task.root_issue_id`), branch (`environment.branch`), integrated revision (`environment.commit`), explicit worktree target (`inputs.parameters.worktree` if specified), and receipt path (`contract.receipt_path`).
 3. Validates source repository cleanliness, resolves default base branch from GitHub facts, and checks branch ref formats.

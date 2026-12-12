@@ -4,6 +4,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  finishWork,
+  issueWorkScope,
+  suspendWork,
   isValidCommitSha,
   verifyAssignedEnvironment,
   WorkspaceError,
@@ -16,7 +19,7 @@ import {
   resolveCanonicalStage,
 } from "../workflow-policy/index.js";
 import { compareCompleteReports, parseResolveOptions } from "./requests.js";
-import { parseReportInput, ProtocolError, isNonEmptyString } from "../protocol/index.js";
+import { parseReportInput, ProtocolError, isObject, isNonEmptyString } from "../protocol/index.js";
 import { applyControlDecision, isPaused, nextAction } from "./control.js";
 import { resolveDecision } from "./resolve.js";
 import type {
@@ -503,6 +506,36 @@ export function completeDispatch(
     }
     if (decision || !steering || isPaused(state)) {
       entry.next_action = nextAction(nextState);
+    }
+  }
+
+  // Bind writes to the kernel's original feature assignment, never to a
+  // worker-supplied directory. Validate receipt and steering before Git I/O.
+  const workspace = state.prepared_workspaces?.findLast((p) => p.step_index === active.step_index);
+  if (
+    stage.logical_task === "issue_work" && workspace?.branch &&
+    (workspace.kind === "fresh_feature_branch" || workspace.kind === "reuse_unmerged_feature")
+  ) {
+    const { commit, workspace_handoff: declaration, outcome } = report.result;
+    const context = {
+      workingDirectory: workspace.worktree,
+      branch: workspace.branch,
+      commit: isNonEmptyString(commit) ? commit.trim() : workspace.commit,
+      scope: issueWorkScope(assignedReceipt, workspace.issue_id),
+    };
+    if (report.execution_status !== "succeeded") {
+      const owned = isObject(declaration) ? declaration.owned_paths : undefined;
+      entry.workspace_handoff = suspendWork(context,
+        Array.isArray(owned) && owned.every(isNonEmptyString) ? owned : []);
+    } else if (
+      workspace.kind === "reuse_unmerged_feature" &&
+      outcome !== "rework_needed" && outcome !== "out_of_scope"
+    ) {
+      const delivery = finishWork(context);
+      if (delivery.status === "preserved") {
+        return { action: "continue_same_dispatch", dispatch_id: dispatchId,
+          missing_evidence: [delivery.reason ?? "Resolve outstanding workspace changes before delivery."] };
+      }
     }
   }
 

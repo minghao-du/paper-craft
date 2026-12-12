@@ -79,8 +79,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
     testEnv.cleanup();
   });
 
-  it("EnvironmentIntent: pre-merge rework reuses unmerged feature branch with expectedHead; post-merge rework creates fresh branch", () => {
-    const { repoDir, originBare } = setupTempGitRepo(testEnv.dir);
+  function planDirectDelivery(repoDir: string) {
     const receiptRoot = path.join(testEnv.dir, "receipts");
     initWorkflow({
       receipt_root: receiptRoot,
@@ -113,6 +112,92 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       },
     });
 
+    return receiptRoot;
+  }
+
+  it("keeps interrupted work recoverable across a failed retry and retires it on delivery", () => {
+    const { repoDir, baseSha } = setupTempGitRepo(testEnv.dir);
+    const receipt_root = planDirectDelivery(repoDir);
+    const start = (n: number) => dispatchTask({
+      receipt_root, request_id: `work-${n}`, stage: "stage_2_work", objective: "Implement 100",
+      attempt_intent: n === 1 ? "same" : "new",
+    });
+    const complete = (task: ReturnType<typeof start>, status: "blocked" | "failed" | "succeeded", result: Record<string, unknown>) => {
+      fs.writeFileSync(task.receipt_path, "# Work evidence\n");
+      return completeDispatch({
+        receipt_root, dispatch_id: task.dispatch_id,
+        report: { execution_status: status, result, receipt_path: task.receipt_path, summary: status },
+      });
+    };
+    const retry = () => resolveDecision({ receipt_root, decision: "continue", reason: "Retry authorized", next_stage: "stage_2_work" });
+    const first = start(1);
+    const wt = loadEnvelope(first.envelope_path).environment.working_directory;
+    const file = path.join(wt, "README.md");
+    fs.appendFileSync(file, "partial work\n");
+    const interrupted = { workspace_handoff: { owned_paths: ["README.md"] } };
+    expect(complete(first, "blocked", interrupted)).toMatchObject({ workspace_handoff: { status: "saved" } });
+    expect(runGit(wt, "status", "--porcelain")).toBe("");
+    expect(runGit(wt, "rev-parse", "HEAD")).toBe(baseSha);
+    retry();
+    const second = start(2);
+    expect(loadEnvelope(second.envelope_path).inputs.parameters?.workspace_handoff).toEqual({ status: "saved" });
+    expect(complete(second, "failed", {})).toMatchObject({ workspace_handoff: { status: "saved" } });
+    retry();
+    const third = start(3);
+    expect(loadEnvelope(third.envelope_path).inputs.parameters?.workspace_handoff).toEqual({ status: "saved" });
+    const evidence = { quality_gates: "passed", self_review: "completed", external_compute: "none",
+      research_state_impact: "none", research_impact_reason: "Documentation only" };
+    expect(complete(third, "succeeded", { ...evidence, commit: baseSha, no_change_base: baseSha }))
+      .toMatchObject({ action: "continue_same_dispatch" });
+    const handoff = (action: string) => {
+      const cli = path.resolve("packages/workspace/src/cli.ts");
+      const res = spawnSync(process.execPath, ["--import", "tsx", cli, "handoff", action, "--input-envelope", third.envelope_path], { encoding: "utf8" });
+      expect(res.status, res.stderr + res.stdout).toBe(0);
+      return JSON.parse(res.stdout);
+    };
+    expect(handoff("resume")).toMatchObject({ status: "restored" });
+    expect(fs.readFileSync(file, "utf8")).toBe("# Repo\npartial work\n");
+    // A completion replay must not suspend the next worker's live changes.
+    complete(first, "blocked", interrupted);
+    runGit(wt, "commit", "-m", "docs: complete", "--", "README.md");
+    const commit = runGit(wt, "rev-parse", "HEAD");
+    expect(complete(third, "succeeded", { ...evidence, commit })).toMatchObject({ execution_status: "succeeded" });
+    expect(runGit(wt, "show", "HEAD:README.md")).toContain("partial work");
+    expect(runGit(wt, "for-each-ref", "refs/paper-craft/handoff")).toBe("");
+  });
+
+  it("keeps undeclared edits in place and pins the task's advanced HEAD on retry", () => {
+    const { repoDir } = setupTempGitRepo(testEnv.dir);
+    const receipt_root = planDirectDelivery(repoDir);
+    const request = { receipt_root, stage: "stage_2_work", objective: "Implement 100" };
+    const work = dispatchTask({ ...request, request_id: "first", parameters: { workspace_handoff: { status: "saved" } } });
+    const env = loadEnvelope(work.envelope_path);
+    expect(env.inputs.parameters?.workspace_handoff).toBeUndefined();
+    const wt = env.environment.working_directory;
+    fs.appendFileSync(path.join(wt, "README.md"), "documented\n");
+    runGit(wt, "commit", "-am", "docs: verified work");
+    const commit = runGit(wt, "rev-parse", "HEAD");
+    const draft = path.join(wt, "personal.txt");
+    fs.writeFileSync(draft, "untouched");
+    fs.writeFileSync(work.receipt_path, "# Unknown file\n");
+    const report = {
+      execution_status: "failed", result: { commit }, receipt_path: work.receipt_path, summary: "Unknown file",
+    };
+    expect(completeDispatch({ receipt_root, dispatch_id: work.dispatch_id, report }))
+      .toMatchObject({ workspace_handoff: { status: "preserved" } });
+    expect(fs.readFileSync(draft, "utf8")).toBe("untouched");
+    resolveDecision({ receipt_root, decision: "continue", reason: "Retry approved", next_stage: request.stage });
+    const retry = { ...request, request_id: "retry", attempt_intent: "new" as const };
+    expect(() => dispatchTask(retry)).toThrow(/Uncommitted changes/);
+    fs.renameSync(draft, path.join(testEnv.dir, "personal.txt"));
+    const resumed = loadEnvelope(dispatchTask(retry).envelope_path);
+    expect(resumed.environment.commit).toBe(commit);
+    expect(resumed.inputs.parameters?.workspace_handoff).toBeUndefined();
+  });
+
+  it("EnvironmentIntent: pre-merge rework reuses unmerged feature branch with expectedHead; post-merge rework creates fresh branch", () => {
+    const { repoDir, originBare } = setupTempGitRepo(testEnv.dir);
+    const receiptRoot = planDirectDelivery(repoDir);
     // Attempt 1 work creates fresh branch issue-100
     const work1 = dispatchTask({
       receipt_root: receiptRoot,

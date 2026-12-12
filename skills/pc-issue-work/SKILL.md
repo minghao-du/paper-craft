@@ -29,6 +29,7 @@ Require a prepared feature worktree before implementation.
 
 Preserve conflicts and return expected and observed values to the caller.
 Keep the worktree for review and rework, and record the validated environment before editing.
+At **any** `blocked` or `failed` exit, including early stops, complete the [workspace check](../pc-workspace/references/environment.md#workspace-check) and [issue work handoff](../pc-workspace/references/environment.md#issue-work-handoff). Report the original blocker and any separate obstacle to safe handoff.
 
 ### Step 1: Input and prerequisite verification
 
@@ -68,7 +69,7 @@ Record a user's mid-implementation clarification in the receipt (for the PR body
 
 ### Step 2: Implementation via TDD red-green loop
 
-- Work inside the validated assigned worktree from Step 0.
+- Work inside the validated assigned worktree from Step 0. After Steps 1 and 1b, before editing or claiming zero diff, resolve any [saved issue work](../pc-workspace/references/environment.md#issue-work-handoff) against the current requirements. Include restored changes in testing and review.
 - Apply the [test budget](../pc-test-budget/SKILL.md) before adding or changing tests. For behavior that warrants a test, follow the TDD red-green loop:
   1. Write failing tests first at public seams.
   2. Implement minimal code to pass the tests.
@@ -112,7 +113,7 @@ Apply these universal principles to all local and remote computation, training, 
 
 Before creating the final delivery commit, pass all applicable project quality gates and maintain zero transient artifacts in git history:
 1. **Pre-commit quality gates:** Reconcile the final tree against the project policy. Fill any gaps left by Steps 2 and 4 before staging.
-2. **Workspace check:** Complete the [workspace check](../pc-workspace/references/environment.md#workspace-check) before staging. Apply it before reporting a failed or blocked execution as well.
+2. **Workspace check:** Complete the [workspace check](../pc-workspace/references/environment.md#workspace-check) before staging.
 3. **Selective staging:** Stage modified or new source, test, and doc files explicitly using single-file or multi-file explicit paths:
    ```bash
    git add -- <file1> <file2> ...
@@ -134,7 +135,7 @@ A task is complete only when all criteria are met:
 4. **External compute gate (conditional):**
    - **Pure-code / local tasks (no external or HPC jobs required):** Explicitly record `external_compute: "none"` in the receipt and compact `result`.
    - **Tasks requiring HPC or remote computation:** Reporting `execution_status: "succeeded"` or creating the final delivery commit while any required job is `submitted`, `pending`, or `running` is strictly forbidden. Remote/HPC completion requires both (a) verified terminal job or process success with its exit status (for example, Slurm `COMPLETED` with exit code `0:0`) and (b) publishing outputs from the task-owned `scratch` to the durable remote project root via `deliver-artifacts.py` per [remote artifact delivery](../pc-workspace/references/remote-delivery.md) (never leaving `checked_artifacts` in scratch or reporting `artifact_delivery` as a free-text string), with verified output artifacts on the durable root and passing post-run validation checks before Step 4 and Step 5 complete.
-5. **Workspace check:** Complete Step 5 and leave the worktree free of unstaged changes and disposable outputs eligible for immediate removal.
+5. **Workspace check:** Complete Step 5, remove disposable outputs eligible for immediate removal and confirm a clean worktree including staged and untracked files. For direct invocation, [finish the handoff](../pc-workspace/references/environment.md#issue-work-handoff) after verified delivery.
 6. **Self-review:** Step 4 is complete for the delivered changes, with evidence for required reviews and any skeptic skip.
 
 ## Task Outputs

@@ -84,6 +84,11 @@ export interface WorkspaceTaskInput {
   };
 }
 
+/** All attempts for one issue share a scope. Workspace also binds branch and checkout. */
+export function issueWorkScope(receiptPath: string, issueId: string): string {
+  return JSON.stringify([resolvePath(path.dirname(receiptPath)), issueId]);
+}
+
 export interface CompactReceiptReport {
   execution_status: 'succeeded' | 'blocked' | 'failed';
   result: Record<string, unknown>;

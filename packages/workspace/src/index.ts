@@ -82,3 +82,12 @@ export {
   type RootEntryAudit,
   type WorkspaceProjectAudit,
 } from './audit.js';
+export {
+  suspendWork,
+  inspectWork,
+  resumeWork,
+  finishWork,
+  type HandoffContext,
+  type HandoffResult,
+} from './handoff.js';
+export { issueWorkScope } from './task-io.js';

@@ -19,7 +19,7 @@ import type {
   LandingEvidence,
   NoChangeEvidence,
 } from "../workflow-policy/types.js";
-import type { CleanupRequest, CleanupResult } from "../../../workspace/src/index.js";
+import type { CleanupRequest, CleanupResult, HandoffResult } from "../../../workspace/src/index.js";
 
 export type { SkillProvider, LandingEvidence };
 
@@ -85,6 +85,7 @@ export interface Completion {
   envelope_path?: string;
   request_identity_version?: number;
   observed_changed_paths?: string[];
+  workspace_handoff?: HandoffResult;
   decision_record?: DecisionRecord;
   next_action?: NextAction;
   [key: string]: unknown;
