@@ -27,7 +27,7 @@ For the supplied target and scope, apply these constraints.
 - **Clean cutover:** Apply `cutover` to everything in scope. Record consumers outside the repository that depend on legacy paths or interfaces in the ledger's Breaking Changes and leave their follow-up to the caller.
 - **Out-of-scope guardrail:** If computational logic changes or scientific parameter alterations are required, do NOT alter them or expand the task. Report `out_of_scope` with the rationale.
 - **Professional conclusions:**
-  - `completed`: Pipeline files reorganized and paths synced with verification evidence (`changedFiles`, `verificationEvidence`).
+  - `completed`: Pipeline files reorganized and paths synced with verification evidence (`changedFiles`, `verificationEvidence`). For Git delivery include the full verified HEAD SHA in `result.commit`.
   - `plan_ready`: Audit completed and migration ledger generated for caller/human review (`ledgerPath` defaulting to `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md`, `proposedChanges`, `summary`). No files moved or modified.
   - `no_change`: The supplied scope contains no pipeline work or its layout already conforms. Record the evidence for that finding in `verificationEvidence`.
   - `out_of_scope`: Computational or scientific logic changes required. Identify affected objectives, rationale, changes already made, current consistency, and remaining recovery work.

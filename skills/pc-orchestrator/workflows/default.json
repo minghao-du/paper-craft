@@ -1,6 +1,7 @@
 {
   "name": "default",
-  "version": "2.0.0",
+  "version": "3.0.0",
+  "transition_policy": "issue_delivery_v1",
   "initial_stage": "stage_1_plan",
   "completion_policy": "issue_delivery",
   "target": "End-to-end issue delivery lifecycle",

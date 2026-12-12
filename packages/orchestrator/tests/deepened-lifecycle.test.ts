@@ -1069,11 +1069,6 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
         receipt_path: work.receipt_path,
         summary: "Work complete",
       },
-      inline_resolve: {
-        decision: "continue",
-        reason: "Land 101",
-        next_stage: "stage_2_land",
-      },
     });
 
     // Simulate remote squash merge from a separate clone directly into originBare main
@@ -1081,9 +1076,9 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
     const land = dispatchTask({
       receipt_root: receiptRoot,
       request_id: "sync-land",
-      stage: "stage_2_land",
       objective: "Land 101",
     });
+    expect(loadEnvelope(land.envelope_path).inputs.predecessor_receipts).toEqual([work.receipt_path]);
     runGit(otherClone, "fetch", "origin", "main");
     runGit(otherClone, "checkout", "main");
     fs.mkdirSync(path.join(otherClone, "workflow"), { recursive: true });
@@ -1134,11 +1129,14 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
         receipt_path: audit.receipt_path,
         summary: "Refactor plan ready",
       },
-      inline_resolve: {
-        decision: "continue",
-        reason: "Approve refactor execution",
-        next_stage: "stage_4_refactor_execute",
-      },
+    });
+    expect(inspectState({ receipt_root: receiptRoot }).next_action).toEqual({ action: "wait_user" });
+    expect(() => dispatchTask({
+      receipt_root: receiptRoot, request_id: "premature", stage: "stage_4_refactor_execute", objective: "Execute",
+    })).toThrow(/paused/);
+    resolveDecision({
+      receipt_root: receiptRoot, decision: "continue", reason: "User approved refactor",
+      next_stage: "stage_4_refactor_execute",
     });
 
     // Execute refactor and redeliver via separate clone without fetching in repoDir
@@ -1164,17 +1162,11 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
         receipt_path: refactorExec.receipt_path,
         summary: "Refactored",
       },
-      inline_resolve: {
-        decision: "continue",
-        reason: "Redeliver refactor",
-        next_stage: "stage_5_redeliver",
-      },
     });
 
     const redeliver = dispatchTask({
       receipt_root: receiptRoot,
       request_id: "sync-redeliver",
-      stage: "stage_5_redeliver",
       objective: "Redeliver refactor",
     });
     runGit(otherClone, "pull", "--ff-only", "origin", "main");
@@ -1195,11 +1187,6 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
         receipt_path: redeliver.receipt_path,
         summary: "Refactor landed",
       },
-      inline_resolve: {
-        decision: "continue",
-        reason: "Verify integrated state",
-        next_stage: "stage_3_verify",
-      },
     });
 
     // Dispatch stage_3_verify (detached_commit): mergedSha2 has not been fetched in repoDir yet;
@@ -1207,10 +1194,15 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
     const verify = dispatchTask({
       receipt_root: receiptRoot,
       request_id: "sync-verify",
-      stage: "stage_3_verify",
       objective: "Verify integrated state",
     });
+    expect(dispatchTask({
+      receipt_root: receiptRoot, request_id: "sync-land", objective: "Land 101",
+    }).launch_granted).toBe(false);
     const verifyEnv = loadEnvelope(verify.envelope_path);
+    expect(verifyEnv.inputs.predecessor_receipts).toEqual([
+      plan.receipt_path, land.receipt_path, audit.receipt_path, refactorExec.receipt_path, redeliver.receipt_path,
+    ]);
     expect(verifyEnv.environment.branch).toBeNull();
     expect(verifyEnv.environment.commit).toBe(mergedSha2);
     expect(

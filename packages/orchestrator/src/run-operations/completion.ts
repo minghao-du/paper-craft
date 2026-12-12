@@ -10,17 +10,21 @@ import {
 } from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
 import {
+  decideTransition,
   evaluateWorkEvidence,
   missingFinalizationEvidence,
   resolveCanonicalStage,
 } from "../workflow-policy/index.js";
 import { compareCompleteReports, parseResolveOptions } from "./requests.js";
 import { parseReportInput, ProtocolError, isNonEmptyString } from "../protocol/index.js";
+import { applyControlDecision, isPaused, nextAction } from "./control.js";
 import { resolveDecision } from "./resolve.js";
 import type {
   CompactReport,
   CompletedDispatch,
   CompleteOptions,
+  DecisionRecord,
+  ResolveOptions,
   RuntimeState,
 } from "./types.js";
 
@@ -157,6 +161,46 @@ function resolveExpectedVerifyCommit(
   return undefined;
 }
 
+/** Inline flags may confirm a selected route or pause it, never skip approval. */
+function completionDecision(
+  state: RuntimeState,
+  entry: CompletedDispatch,
+  steering?: ResolveOptions,
+): DecisionRecord | undefined {
+  if (isPaused(state)) return;
+  const automatic = decideTransition(state.workflow_snapshot, entry);
+  const timestamp = entry.completed_at;
+  if (steering && (steering.decision === "halt" || steering.decision === "wait_user")) {
+    if (steering.next_stage) throw new Error("A pause cannot select a next stage.");
+    return {
+      decision: steering.decision,
+      action: steering.decision,
+      reason: steering.reason,
+      options: steering.options ?? [],
+      timestamp,
+    };
+  }
+  if (!automatic) return;
+  if (steering) {
+    const confirmsRoute =
+      automatic.decision === "continue" && steering.decision === "continue" &&
+      steering.next_stage &&
+      resolveCanonicalStage(state.workflow_snapshot, steering.next_stage).id === automatic.next_stage &&
+      !steering.plan_dispatch_id && !steering.landing_dispatch_id &&
+      !steering.no_change_dispatch_id && !steering.skip_stages;
+    if (!confirmsRoute) {
+      throw new Error("Inline steering conflicts with the automatic transition. Submit the report without steering.");
+    }
+  }
+  return {
+    ...automatic,
+    action: automatic.decision,
+    reason: steering?.reason ?? automatic.reason,
+    options: steering?.options ?? [],
+    timestamp,
+  };
+}
+
 export function completeDispatch(
   o: CompleteOptions,
 ): CompletedDispatch | IncompleteWork {
@@ -166,10 +210,11 @@ export function completeDispatch(
   }
 
   const root = path.resolve(o.receipt_root);
+  let steering: ResolveOptions | undefined;
   if (o.inline_resolve !== undefined) {
     const rest: Record<string, unknown> = { ...o.inline_resolve };
     delete rest.hooks;
-    parseResolveOptions({
+    steering = parseResolveOptions({
       receipt_root: root,
       ...rest,
     });
@@ -251,6 +296,9 @@ export function completeDispatch(
   const settled = history.findLast((entry) => entry.dispatch_id === dispatchId);
   if (settled) {
     if (compareCompleteReports(settled, report)) {
+      if (state.workflow_snapshot.transition_policy) {
+        return settled;
+      }
       if (o.inline_resolve) {
         const decision_record = resolveDecision({
           receipt_root: root,
@@ -447,10 +495,23 @@ export function completeDispatch(
     last_updated: completedAt,
   };
 
+  if (state.workflow_snapshot.transition_policy) {
+    const decision = completionDecision(state, entry, steering);
+    if (decision) {
+      entry.decision_record = decision;
+      Object.assign(nextState, applyControlDecision(nextState, decision, entry.dispatch_id));
+    }
+    if (decision || !steering || isPaused(state)) {
+      entry.next_action = nextAction(nextState);
+    }
+  }
+
   commitRun(root, {
     expected_previous_state: expectedPreviousState,
     target_state: nextState,
   });
+
+  if (entry.next_action) return entry;
 
   if (o.inline_resolve) {
     const decision_record = resolveDecision({

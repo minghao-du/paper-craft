@@ -332,6 +332,10 @@ function validateWorkflow(
       "Workflow definition missing or invalid required field 'completion_policy': must be 'issue_delivery' or 'basic'",
     );
   }
+  if (wf.transition_policy !== undefined &&
+      (wf.transition_policy !== "issue_delivery_v1" || wf.completion_policy !== "issue_delivery")) {
+    throw new Error("Unsupported transition_policy for this workflow");
+  }
   if (!Array.isArray(wf.stages) || !wf.stages.length) {
     throw new Error(
       "Workflow definition missing required non-empty list field: 'stages'",

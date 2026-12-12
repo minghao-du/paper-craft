@@ -55,7 +55,7 @@ const PIPELINE_PATH_PATTERNS: readonly RegExp[] = [
   /^config\/(config\.yaml|test\.yaml|schema\.json|profiles\/)/,
 ];
 
-function isAcceptedCompletion(record: CompletionRecordView): boolean {
+export function isAcceptedCompletion(record: CompletionRecordView): boolean {
   if (record.execution_status !== "succeeded") return false;
   const outcome = record.result?.outcome;
   return typeof outcome !== "string" || !NON_ACCEPTED_OUTCOMES.has(outcome);

@@ -40,6 +40,7 @@ export interface WorkflowDefinition {
   version?: string;
   initial_stage?: string;
   completion_policy: CompletionPolicy;
+  transition_policy?: "issue_delivery_v1";
   delivery_complete_stage?: string;
   target?: string;
   description?: string;

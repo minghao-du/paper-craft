@@ -85,7 +85,7 @@ Orchestrator 根据当前 Codex 或 Antigravity 会话选择适配器。生命�
 - **Issue 与 PR 证据辅助代码（`packages/issues/`、`packages/pr-evidence/`）**：`packages/issues` 负责原样草稿发布、受管理任务清单及自底向上的 `closeTree`/`reopenIssue` 操作。`packages/pr-evidence` 正交依赖 `packages/workspace` 的 Git/远端辅助能力，不与 `orchestrator` 或审查技能耦合，提供 `capture`、`verify`、`readback`、`hygiene` 与 `land --enforce-hygiene` 以执行带保护的压缩合并。
 - **专业辅助脚本（`skills/<skill>/scripts/`）**：现有专业任务辅助代码可以继续与技能放在一起，包括 Python 脚本。迁移 orchestrator 代码不要求改写所有技能。
 
-工作流策略在生命周期内核结算实现交付前核验交付证据，而 `run-operations` 直接从 Git 确定性地采集实际变更路径，不再信任 LLM 手工列出的路径。尚未完成的工作保留在当前派发中。编排器负责后续路由。
+工作流策略在生命周期内核结算实现交付前核验交付证据，而 `run-operations` 直接从 Git 确定性地采集实际变更路径，不再信任 LLM 手工列出的路径。尚未完成的工作保留在当前派发中。编排器负责需要判断的决策。
 
 Issue 发布负责原样提交草稿，并在创建成功后归档。规划和验收共用原生 Issue 关系及受管理任务清单的规则。整篇更新正文时必须保留该清单，发生冲突则向调用方报告。专家决定预期范围以及每个 Issue 是否通过验收。
 
@@ -93,7 +93,7 @@ Issue 发布负责原样提交草稿，并在创建成功后归档。规划和�
 
 新的 `dispatch` 推导 `EnvironmentIntent`、准备/核验目标环境，并将输入信封、尝试次数与 `handed_off` 状态一并提交，授予技能一次在平台上启动 agent 的权限。调用方须串行执行同一次运行内的操作。每个 JSON 请求的 `request_id` 在同一次运行内唯一。`init --force` 仅用于替换尚无派发产物的未使用运行目录（含初始化阶段损坏的状态）；一旦已经派发过任务，新的运行必须使用新的 receipt root。显式指定 receipt root 的 `init` 直接基于已保存的快照与 `workflow_locator` 恢复，不再重新读取外部工作流文件或当前项目配置。内核在准许新工作前检查请求历史。重放原始请求内容会返回已有派发或其完成记录（即使后续派发已处于活动状态），且不会再次授予启动权限。内核拒绝使用同一 ID 提交不同内容。暂停会阻止授予新的启动权限，已有授权与完成记录仍然有效。`inspect` 在业务路由上保持只读观察语义，同时完成未结束的存储 pending commit 恢复并暴露 `gate_dispositions`。
 
-技能负责对外履行阶段输入与回执契约。辅助模块实现确定性操作，不选择下一个专业阶段；Orchestrator 通过 `complete` + `resolve` 显式作出该决策。`init` 严格负责创建或恢复运行，明确拒绝快捷计划输入。规划接受、PR 合并结算与无变更交付结算统一通过显式且互斥的派发 ID 锚点（`plan_dispatch_id`、`landing_dispatch_id`、`no_change_dispatch_id`）进行路由，不对外暴露命令式游标操作标志（`--mark-landed`、`--current-issue`、`--complete-sequence`）。`run-operations` 负责请求身份、新鲜度校验与幂等重放（重放返回历史决策记录，不改变控制状态、不倒退阶段），`workflow-policy` 在内部校验依赖顺序、构造单根或拆分序列（相关辅助函数保持为内部实现不对外导出），并独占交付序列游标不变量与阶段-游标一致性不变量。更换实现时须保留生命周期操作语义、持久化 JSON 格式、中断恢复和回执校验行为。
+技能负责对外履行阶段输入与回执契约。默认的 `issue_delivery_v1` 策略决定唯一确定的阶段转换，并为合并、重新交付和集成验收绑定必需证据。内核将自动决策与完成记录一并提交。迁移方案提出后，流程暂停等待人工审批。编排器遵循 `next_action`，需要判断时通过 `resolve` 作出决策。只有新的派发授权允许启动任务。未启用此策略的快照保留显式路由和前置回执选择行为。`init` 严格负责创建或恢复运行，明确拒绝快捷计划输入。规划接受、PR 合并结算与无变更交付结算统一通过显式且互斥的派发 ID 锚点（`plan_dispatch_id`、`landing_dispatch_id`、`no_change_dispatch_id`）进行路由，不对外暴露命令式游标操作标志（`--mark-landed`、`--current-issue`、`--complete-sequence`）。`run-operations` 负责请求身份、新鲜度校验与幂等重放（重放返回历史决策记录，不改变控制状态、不倒退阶段），`workflow-policy` 在内部校验依赖顺序、构造单根或拆分序列（相关辅助函数保持为内部实现不对外导出），并独占交付序列游标不变量与阶段-游标一致性不变量。更换实现时须保留生命周期操作语义、持久化 JSON 格式、中断恢复和回执校验行为。
 
 ## 统一回执协议
 
@@ -125,7 +125,7 @@ Orchestrator 负责阶段推进，而 `dispatch` 自动推导状态驱动的 `En
 
 ## 工作流解耦
 
-具体的执行序列（如 Issue 交付、热修复或重构）以 JSON 工作流文件维护在 `skills/pc-orchestrator/workflows/` 下。默认工作流（`default.json` v2.0.0）仅保留 9 个纯认知技能阶段（`stage_1_plan`、`stage_2_work`、`stage_2_land`、`stage_4_refactor_audit`、`stage_4_refactor_execute`、`stage_5_redeliver`、`stage_3_verify`、`stage_6_research_record`、`scope_replan`），将环境准备与收尾/清理收归内核操作。Orchestrator 决定工作流如何推进。TypeScript 辅助代码实现固定的生命周期操作；工作流定义和回执模板仍是技能资源。资源路径应从已安装技能的真实检出目录解析，保证通过安装软链接以及在其他工作目录调用时仍能正常工作。
+具体的执行序列（如 Issue 交付、热修复或重构）以 JSON 工作流文件维护在 `skills/pc-orchestrator/workflows/` 下。默认工作流（`default.json` v3.0.0）仅保留 9 个纯认知技能阶段（`stage_1_plan`、`stage_2_work`、`stage_2_land`、`stage_4_refactor_audit`、`stage_4_refactor_execute`、`stage_5_redeliver`、`stage_3_verify`、`stage_6_research_record`、`scope_replan`），将环境准备与收尾/清理收归内核操作。工作流快照选择推进策略。TypeScript 辅助代码实现固定的生命周期操作；工作流定义和回执模板仍是技能资源。资源路径应从已安装技能的真实检出目录解析，保证通过安装软链接以及在其他工作目录调用时仍能正常工作。
 
 运行状态（RuntimeState）采用模式版本 `1.1`。`run-operations` 协调执行授权、自动环境准备、活动派发跟踪、内联 `complete`+`resolve` 结算、检查点式 `finish` 与原子存储提交；`workflow-policy` 纯函数式地求值阶段语义、`EnvironmentIntent`、`GateDisposition`（针对 `stage_4_refactor_audit`、`stage_3_verify` 和 `stage_6_research_record` 的 `mandatory` 与 `discretionary` 判定）、任务参数、按 Issue 隔离的交付与重规划预算、交付凭证有效性以及完成策略断言。早期 1.0 运行在 inspect 下保持只读，并拒绝写入与恢复。
 

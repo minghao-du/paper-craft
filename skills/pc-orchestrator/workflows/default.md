@@ -1,12 +1,12 @@
 # Default Issue Delivery Workflow
 
 - **Workflow Name**: default
-- **Version**: 2.0.0
+- **Version**: 3.0.0
 - **Initial Stage**: stage_1_plan
 - **Target**: Coordinate end-to-end issue delivery across 9 cognitive stages (planning, implementation with self-review, landing, pipeline refactoring, integrated verification, research recording, and scope replanning) with kernel-managed environment preparation and checkpointed closure/cleanup.
 - **Workflow Definition**: Defined in [default.json](default.json).
 
-Follow the run's workflow snapshot when resuming. The stages below describe the default 2.0.0 snapshot that declares `delivery_complete_stage: stage_4_refactor_audit`.
+Follow the run's workflow snapshot when resuming. The stages below describe the default 3.0.0 snapshot that declares `delivery_complete_stage: stage_4_refactor_audit`.
 
 For legacy 1.x snapshots, consult the run's saved `workflow_snapshot` via `inspect`.
 
@@ -35,7 +35,7 @@ During `dispatch`, the lifecycle kernel derives an `EnvironmentIntent` from the 
 
 ### Inline `complete` + `resolve` Settlement & Routing
 
-For standard transitions after a subagent completes, pass `resolve` steering flags directly on `complete` (`--decision`, `--reason`, `--next-stage`, `--plan-dispatch-id`, `--landing-dispatch-id`, `--no-change-dispatch-id`, `--skip-stage`) to settle the receipt and advance workflow routing in a single atomic step. The dispatch-ID anchors (`plan_dispatch_id`, `landing_dispatch_id`, and `no_change_dispatch_id`) are mutually exclusive. Standalone `resolve` remains available for pausing (`wait_user`, `halt`), resuming from a pause (bare `resolve --decision continue` resumes without mutating the delivery sequence or current stage), skipping a discretionary gate, or invoking terminal `finish`.
+The default snapshot selects `issue_delivery_v1`. Submit the report alone and follow [the kernel action](../SKILL.md#3-execution-loop). The kernel saves an automatic decision and completion together. Use explicit settlement when judgment is required. The dispatch-ID anchors (`plan_dispatch_id`, `landing_dispatch_id`, and `no_change_dispatch_id`) are mutually exclusive. Standalone `resolve` remains available for pausing (`wait_user`, `halt`), resuming from a pause (bare `resolve --decision continue` resumes without mutating the delivery sequence or current stage), skipping a discretionary gate, or invoking terminal `finish`.
 
 ### `GateDisposition` (`mandatory` vs `discretionary`)
 
@@ -118,7 +118,7 @@ Deliver the `current_issue_id` through the implementation stage and, when there 
 - **Expected Result**: The [implementation delivery evidence](../../pc-issue-work/SKILL.md#task-outputs), including `research_state_impact` (`"required"` | `"none"`) and `research_impact_reason`. Note: changed Git paths are collected deterministically by the kernel from Git rather than hand-listed in `result`.
 - **Routing**:
   - **Incomplete work**: When `complete` returns `continue_same_dispatch`, follow the [continuation and recovery procedure](../SKILL.md#same-conversation-continuation-for-incomplete-evidence).
-  - `succeeded` with a deliverable diff: Transition to `stage_2_land` (via inline `complete --decision continue --next-stage stage_2_land --reason "..."`), passing ONLY the current `stage_2_work` receipt in `predecessor_receipts`. A single delivery attempt covers work and landing.
+  - `succeeded` with a deliverable diff: The kernel selects landing on a positive Git diff and binds the current work receipt. A single delivery attempt covers work and landing.
   - `succeeded` with `result.no_change_base`: Review the current issue and attempt's work receipt, including the resolved target baseline SHA, empty PR diff evidence from the clean worktree, and passing evidence for each issue acceptance criterion. Check that the acceptance evidence applies to the target baseline. If it does, record the Git and acceptance rationale with `--decision continue --no-change-dispatch-id "<work_dispatch_id>" --reason "<rationale>" [--next-stage <stage>] [--skip-stage <stage>]` (symmetric with `--landing-dispatch-id`). The kernel atomically records the no-change delivery and advances `current_issue_id` to the next unsettled child item in topological order (selecting `stage_2_work` unless overridden) or, once all planned items are settled, marks the sequence completed, restores `current_issue_id = root_issue_id`, and routes to `delivery_complete_stage` (`stage_4_refactor_audit`) on initial completion (unless skipped or overridden via `--next-stage`) or the explicit `--next-stage` on targeted rework (or when skipping `delivery_complete_stage` while other gates remain unresolved). If the evidence is insufficient, route back to `stage_2_work` with a new attempt and the missing evidence. When an older receipt reports zero diff but lacks the baseline SHA, dispatch work to verify the comparison and complete the evidence. Reuse valid computation results from the predecessor receipt. It applies equally to direct delivery, decomposed delivery, and targeted rework.
   - `failed` or `rework_needed`: Execution stops and stays on `current_issue_id`. Initiate the next attempt for this issue via a new `dispatch` request with `attempt_intent: "new"`, which consumes only that issue's independent delivery budget. Other issues in the delivery sequence are unaffected, and previous attempt history is preserved without zeroing.
 
@@ -177,7 +177,7 @@ Organize touched pipeline files under scientific invariance with a human steerin
 - **Expected Result**: Native `result.outcome` (`plan_ready`, `no_change`, or `out_of_scope`). For `plan_ready`, include `ledgerPath` and a concise summary of proposed path mappings and rewiring in `result`.
 - **Routing**:
   - `no_change` with audit evidence: Advance toward `stage_3_verify` (or skip `stage_3_verify` only if its `GateDisposition` is `discretionary` and clearly satisfied).
-  - `plan_ready`: Record `resolve --decision wait_user` and present the migration ledger summary and path for user confirmation.
+  - `plan_ready`: The kernel pauses automatically. Present the migration ledger summary and path for user confirmation.
     - If approved: Dispatch `stage_4_refactor_execute` with the approved ledger receipt.
     - If skipped/rejected: Record the decision and advance to `stage_3_verify` (or evaluate its `GateDisposition`).
     - If scope adjustments requested: Dispatch replan or adjust scope.
@@ -203,7 +203,7 @@ Organize touched pipeline files under scientific invariance with a human steerin
 - **Inputs**: Approved migration ledger receipt, target pipeline path, compute environment. Reconcile ledger source paths with the new checkout before changes.
 - **Expected Result**: Native `result.outcome` (`completed`, `failed`, or `blocked`) and whether files changed. Receipt records changed files, verification evidence, current worktree state, and remaining consistency work.
 - **Routing**:
-  - `completed` with changes: Transition to `stage_5_redeliver` after required checks.
+  - `completed` with changes: Report the full verified commit. The kernel selects redelivery on a positive Git diff.
   - `failed` or `blocked`: Present Decision Board.
 
 ---
@@ -228,7 +228,7 @@ Organize touched pipeline files under scientific invariance with a human steerin
 - **Expected Result**: Native `result.outcome` of `landed` with `mergedCommit`.
 - **Routing**:
   - Apply Stage 2 landing gates and rework limit (max 3 delivery attempts). Use a fresh refactor specialist for structural repairs. Logic changes require replanning.
-  - `landed`: Because `stage_5_redeliver` (`pipeline_refactor_redeliver`) is a root-scoped refactor redelivery (not a sequence item), route directly via `--decision continue --next-stage stage_3_verify --reason "..."` without `--landing-dispatch-id` (`stage_3_verify` is `mandatory` whenever `refactor_landed` is true). Pass the re-delivery receipt alongside the previously accepted delivery evidence.
+  - `landed`: A confirmed refactor merge selects integrated verification automatically. It does not settle a sequence item. The kernel supplies the accepted evidence.
 
 ---
 
@@ -249,7 +249,7 @@ Organize touched pipeline files under scientific invariance with a human steerin
 - **Entry Gate**: All planned items have accepted delivery evidence, and pipeline audit found no applicable changes, the user declined the refactor plan, or the approved refactor landed. If `inspect.gate_dispositions.stage_3_verify` is `discretionary` (small pure-code `direct` delivery with `external_compute: "none"` and no `artifact_locations`), it may be skipped via `--skip-stage stage_3_verify` with rationale; when `mandatory` (`decomposed`, `refactor_landed`, `no_change`, `external_compute !== "none"`, or `artifact_locations` non-empty), dispatch is required. Remember: correctness > token saving; when in doubt, always dispatch `stage_3_verify`.
 - **Objective**: Verify every original parent requirement and acceptance threshold against the final integrated HEAD and combined artifacts (read-only verification; issue closure happens later in kernel `finish`). Check that delivered children collectively fulfill the parent, including cross-child integration.
 - **Environment**: `detached_commit` pinned to the integrated base commit prepared automatically by `dispatch`.
-- **Inputs**: Parent objective, acceptance criteria, and scoped accepted delivery, audit, and refactor receipts. Supply execution directory and expected SHA; the verifier validates `evaluatedHead` before checks. Pass both merge receipts and accepted no-change work receipts as delivery evidence for the integrated tree.
+- **Inputs**: Parent objective, acceptance criteria, and scoped accepted delivery, audit, and refactor receipts. Supply execution directory and expected SHA; the verifier validates `evaluatedHead` before checks. The kernel supplies both merge receipts and accepted no-change work receipts for the integrated tree.
 - **Expected Result**: Native `result.outcome` and `evaluatedHead`.
 - **Routing**:
   - `verified`: Every original parent acceptance criterion has passing evidence for that integrated HEAD. Evaluate `inspect.gate_dispositions.stage_6_research_record`: if `mandatory` (`research_state_impact === "required"`), transition to `stage_6_research_record`; if `discretionary` (`research_state_impact === "none"` across receipts), either dispatch `stage_6_research_record` when in doubt or skip via `--skip-stage stage_6_research_record` and invoke `resolve --decision finish`.

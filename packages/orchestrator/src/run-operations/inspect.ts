@@ -6,7 +6,7 @@ import { loadRun } from "../run-store/index.js";
 import { inspectDelivery, WorkflowIntegrityError } from "../workflow-policy/index.js";
 import type { DeliveryInspection } from "../workflow-policy/types.js";
 import { toDeliveryState } from "./domain-state.js";
-import { isFinished } from "./control.js";
+import { isFinished, nextAction } from "./control.js";
 import type {
   DecisionRecord,
   FinishCheck,
@@ -196,6 +196,7 @@ function buildRunInspection(state: RuntimeState): RunInspection {
   }
 
   return {
+    ...(state.workflow_snapshot.transition_policy ? { next_action: nextAction(state) } : {}),
     schema_version: state.schema_version ?? "1.1",
     workflow: state.workflow ?? "default",
     root_issue_id: state.root_issue_id,

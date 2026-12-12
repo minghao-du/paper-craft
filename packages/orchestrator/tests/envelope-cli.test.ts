@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { dispatchTask, initWorkflow } from '../src/run-operations/index.js';
 import {
   createTestDir,
+  writeManualWorkflow,
   runEnvelopeCli,
   runLifecycleKernelCli,
   runDispatchTaskCli,
@@ -118,6 +119,7 @@ describe('Task Input Envelope Core Features', () => {
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '88',
+      '--workflow', writeManualWorkflow(testEnv.dir),
     ]);
 
     const prepRes = runDispatchTaskCli(testEnv.dir, {

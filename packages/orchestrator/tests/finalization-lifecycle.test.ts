@@ -21,6 +21,7 @@ it("keeps a defective tree finalization open until the same worker supplies evid
       legacyWorkflowPath,
       JSON.stringify({
         ...baseWorkflow,
+        transition_policy: undefined,
         version: "1.1.0",
         stages: [
           ...baseWorkflow.stages,

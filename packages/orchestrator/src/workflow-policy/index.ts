@@ -1,4 +1,5 @@
 export * from "./types.js";
+export { decideTransition } from "./transition.js";
 export {
   loadAndValidateWorkflow,
   resolveCanonicalStage,
@@ -42,3 +43,4 @@ export {
   isLandingInvalidatedBySubsequentWork,
 } from "./evidence-and-completion.js";
 export type { WorkEvidenceEvaluation } from "./evidence-and-completion.js";
+export { requiredPredecessors } from "./predecessors.js";

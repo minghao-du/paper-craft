@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resolvePath } from '../../packages/workspace/src/git.js';
 import {
   createTestDir,
+  writeManualWorkflow,
   runLifecycleKernelCli,
   runDispatchTaskCli,
   runWorkspaceConfigCli,
@@ -407,6 +408,7 @@ describe('Issue #38: Workspace Config E2E', () => {
       'init',
       '--receipt-root', receiptRoot,
       '--root-issue', '150',
+      '--workflow', writeManualWorkflow(testEnv.dir),
       '--repo-dir', repoDir,
     ]);
     expect(initKernelRes.status).toBe(0);
