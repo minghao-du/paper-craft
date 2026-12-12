@@ -30,6 +30,11 @@ it('publishes job scratch without Git and holds unknown, stale and conflicting r
     // A stale durable result cannot fulfill this job's missing output.
     expect(deliver()).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('Missing required') });
     fs.writeFileSync(source, 'new');
+    fs.writeFileSync(declaration, JSON.stringify({ outputs: ['results'], required: [] }));
+    expect(deliver()).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('required') });
+    expect(fs.readFileSync(target, 'utf8')).toBe('old');
+    expect(fs.readFileSync(source, 'utf8')).toBe('new');
+    fs.writeFileSync(declaration, JSON.stringify({ outputs: ['results'], required: [relative] }));
     expect(deliver()).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining(relative) });
     expect(fs.readFileSync(target, 'utf8')).toBe('old');
     expect(fs.readFileSync(source, 'utf8')).toBe('new');

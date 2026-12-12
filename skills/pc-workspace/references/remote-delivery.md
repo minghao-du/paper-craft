@@ -84,9 +84,11 @@ from `output_paths` and `disposable` combines the standard regenerable cache/ign
 
 Keep its `outputs` and `disposable`, add any task-specific output roots or disposable patterns
 (for example, `"tmp"`, `"*.slurm"`), and set `required` from the task's acceptance criteria (for
-example, `["results/table.tsv"]`). `outputs` and `required` must be safe relative paths;
-`disposable` supports both relative paths and `ignored-policy` glob patterns (segment match when
-no `/`, full-path prefix or glob match when `/` is present).
+example, `["results/table.tsv"]`). `required` must list at least one file evidencing this run;
+the exported `"required": []` is a template placeholder, and `deliver-artifacts.py` blocks an empty
+`required`. `outputs` and `required` must be safe relative paths; `disposable` supports both
+relative paths and `ignored-policy` glob patterns (segment match when no `/`, full-path prefix or
+glob match when `/` is present).
 
 Start with an empty output scratch. If the task authorizes reuse, record why the earlier result
 applies to this revision, inputs, and parameters, and declare its previously verified digest in
@@ -94,11 +96,30 @@ applies to this revision, inputs, and parameters, and declare its previously ver
 Stage the finished declaration as `control/artifacts.json` alongside
 [deliver-artifacts.py](../scripts/deliver-artifacts.py) in `control` on the execution host.
 
+## Verification-only runs
+
+Every `external_compute` job object requires a `delivered` receipt with non-empty
+`checked_artifacts` (which equals `required`).
+
+- Remote tasks that only run tests, audits, or checks (no result files) still allocate a run via
+  `remote-plan` and `allocate_script`, execute from the staged `code` directory, and treat the
+  durable `remote_workspace` (including audited files) as read-only input; do not run them directly
+  in the durable root.
+- Primary pattern: the launcher writes the test/audit log or report into scratch under a declared
+  output root (adding a task-specific output root to `outputs` if `output_paths` has none) and
+  lists it in `required`.
+- `reuse` + `required` only applies when the task verifies files accepted earlier, with digests
+  taken from that accepted evidence; never compute fresh digests of files this task produced or
+  modified in place.
+- Changes a task makes still go through scratch and delivery, never written directly to the durable
+  root.
+
 ## Physical delivery (`deliver-artifacts.py`)
 
 After all writers exit, stage any launcher logs selected for delivery into their declared paths
 under scratch. Run the bound `deliver_command` returned by `remote-plan` on the execution host
-(passing `--declaration -` if reading the declaration from standard input).
+where the payload ran, through the platform skill's execution route (passing `--declaration -` if
+reading the declaration from standard input).
 
 The helper inspects the entire scratch directory, skips entries matching `disposable`, checks
 `required` outputs and `reuse` digests, and atomically publishes regular files at their original

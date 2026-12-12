@@ -169,6 +169,8 @@ def deliver(scratch, project, request):
         raise ValueError("Declare the required outputs before execution")
     outputs = path_list(request, "outputs")
     required = path_list(request, "required")
+    if not required:
+        raise ValueError("Declare at least one required output that evidences this run (see remote-delivery.md)")
     disposable = pattern_list(request, "disposable")
     reuse = request.get("reuse", {})
     if not isinstance(reuse, dict):
