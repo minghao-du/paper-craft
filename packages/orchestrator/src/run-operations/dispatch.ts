@@ -496,7 +496,9 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     provider: task.provider,
     environment: {
       working_directory: workingDirectory,
-      ...(primaryCheckout ? { primary_checkout: primaryCheckout } : {}),
+      ...(primaryCheckout && task.environmentIntent.kind !== "detached_commit"
+        ? { primary_checkout: primaryCheckout }
+        : {}),
       repository,
       base_branch: baseBranch,
       branch: resolvedBranch,

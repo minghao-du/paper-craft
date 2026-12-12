@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { loadWorkspaceConfig, parseRepoFromUrl } from '../../workspace-config/src/index.js';
+import { loadWorkspaceConfig, parseRepoFromUrl } from './config.js';
 import {
   fetchRef,
   findPrimaryCheckout,

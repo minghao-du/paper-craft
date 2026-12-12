@@ -4,9 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup } from '../src/cleanup.js';
-import { resolvePath } from '../src/git.js';
+import { getGitCommonDir, resolvePath } from '../src/git.js';
+import { prepare } from '../src/prepare.js';
+import { getReadOnlyViewManifestPath } from '../src/readonly-view.js';
 import { mapCleanupResultToExternalReport, mapToCleanupRequest } from '../src/task-io.js';
-import { CleanupCandidate, type VenvConfirmation, WorkspaceError } from '../src/types.js';
+import { CleanupCandidate, WorkspaceError } from '../src/types.js';
 
 interface TestContext {
   tempDir: string;
@@ -381,7 +383,7 @@ describe('Workspace Cleanup (cleanup)', () => {
 
     expect(result.outcome).toBe('incomplete');
     expect(result.candidates[0].worktree?.status).toBe('retained');
-    expect(result.candidates[0].worktree?.reasonCode).toBe('DIRTY_WORKTREE');
+    expect(result.candidates[0].worktree?.reasonCode).toBe('WORKTREE_CHANGED');
     expect(result.candidates[0].remoteBranch?.status).toBe('retained');
     expect(result.candidates[0].localBranch?.status).toBe('retained');
 
@@ -715,7 +717,7 @@ describe('Workspace Cleanup (cleanup)', () => {
     // Candidate B retained!
     const candB = result.candidates[1];
     expect(candB.worktree?.status).toBe('retained');
-    expect(candB.worktree?.reasonCode).toBe('DIRTY_WORKTREE');
+    expect(candB.worktree?.reasonCode).toBe('WORKTREE_CHANGED');
     expect(fs.existsSync(worktreeB)).toBe(true);
   });
 
@@ -987,7 +989,7 @@ describe('Workspace Cleanup (cleanup)', () => {
     expect(fs.existsSync(primaryIgnoreDoc)).toBe(true);
   });
 
-  it('retains worktree and preserves caches when protected ignored files exist or PR is unmerged', () => {
+  it('retains worktree and preserves caches when blocking files exist or PR is unmerged', () => {
     fs.writeFileSync(
       path.join(ctx.repoDir, '.gitignore'),
       '.paper-craft/\n.pytest_cache/\nresults/\n.venv\n.venv/\n',
@@ -1009,7 +1011,6 @@ describe('Workspace Cleanup (cleanup)', () => {
           push_remote: 'origin',
           base_branch: 'main',
           worktree_container: '../worktrees',
-          protected_ignored: ['.pytest_cache/keep.txt'],
         },
         null,
         2,
@@ -1028,16 +1029,14 @@ describe('Workspace Cleanup (cleanup)', () => {
     runGit(ctx.repoDir, 'checkout', 'main');
     runGit(ctx.repoDir, 'worktree', 'add', worktreeDir, 'issue-71');
 
-    // Mix of cleanable cache, protected_ignored, real .venv, and results/
+    // Mix of cleanable cache, real local .venv, and non-symlink results/
     const cacheFile = path.join(worktreeDir, '.pytest_cache', 'tmp.txt');
-    const keepFile = path.join(worktreeDir, '.pytest_cache', 'keep.txt');
     const resultsFile = path.join(worktreeDir, 'results', 'out.csv');
     const realVenvFile = path.join(worktreeDir, '.venv', 'pyvenv.cfg');
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
     fs.mkdirSync(path.dirname(resultsFile), { recursive: true });
     fs.mkdirSync(path.dirname(realVenvFile), { recursive: true });
     fs.writeFileSync(cacheFile, 'tmp', 'utf-8');
-    fs.writeFileSync(keepFile, 'keep', 'utf-8');
     fs.writeFileSync(resultsFile, 'a,b\n1,2\n', 'utf-8');
     fs.writeFileSync(realVenvFile, 'home = /usr/bin', 'utf-8');
 
@@ -1076,16 +1075,13 @@ describe('Workspace Cleanup (cleanup)', () => {
     );
 
     expect(resDirty.outcome).toBe('incomplete');
-    expect(resDirty.candidates[0].worktree?.reasonCode).toBe('DIRTY_WORKTREE');
-    expect(resDirty.candidates[0].worktree?.reason).toContain('.pytest_cache/keep.txt');
+    expect(resDirty.candidates[0].worktree?.reasonCode).toBe('WORKTREE_CHANGED');
     // Zero partial deletions occurred
     expect(fs.existsSync(cacheFile)).toBe(true);
-    expect(fs.existsSync(keepFile)).toBe(true);
     expect(fs.existsSync(resultsFile)).toBe(true);
     expect(fs.existsSync(realVenvFile)).toBe(true);
 
     // Even with only safe cache remaining, an OPEN PR must NOT delete the cache
-    fs.rmSync(keepFile);
     fs.rmSync(path.join(worktreeDir, 'results'), { recursive: true, force: true });
     fs.rmSync(path.join(worktreeDir, '.venv'), { recursive: true, force: true });
 
@@ -1116,221 +1112,101 @@ describe('Workspace Cleanup (cleanup)', () => {
     expect(resUnmerged.candidates[0].remoteBranch?.reasonCode).toBe('PR_VERIFICATION_FAILED');
     expect(fs.existsSync(cacheFile)).toBe(true);
   });
-  function detachedPreservationFixture(): {
-    worktree: string;
-    run: (confirmation?: VenvConfirmation) => ReturnType<typeof cleanup>;
-  } {
-    const worktree = path.join(ctx.tempDir, 'verify');
-    runGit(ctx.repoDir, 'worktree', 'add', '--detach', worktree);
-    const candidate = {
-      kind: 'detached',
-      worktree,
-      commit: runGit(worktree, 'rev-parse', 'HEAD'),
-      ownership_evidence: { root_issue_id: '72', issue: '72', source: 'verify-receipt' },
-      consumers_finished: true,
-      verification_completed: true,
-    };
-    return {
-      worktree,
-      run: (venvConfirmation) => cleanup(mapToCleanupRequest({
-        task: { root_issue_id: '72' },
-        inputs: { parameters: { candidates: [{
-          ...candidate,
-          ...(venvConfirmation ? { venv_confirmation: venvConfirmation } : {}),
-        }] } },
-      }, { repoDir: ctx.repoDir }).request),
-    };
-  }
 
-  function writeAt(root: string, relative: string, content: string): void {
-    const file = path.join(root, relative);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, content);
-  }
+  it('cleans up detached read-only projection, scratch, and symlinks without mutating primary, and blocks if tampered', () => {
+    fs.writeFileSync(
+      path.join(ctx.repoDir, '.gitignore'),
+      '.paper-craft/\n.venv\nresults\n.pytest_cache/\n',
+      'utf-8',
+    );
+    runGit(ctx.repoDir, 'add', '.gitignore');
+    runGit(ctx.repoDir, 'commit', '-m', 'Add ignore rules for readonly cleanup');
+    runGit(ctx.repoDir, 'push', 'origin', 'main');
+    const headCommit = runGit(ctx.repoDir, 'rev-parse', 'HEAD');
 
-  it('retains both outputs on conflict and merges durable results across an idempotent retry', () => {
-    const { worktree, run } = detachedPreservationFixture();
-    writeAt(ctx.repoDir, '.paper-craft/workspace-config.json', JSON.stringify({
-      schema_version: '1.0',
-      preserve_paths: ['custom/output'],
-      shared_paths: ['processed/shared'],
-      cleanable_ignored: ['results/', 'logs/'],
-      protected_ignored: ['research-state'],
-    }));
-    writeAt(ctx.repoDir, '.git/info/exclude', 'results/\nlogs/\nresearch-state/\n.pytest_cache/\n');
-    writeAt(worktree, 'results/a.csv', 'new result');
-    writeAt(ctx.repoDir, 'results/a.csv', 'existing result');
-    writeAt(worktree, 'processed/data', 'input');
-    writeAt(ctx.repoDir, 'processed/shared/source', 'primary data');
-    fs.symlinkSync(path.join(ctx.repoDir, 'processed/shared'), path.join(worktree, 'processed/shared'));
-    writeAt(worktree, 'logs/run.log', 'log');
-    writeAt(worktree, 'research-state/notes.md', 'notes');
-    writeAt(worktree, 'custom/output/trace', 'trace');
-    writeAt(worktree, '.pytest_cache/data', 'cache');
+    const configDir = path.join(ctx.repoDir, '.paper-craft');
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.mkdirSync(path.join(ctx.repoDir, '.venv', 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(ctx.repoDir, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n', 'utf-8');
+    fs.mkdirSync(path.join(ctx.repoDir, 'results'), { recursive: true });
+    fs.writeFileSync(path.join(ctx.repoDir, 'results', 'out.csv'), 'a,b\n1,2\n', 'utf-8');
+    fs.writeFileSync(path.join(configDir, 'compute.md'), '# Compute\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(configDir, 'workspace-config.json'),
+      JSON.stringify({
+        schema_version: '1.0',
+        delivery_target: 'owner/test-repo',
+        base_remote: 'origin',
+        push_remote: 'origin',
+        base_branch: 'main',
+        worktree_container: '../worktrees',
+        shared_paths: ['.venv', '.paper-craft/compute.md'],
+        output_paths: ['results'],
+      }),
+      'utf-8',
+    );
 
-    expect(run().candidates[0].worktree?.reason).toContain('results/a.csv');
-    expect(fs.readFileSync(path.join(ctx.repoDir, 'results/a.csv'), 'utf8')).toBe('existing result');
-    expect(fs.readFileSync(path.join(worktree, 'results/a.csv'), 'utf8')).toBe('new result');
-    expect(fs.existsSync(path.join(worktree, '.pytest_cache/data'))).toBe(true);
-    expect(fs.existsSync(path.join(ctx.repoDir, 'processed/data'))).toBe(false);
-
-    writeAt(ctx.repoDir, 'results/a.csv', 'new result');
-    expect(run()).toMatchObject({ outcome: 'cleaned', candidates: [{
-      worktree: { status: 'removed' }, preservation: { destination: ctx.repoDir, count: 5 },
-    }] });
-    expect(fs.existsSync(worktree)).toBe(false);
-    expect(fs.readFileSync(path.join(ctx.repoDir, 'results/a.csv'), 'utf8')).toBe('new result');
-    expect(fs.readFileSync(path.join(ctx.repoDir, 'processed/data'), 'utf8')).toBe('input');
-    expect(fs.readFileSync(path.join(ctx.repoDir, 'processed/shared/source'), 'utf8')).toBe('primary data');
-    expect(fs.readFileSync(path.join(ctx.repoDir, 'logs/run.log'), 'utf8')).toBe('log');
-    expect(fs.readFileSync(path.join(ctx.repoDir, 'research-state/notes.md'), 'utf8')).toBe('notes');
-    expect(fs.readFileSync(path.join(ctx.repoDir, 'custom/output/trace'), 'utf8')).toBe('trace');
-    expect(run().candidates[0].worktree?.status).toBe('already_absent');
-  });
-
-  it('preserves a real environment as a unit and retains the source when a symlink still depends on it', () => {
-    const { worktree, run } = detachedPreservationFixture();
-    writeAt(worktree, '.venv/pyvenv.cfg', 'home = /usr/bin\n');
-    writeAt(worktree, '.venv/bin/entrypoint', `#!${worktree}/.venv/bin/python\n`);
-    fs.symlinkSync(path.join(worktree, '.venv/bin/entrypoint'), path.join(worktree, '.venv/bin/python'));
-
-    expect(run().candidates[0].worktree?.reason).toMatch(/still targets the source worktree/i);
-    expect(fs.readlinkSync(path.join(ctx.repoDir, '.venv/bin/python')))
-      .toBe(path.join(worktree, '.venv/bin/entrypoint'));
-    expect(fs.readFileSync(path.join(ctx.repoDir, '.venv/bin/entrypoint'), 'utf8')).toContain(worktree);
-    expect(fs.existsSync(path.join(worktree, '.venv/pyvenv.cfg'))).toBe(true);
-    expect(run().outcome).toBe('incomplete');
-  });
-
-  it('requires matching usability evidence before clearing a relocatable real environment', () => {
-    const { worktree, run } = detachedPreservationFixture();
-    writeAt(worktree, '.venv/pyvenv.cfg', 'home = /usr/bin\n');
-    writeAt(worktree, '.venv/lib/python3/site-packages/module.py', `# Built in ${worktree}\n`);
-    fs.mkdirSync(path.join(worktree, '.venv/bin'));
-    fs.symlinkSync('/bin/sh', path.join(worktree, '.venv/bin/python'));
-    fs.symlinkSync('python', path.join(worktree, '.venv/bin/python3'));
-    const pending = run();
-    const reason = pending.candidates[0].worktree?.reason;
-    expect(pending.outcome).toBe('incomplete');
-    expect(reason).toContain('Confirm usability');
-    expect(pending.candidates[0]).toMatchObject({
-      preservation: { destination: ctx.repoDir, count: 1 },
-      worktree: { reasonCode: 'VENV_CONFIRMATION_REQUIRED' },
+    const detachedPath = path.join(ctx.tempDir, 'worktrees', 'verify-72');
+    prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'detached', commit: headCommit, path: detachedPath },
     });
-    expect(fs.existsSync(worktree)).toBe(true);
-    const fingerprint = reason?.match(/fingerprint=([a-f0-9]{64})/)?.[1];
-    expect(fingerprint).toBeDefined();
-    const evidence = { destination: path.join(ctx.repoDir, '.venv'), fingerprint: fingerprint!, source: 'fixture verification receipt' };
-    expect(run({ ...evidence, fingerprint: 'a'.repeat(64) }).outcome).toBe('incomplete');
-    expect(run({ ...evidence, destination: path.join(worktree, '.venv') }).outcome).toBe('incomplete');
-    expect(run(evidence).outcome).toBe('cleaned');
-    expect(fs.existsSync(worktree)).toBe(false);
-    expect(fs.readlinkSync(path.join(ctx.repoDir, '.venv/bin/python3'))).toBe('python');
-    expect(fs.readFileSync(path.join(ctx.repoDir, '.venv/lib/python3/site-packages/module.py'), 'utf8'))
-      .toBe(`# Built in ${worktree}\n`);
-  });
 
-  it('retains protected examples in bounded diagnostics and blocks unsafe destination traversal', () => {
-    const { worktree, run } = detachedPreservationFixture();
-    writeAt(ctx.repoDir, '.paper-craft/workspace-config.json', JSON.stringify({
-      schema_version: '1.0',
-      protected_ignored: ['results/private'],
-    }));
-    writeAt(ctx.repoDir, '.git/info/exclude', 'results/\n');
-    writeAt(worktree, 'results/private/a', 'private');
-    for (let index = 0; index < 20; index += 1) {
-      writeAt(worktree, `unknown/${'a'.repeat(220)}-${index}`, 'unknown');
-    }
-    const reason = run().candidates[0].worktree?.reason;
-    expect(reason).toContain('results/private/a');
-    expect(reason).toContain('more');
-    expect(Buffer.byteLength(reason ?? '')).toBeLessThanOrEqual(2048);
-    fs.rmSync(path.join(worktree, 'unknown'), { recursive: true });
-    fs.rmSync(path.join(worktree, 'results/private'), { recursive: true });
-    fs.mkdirSync(path.join(ctx.tempDir, 'outside'));
-    fs.symlinkSync(path.join(ctx.tempDir, 'outside'), path.join(ctx.repoDir, 'results'));
-    writeAt(worktree, 'results/write.csv', 'important');
-    expect(run().candidates[0].worktree?.reason).toContain('Unsafe parent');
-    expect(fs.readdirSync(path.join(ctx.tempDir, 'outside'))).toEqual([]);
-    expect(fs.existsSync(path.join(worktree, 'results/write.csv'))).toBe(true);
-  });
+    const manifestPath = getReadOnlyViewManifestPath(getGitCommonDir(ctx.repoDir), detachedPath);
+    expect(fs.existsSync(manifestPath)).toBe(true);
 
-  it('retains an output file that would occupy a tracked but locally absent destination directory', () => {
-    const { worktree, run } = detachedPreservationFixture();
-    writeAt(ctx.repoDir, 'results/folder/tracked', 'tracked');
-    runGit(ctx.repoDir, 'add', 'results/folder/tracked');
-    runGit(ctx.repoDir, 'commit', '-m', 'Track result fixture');
-    fs.rmSync(path.join(ctx.repoDir, 'results/folder'), { recursive: true });
-    writeAt(worktree, 'results/folder', 'important output');
-    expect(run().candidates[0].worktree?.reason).toContain('Tracked destination results/folder');
-    expect(fs.existsSync(path.join(ctx.repoDir, 'results/folder'))).toBe(false);
-    expect(fs.readFileSync(path.join(worktree, 'results/folder'), 'utf8')).toBe('important output');
-  });
+    // Add scratch output and cache inside detached worktree
+    fs.mkdirSync(path.join(detachedPath, 'scratch'), { recursive: true });
+    fs.writeFileSync(path.join(detachedPath, 'scratch', 'run.log'), 'verified\n');
+    fs.mkdirSync(path.join(detachedPath, '.pytest_cache'), { recursive: true });
+    fs.writeFileSync(path.join(detachedPath, '.pytest_cache', 'v.json'), '{}');
 
-  function withGitShim(script: string, run: () => void): void {
-    const gitPath = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
-    const shim = path.join(ctx.tempDir, 'bin');
-    fs.mkdirSync(shim);
-    fs.writeFileSync(path.join(shim, 'git'), `#!/bin/sh
-real_git="${gitPath}"
-${script}
-exec "$real_git" "$@"
-`, { mode: 0o755 });
-    const previousPath = process.env.PATH;
-    process.env.PATH = `${shim}${path.delimiter}${previousPath ?? ''}`;
-    try {
-      run();
-    } finally {
-      if (previousPath === undefined) delete process.env.PATH;
-      else process.env.PATH = previousPath;
-    }
-  }
+    // Tampering with read-only projection must retain worktree with WORKTREE_CHANGED
+    const projectedOut = path.join(detachedPath, 'results', 'out.csv');
+    fs.chmodSync(projectedOut, 0o644);
+    fs.writeFileSync(projectedOut, 'tampered\n');
+    fs.chmodSync(projectedOut, 0o444);
 
-  it('retains the worktree on Git status overflow and reports separately inventoried protected paths', () => {
-    const { worktree, run } = detachedPreservationFixture();
-    writeAt(ctx.repoDir, '.paper-craft/workspace-config.json', JSON.stringify({
-      schema_version: '1.0', protected_ignored: ['results/private'],
-    }));
-    writeAt(ctx.repoDir, '.git/info/exclude', 'results/\n');
-    writeAt(worktree, 'results/private/a', 'private');
-    writeAt(worktree, 'results/report.csv', 'durable output');
-    // Answer the targeted status query with real Git while exercising
-    // the buffer limit without creating tens of thousands of files.
-    withGitShim(`
-if [ "$#" -eq 8 ] && [ "$3" = "--porcelain=v1" ]; then
-  exec "${process.execPath}" -e 'process.stdout.write(("?? unknown/other" + String.fromCharCode(0)).repeat(1100000))'
-fi
-`, () => {
-      const reason = run().candidates[0].worktree?.reason;
-      expect(reason).toContain('Git status inventory is incomplete');
-      expect(reason).toContain('results/private/a');
-      expect(Buffer.byteLength(reason ?? '')).toBeLessThanOrEqual(2048);
-      expect(fs.existsSync(path.join(ctx.repoDir, 'results/report.csv'))).toBe(false);
-      expect(fs.existsSync(path.join(worktree, 'results/report.csv'))).toBe(true);
+    const runDetachedCleanup = () => cleanup(mapToCleanupRequest({
+      task: { root_issue_id: '72' },
+      inputs: {
+        parameters: {
+          candidates: [{
+            kind: 'detached',
+            worktree: detachedPath,
+            commit: headCommit,
+            ownership_evidence: { root_issue_id: '72', issue: '72', source: 'verify-receipt' },
+            consumers_finished: true,
+            verification_completed: true,
+          }],
+        },
+      },
+    }, { repoDir: ctx.repoDir }).request);
+
+    const blocked = runDetachedCleanup();
+    expect(blocked.outcome).toBe('incomplete');
+    expect(blocked.candidates[0].worktree?.reasonCode).toBe('WORKTREE_CHANGED');
+    expect(blocked.candidates[0].worktree?.reason).toContain('results/out.csv');
+    expect(fs.existsSync(detachedPath)).toBe(true);
+
+    // Clear scratch, re-prepare to refresh clean projection, then re-add scratch and verify cleanup succeeds
+    fs.rmSync(path.join(detachedPath, 'scratch'), { recursive: true, force: true });
+    prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'detached', commit: headCommit, path: detachedPath },
     });
-  });
+    fs.mkdirSync(path.join(detachedPath, 'scratch'), { recursive: true });
+    fs.writeFileSync(path.join(detachedPath, 'scratch', 'run.log'), 'verified\n');
 
-  it('retains staged bytes after worktree removal when the verified destination disappears', () => {
-    const { worktree, run } = detachedPreservationFixture();
-    writeAt(worktree, 'results/report.csv', 'sole durable output');
-    const primaryCopy = path.join(ctx.repoDir, 'results/report.csv');
-    withGitShim(`
-if [ "$1" = "worktree" ] && [ "$2" = "remove" ]; then
-  "$real_git" "$@" || exit "$?"
-  exec "${process.execPath}" -e 'require("node:fs").unlinkSync(process.argv[1])' "${primaryCopy}"
-fi
-`, () => {
-      const response = run().candidates[0];
-      expect(response.worktree?.reasonCode).toBe('STAGED_SOURCE_RETAINED');
-      expect(response.preservation).toBeUndefined();
-      expect(fs.existsSync(worktree)).toBe(false);
-      expect(fs.existsSync(primaryCopy)).toBe(false);
-      const stage = fs.readdirSync(ctx.tempDir).find((name) => name.startsWith('.pc-cleanup-'));
-      expect(stage).toBeDefined();
-      expect(fs.readFileSync(path.join(ctx.tempDir, stage!, 'results/report.csv'), 'utf8'))
-        .toBe('sole durable output');
-      expect(run().candidates[0].worktree?.reason).toContain(path.join(ctx.tempDir, stage!));
-    });
+    const cleaned = runDetachedCleanup();
+    expect(cleaned.outcome).toBe('cleaned');
+    expect(cleaned.candidates[0].worktree?.status).toBe('removed');
+    expect(fs.existsSync(detachedPath)).toBe(false);
+    expect(fs.existsSync(manifestPath)).toBe(false);
+    // Primary checkout assets remain completely untouched
+    expect(fs.readFileSync(path.join(ctx.repoDir, 'results', 'out.csv'), 'utf8')).toBe('a,b\n1,2\n');
+    expect(fs.readFileSync(path.join(ctx.repoDir, '.paper-craft', 'compute.md'), 'utf8')).toBe('# Compute\n');
+    expect(fs.existsSync(path.join(ctx.repoDir, '.venv', 'pyvenv.cfg'))).toBe(true);
   });
 
   it('cleans up a merged branch with verifiedMerge via pure Git even when ghRunner throws, and rejects invalid mergedCommit SHAs', () => {

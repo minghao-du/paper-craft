@@ -63,7 +63,7 @@ The Task Input Envelope schema contains 7 top-level sections:
 1. `schema_version`: Always `"1.0"`.
 2. `task`: `{ "logical_stage": string, "step_index": int, "attempt": int, "root_issue_id": string, "current_issue_id": string }` (`step_index` uniquely identifies every invocation in the run; `attempt` reflects the active issue's current `delivery_attempt` or, on replanning roles, replan count rather than per-stage invocation count).
 3. `provider`: `{ "type": "skill", "target": string, "args": string[] }`.
-4. `environment`: `{ "working_directory": string, "repository": string, "base_branch": string, "branch": string | null, "commit": string | null }`.
+4. `environment`: `{ "working_directory": string, "primary_checkout"?: string, "repository": string, "base_branch": string, "branch": string | null, "commit": string | null }` (`primary_checkout` is omitted on `issue_verify` detached envelopes).
 5. `inputs`: `{ "objective": string, "scope": string, "acceptance_criteria": string[], "predecessor_receipts": string[], "parameters": object }`.
 6. `contract`: `{ "receipt_path": string, "receipt_template": string }`.
 7. `budgets`: `{ "delivery_attempts_used": int, "delivery_attempts_max": int, "replans_used": int, "replans_max": int }`.
@@ -183,7 +183,7 @@ The helper commands below use that checkout explicitly and work from any task wo
 
 ### 2. Workflow Entry & Configuration Gate
 Before creating task worktrees or dispatching stages, initialize or resume the run in a single call:
-1. **Single-Call Entry & Configuration Validation**: Run `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" init --receipt-root "<receipt_root>" --root-issue <root_id> --repo-dir <repo_dir> --require-config` (without a separate pre-check `workspace-config` CLI call).
+1. **Single-Call Entry & Configuration Validation**: Run `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" init --receipt-root "<receipt_root>" --root-issue <root_id> --repo-dir <repo_dir> --require-config` (without a separate pre-check `packages/workspace/src/cli.ts validate` call).
 2. **Missing / Invalid Configuration Handling**: If `init --require-config` fails due to missing or invalid `.paper-craft/workspace-config.json`, halt immediately to the Decision Board. Clearly explain the missing configuration and guide the user to run `/pc-config`. Do NOT dispatch stages on the error path.
 
 ### 3. Execution Loop
@@ -198,7 +198,7 @@ For each cognitive stage defined in the loaded workflow:
    - Match the returned native `result` against the stage's routing table and run `complete` — passing inline `resolve` steering flags directly on `complete` when advancing immediately:
      `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" complete --receipt-root "<receipt_root>" --report '<compact_json_report>' [--decision <continue|wait_user|halt|finish> --reason "<reason>" [--next-stage <stage>] [--plan-dispatch-id <dispatch_id>] [--landing-dispatch-id <dispatch_id>] [--no-change-dispatch-id <work_dispatch_id>] [--skip-stage <stage>]]`.
    - On `continue_same_dispatch`, follow the [same-conversation continuation](#same-conversation-continuation-for-incomplete-evidence) before routing.
-   - The kernel validates report integrity (the 4 required fields), tags completion with the active dispatch's `issue_id`, physically verifies that the assigned receipt file exists on disk and is non-empty (`st_size > 0`), and when inline `resolve` flags are supplied, atomically commits the steering decision in the same operation. If malformed, missing, or empty, halt to the Decision Board.
+   - The kernel validates report integrity (the 4 required fields), tags completion with the active dispatch's `issue_id`, physically verifies that the assigned receipt file exists on disk and is non-empty (`st_size > 0`), runs post-stage `workspace.verify` hygiene/integrity checks when applicable, and when inline `resolve` flags are supplied, atomically commits the steering decision in the same operation. If malformed, missing, or empty, halt to the Decision Board.
    - Completing a task preserves any existing pause decision (`halt`/`wait_user`). If execution outcome is unknown or in flight, verify against original execution rather than guessing or restarting.
    - Release the worker through the adapter only after the kernel records completion.
 4. **Standalone Steering, Gate Dispositions & Routing Rules**:

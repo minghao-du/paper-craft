@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isParentDir, listRemotes, resolvePath, runGit as gitRunGit } from './git.js';
 
 export const SCHEMA_VERSION = '1.0';
 export const CONFIG_REL_PATH = '.paper-craft/workspace-config.json';
@@ -18,16 +19,15 @@ export const ALLOWED_WORKSPACE_CONFIG_KEYS = [
   'delivery_attempts_max',
   'replans_max',
   'shared_paths',
-  'preserve_paths',
+  'output_paths',
   'cleanable_ignored',
-  'protected_ignored',
 ] as const;
+const ALLOWED_KEY_SET = new Set<string>(ALLOWED_WORKSPACE_CONFIG_KEYS);
+
 export const DEFAULT_WORKTREE_CONTAINER = '../project-worktrees';
 export const DEFAULT_WORKFLOW = 'default';
 export const DEFAULT_DELIVERY_ATTEMPTS_MAX = 3;
 export const DEFAULT_REPLANS_MAX = 2;
-
-export const DEFAULT_PRESERVE_PATHS = ['processed', 'results', 'logs', 'research-state'] as const;
 
 /**
  * Regenerable runtime/tool caches and OS metadata that verified worktree cleanup
@@ -56,11 +56,6 @@ export const DEFAULT_CLEANABLE_IGNORED: readonly string[] = [
   '.DS_Store',
 ];
 
-/** Project-specific non-Git outputs extend the standard durable roots. */
-export function resolvePreservePaths(additional: readonly string[]): string[] {
-  return [...new Set([...DEFAULT_PRESERVE_PATHS, ...additional])];
-}
-
 /** Project-specific cleanable ignored patterns extend the standard regenerable cache defaults. */
 export function resolveCleanableIgnored(additional: readonly string[]): string[] {
   return [...new Set([...DEFAULT_CLEANABLE_IGNORED, ...additional])];
@@ -71,7 +66,8 @@ export type SharedPathHygieneErrorCode =
   | 'PRIVATE_PATH'
   | 'TRACKED'
   | 'NOT_IGNORED'
-  | 'TRAILING_SLASH_ONLY';
+  | 'TRAILING_SLASH_ONLY'
+  | 'NOT_A_DIRECTORY';
 
 export type SharedPathHygieneResult =
   | {
@@ -100,9 +96,8 @@ export interface ResolvedWorkspaceConfig {
   repo_checkout: string;
   worktree_container_resolved: string;
   shared_paths: string[];
-  preserve_paths: string[];
+  output_paths: string[];
   cleanable_ignored: string[];
-  protected_ignored: string[];
 }
 
 export interface WorkspaceConfigOverrides {
@@ -112,13 +107,11 @@ export interface WorkspaceConfigOverrides {
   base_branch?: string;
   worktree_container?: string;
   workflow?: string;
-  default_workflow?: string;
   delivery_attempts_max?: number;
   replans_max?: number;
   shared_paths?: string[];
-  preserve_paths?: string[];
+  output_paths?: string[];
   cleanable_ignored?: string[];
-  protected_ignored?: string[];
 }
 
 export interface ResolveWorkspaceConfigOptions {
@@ -198,22 +191,6 @@ export function normalizeRelativePathList(
     }
   }
   return { items, errors };
-}
-
-/** Like pathlib.resolve(strict=False), resolve existing symlink prefixes too. */
-function resolvePath(value: string): string {
-  const absolute = path.resolve(value);
-  if (fs.existsSync(absolute)) return fs.realpathSync(absolute);
-  const parent = path.dirname(absolute);
-  return parent === absolute ? absolute : path.join(resolvePath(parent), path.basename(absolute));
-}
-
-function isParentDir(parent: string, child: string): boolean {
-  const p = resolvePath(parent);
-  const c = resolvePath(child);
-  if (p === c) return true;
-  const rel = path.relative(p, c);
-  return !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
 function isStrictParentDir(parent: string, child: string): boolean {
@@ -302,7 +279,7 @@ function checkExactNonDirIgnored(resolvedCheckout: string, checkoutTarget: strin
 }
 
 /**
- * Validate repository containment and Git ignore/tracking hygiene for a configured shared_paths entry.
+ * Validate repository containment and Git ignore/tracking hygiene for a configured shared_paths or output_paths entry.
  */
 export function validateSharedPathGitHygiene(
   checkoutDir: string,
@@ -469,8 +446,8 @@ export function atomicWriteJson(filePath: string, data: unknown): void {
 }
 
 export function runGit(directory: string, ...args: string[]): [number, string, string] {
-  const result = spawnSync('git', args, { cwd: directory, encoding: 'utf8' });
-  return [result.status ?? 1, result.stdout?.trim() ?? '', result.stderr?.trim() ?? String(result.error ?? '')];
+  const res = gitRunGit(directory, ...args);
+  return [res.code, res.stdout, res.stderr];
 }
 
 export function findRepoRoot(directory: string): string {
@@ -532,8 +509,7 @@ export function parseRepoFromUrl(url: string): string | null {
 }
 
 export function probeGitRemotes(repoRoot: string): string[] {
-  const [code, output] = runGit(repoRoot, 'remote');
-  return code === 0 && output ? output.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [];
+  return listRemotes(repoRoot);
 }
 
 export function probeDefaultBranch(repoRoot: string, remote = 'origin'): string | null {
@@ -647,9 +623,20 @@ export function loadWorkspaceConfig(
   };
 }
 
+function pathsOverlapOrNest(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
 export function validateWorkspaceConfig(data: unknown, repoRoot?: string): string[] {
   if (!isRecord(data)) return ['Workspace configuration must be a JSON object'];
   const errors: string[] = [];
+
+  for (const key of Object.keys(data)) {
+    if (!ALLOWED_KEY_SET.has(key)) {
+      errors.push(`Unknown or unsupported field '${key}' in workspace configuration`);
+    }
+  }
+
   if (data.schema_version !== SCHEMA_VERSION) {
     errors.push(`Invalid schema_version '${String(data.schema_version)}'. Expected '${SCHEMA_VERSION}'`);
   }
@@ -665,27 +652,37 @@ export function validateWorkspaceConfig(data: unknown, repoRoot?: string): strin
       errors.push(`Missing or empty required field '${key}' (${description})`);
     }
   }
-  for (const field of ['workflow', 'default_workflow']) {
-    if (field in data && (typeof data[field] !== 'string' || !data[field].trim())) {
-      errors.push(`Field '${field}' must be a non-empty string`);
-    }
+  if ('workflow' in data && (typeof data.workflow !== 'string' || !data.workflow.trim())) {
+    errors.push("Field 'workflow' must be a non-empty string");
   }
   for (const field of ['delivery_attempts_max', 'replans_max']) {
     if (field in data && (!Number.isInteger(data[field]) || (data[field] as number) < 0)) {
       errors.push(`Field '${field}' must be an integer >= 0`);
     }
   }
-  const pathListFields: Array<[string, boolean]> = [
-    ['shared_paths', false],
-    ['preserve_paths', false],
-    ['cleanable_ignored', true],
-    ['protected_ignored', true],
-  ];
-  for (const [field, allowGlobs] of pathListFields) {
-    if (field in data && data[field] !== undefined) {
-      errors.push(...normalizeRelativePathList(data[field], field, { allowGlobs }).errors);
+  const sharedRes =
+    'shared_paths' in data && data.shared_paths !== undefined
+      ? normalizeRelativePathList(data.shared_paths, 'shared_paths', { allowGlobs: false })
+      : { items: [], errors: [] };
+  const outputRes =
+    'output_paths' in data && data.output_paths !== undefined
+      ? normalizeRelativePathList(data.output_paths, 'output_paths', { allowGlobs: false })
+      : { items: [], errors: [] };
+  const cleanableRes =
+    'cleanable_ignored' in data && data.cleanable_ignored !== undefined
+      ? normalizeRelativePathList(data.cleanable_ignored, 'cleanable_ignored', { allowGlobs: true })
+      : { items: [], errors: [] };
+
+  errors.push(...sharedRes.errors, ...outputRes.errors, ...cleanableRes.errors);
+
+  for (const shared of sharedRes.items) {
+    for (const output of outputRes.items) {
+      if (pathsOverlapOrNest(shared, output)) {
+        errors.push(`Configured output_paths entry '${output}' overlaps with shared_paths entry '${shared}'`);
+      }
     }
   }
+
   if (repoRoot && fs.existsSync(repoRoot)) {
     const remotes = probeGitRemotes(repoRoot);
     for (const field of ['base_remote', 'push_remote']) {
@@ -789,7 +786,7 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
     : resolvePath(path.resolve(primaryCheckout, container));
 
   const resolvePathList = (
-    key: 'shared_paths' | 'preserve_paths' | 'cleanable_ignored' | 'protected_ignored',
+    key: 'shared_paths' | 'output_paths' | 'cleanable_ignored',
     allowGlobs: boolean,
   ): string[] => {
     const raw = overrides[key] !== undefined ? overrides[key] : configData[key];
@@ -801,37 +798,33 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
     return items;
   };
 
-  const resolved: ResolvedWorkspaceConfig = {
+  const resolvedPayload = {
     schema_version: SCHEMA_VERSION,
     delivery_target: deliveryTarget,
     base_remote: baseRemote,
     push_remote: pushRemote,
     base_branch: baseBranch,
     worktree_container: container,
-    workflow: explicitOrFile('workflow') ?? (
-      typeof overrides.default_workflow === 'string' && overrides.default_workflow.trim() !== ''
-        ? overrides.default_workflow.trim()
-        : typeof configData.default_workflow === 'string' && configData.default_workflow.trim() !== ''
-        ? configData.default_workflow.trim()
-        : DEFAULT_WORKFLOW
-    ),
+    workflow: explicitOrFile('workflow') ?? DEFAULT_WORKFLOW,
     delivery_attempts_max: Number(
       overrides.delivery_attempts_max ?? configData.delivery_attempts_max ?? DEFAULT_DELIVERY_ATTEMPTS_MAX,
     ),
     replans_max: Number(
       overrides.replans_max ?? configData.replans_max ?? DEFAULT_REPLANS_MAX,
     ),
-    repo_checkout: primaryCheckout,
-    worktree_container_resolved: worktreeContainerResolved,
     shared_paths: resolvePathList('shared_paths', false),
-    preserve_paths: resolvePreservePaths(resolvePathList('preserve_paths', false)),
+    output_paths: resolvePathList('output_paths', false),
     cleanable_ignored: resolvePathList('cleanable_ignored', true),
-    protected_ignored: resolvePathList('protected_ignored', true),
   };
 
-  const errors = validateWorkspaceConfig(resolved, primaryCheckout);
+  const errors = validateWorkspaceConfig(resolvedPayload, primaryCheckout);
   if (errors.length) {
     throw new Error(`Resolved workspace configuration is invalid:\n  - ${errors.join('\n  - ')}`);
   }
-  return resolved;
+
+  return {
+    ...resolvedPayload,
+    repo_checkout: primaryCheckout,
+    worktree_container_resolved: worktreeContainerResolved,
+  };
 }

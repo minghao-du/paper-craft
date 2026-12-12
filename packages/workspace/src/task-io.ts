@@ -22,8 +22,8 @@ import {
   WorkspaceOverrides,
 } from './types.js';
 import { resolvePath } from './git.js';
-import { validateCleanupCandidate, validateVenvConfirmation, validateVerifiedMerge } from './cleanup.js';
-import { boundedCleanupReason } from './preservation.js';
+import { validateCleanupCandidate, validateVerifiedMerge } from './cleanup.js';
+import { boundedCleanupReason } from './ignored-policy.js';
 import {
   parseTaskInputEnvelope,
   type TaskInputEnvelope as ProtocolTaskInputEnvelope,
@@ -719,13 +719,6 @@ function normalizeTransportCandidate(
     ? String(c.pushRemote ?? c.push_remote)
     : undefined;
 
-  if (c.venv_confirmation !== undefined && c.venvConfirmation !== undefined) {
-    throw new WorkspaceError('INVALID_INPUT', `Candidate at index ${idx} specifies venv confirmation twice.`);
-  }
-  const venvConfirmation = validateVenvConfirmation(
-    c.venv_confirmation === undefined ? c.venvConfirmation : c.venv_confirmation,
-    idx,
-  );
   if (c.verified_merge !== undefined && c.verifiedMerge !== undefined) {
     throw new WorkspaceError('INVALID_INPUT', `Candidate at index ${idx} specifies verifiedMerge twice.`);
   }
@@ -752,7 +745,6 @@ function normalizeTransportCandidate(
       pushRemote,
       ownershipEvidence,
       consumersFinished,
-      ...(venvConfirmation ? { venvConfirmation } : {}),
       verificationCompleted,
     };
   } else {
@@ -771,7 +763,6 @@ function normalizeTransportCandidate(
       created,
       ownershipEvidence,
       consumersFinished,
-      ...(venvConfirmation ? { venvConfirmation } : {}),
     };
   }
 
@@ -931,12 +922,6 @@ export function mapCleanupResultToExternalReport(
     }
   }
 
-  const preserved = result.candidates.flatMap((item) => item.preservation ? [item.preservation] : []);
-  const preservation = preserved.length ? {
-    destination: preserved[0].destination,
-    count: preserved.reduce((sum, item) => sum + item.count, 0),
-  } : undefined;
-
   // Include unresolved inventory in retained_branches
   for (const unres of result.unresolved) {
     retainedBranches.push({ branch: null, reason: boundedCleanupReason(unres) });
@@ -958,7 +943,6 @@ export function mapCleanupResultToExternalReport(
 
   return {
     outcome: result.outcome,
-    ...(preservation ? { preservation } : {}),
     removed_paths: removedPaths,
     retained_paths: retainedPaths,
     removed_branches: removedBranches,

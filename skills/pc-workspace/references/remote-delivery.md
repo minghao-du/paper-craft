@@ -72,11 +72,11 @@ Before execution, generate the baseline declaration on the local checkout from t
 effective preservation and cleanable-cache policy:
 
 ```sh
-node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace-config/src/cli.ts artifact-policy --repo-dir "$checkout" > "$declaration"
+node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/cli.ts artifact-policy --repo-dir "$checkout" > "$declaration"
 ```
 
 This exports `{ "outputs": [...], "required": [], "disposable": [...] }`, where `outputs` comes
-from `preserve_paths` and `disposable` combines the standard regenerable cache/ignore defaults
+from `output_paths` and `disposable` combines the standard regenerable cache/ignore defaults
 (`DEFAULT_CLEANABLE_IGNORED`, such as `__pycache__`, `*.pyc`, `.snakemake`) with
 `cleanable_ignored`. Keep the user-private `_ignore/` outside artifact delivery. A job scratch directory containing it blocks delivery without traversing it.
 

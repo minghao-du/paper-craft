@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  type ResolvedWorkspaceConfig,
+  parseRepoFromUrl,
+  resolveWorkspaceConfig,
+} from './config.js';
+import { assertEnvironmentHygiene } from './env-hygiene.js';
+import {
   branchExists,
   checkRefFormat,
   fetchRef,
@@ -10,21 +16,16 @@ import {
   getGitCommonDir,
   getHeadCommit,
   getRemoteUrl,
+  git,
   isParentDir,
   isValidCommitSha,
   listRemotes,
   listWorktrees,
   requireClean,
   resolvePath,
-  git,
   type WorktreeEntry,
 } from './git.js';
-import {
-  type ResolvedWorkspaceConfig,
-  parseRepoFromUrl,
-  resolveWorkspaceConfig,
-} from '../../workspace-config/src/index.js';
-import { syncSharedPathsInWorktree } from './ignored-policy.js';
+import { syncWorktreePaths } from './ignored-policy.js';
 import {
   type PrepareRequest,
   type PreparedWorkspace,
@@ -58,6 +59,8 @@ function mapOverrides(overrides?: WorkspaceOverrides): Record<string, unknown> {
   if (overrides.pushRemote) result.push_remote = overrides.pushRemote;
   if (overrides.baseBranch) result.base_branch = overrides.baseBranch;
   if (overrides.worktreeContainer) result.worktree_container = overrides.worktreeContainer;
+  if (overrides.sharedPaths) result.shared_paths = overrides.sharedPaths;
+  if (overrides.outputPaths) result.output_paths = overrides.outputPaths;
   return result;
 }
 
@@ -321,6 +324,9 @@ export function prepare(request: PrepareRequest): PreparedWorkspace {
     }
   }
 
+  const readOnlyProjection = target.kind === 'detached' && target.readOnly !== false;
+  const sourceCommon = getGitCommonDir(source);
+
   let disposition: 'created' | 'reused';
   let finalCommit: string;
   let sharedPaths: SharedPathStatus[] | undefined;
@@ -336,7 +342,6 @@ export function prepare(request: PrepareRequest): PreparedWorkspace {
     }
 
     // Verify common git directory matches
-    const sourceCommon = getGitCommonDir(source);
     const targetCommon = getGitCommonDir(targetPath);
     if (sourceCommon !== targetCommon) {
       throw new WorkspaceError(
@@ -386,11 +391,18 @@ export function prepare(request: PrepareRequest): PreparedWorkspace {
       }
     }
 
-    sharedPaths =
-      config.shared_paths.length > 0
-        ? syncSharedPathsInWorktree(primary, targetPath, config.shared_paths)
-        : undefined;
-    if (sharedPaths?.some((entry) => entry.status === 'linked')) {
+    const synced = syncWorktreePaths({
+      primaryCheckout: primary,
+      targetPath,
+      commonDir: sourceCommon,
+      commit: finalCommit,
+      sharedPaths: config.shared_paths,
+      outputPaths: config.output_paths,
+      readOnlyProjection,
+    });
+    assertEnvironmentHygiene(targetPath, primary, config.worktree_container_resolved, config.shared_paths);
+    sharedPaths = synced.length > 0 ? synced : undefined;
+    if (synced.some((entry) => entry.status === 'linked' || entry.status === 'readonly_projected')) {
       requireClean(targetPath);
     }
 
@@ -449,20 +461,12 @@ export function prepare(request: PrepareRequest): PreparedWorkspace {
 
     // Post-creation checks
     const targetCommon = getGitCommonDir(targetPath);
-    const sourceCommon = getGitCommonDir(source);
     if (targetCommon !== sourceCommon) {
       throw new WorkspaceError(
         'WORKTREE_CONFLICT',
         `Worktree ${targetPath} belongs to another repository.`,
       );
     }
-
-    sharedPaths =
-      config.shared_paths.length > 0
-        ? syncSharedPathsInWorktree(primary, targetPath, config.shared_paths)
-        : undefined;
-
-    requireClean(targetPath);
 
     if (targetBranch !== null) {
       const currentBranch = git(targetPath, 'branch', '--show-current');
@@ -475,6 +479,21 @@ export function prepare(request: PrepareRequest): PreparedWorkspace {
     }
 
     finalCommit = getHeadCommit(targetPath);
+
+    const synced = syncWorktreePaths({
+      primaryCheckout: primary,
+      targetPath,
+      commonDir: sourceCommon,
+      commit: finalCommit,
+      sharedPaths: config.shared_paths,
+      outputPaths: config.output_paths,
+      readOnlyProjection,
+    });
+    assertEnvironmentHygiene(targetPath, primary, config.worktree_container_resolved, config.shared_paths);
+    sharedPaths = synced.length > 0 ? synced : undefined;
+
+    requireClean(targetPath);
+
     disposition = 'created';
   }
 

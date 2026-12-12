@@ -18,7 +18,7 @@ node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craf
 
 Run all three deterministic probes in parallel against `<target-dir>` (defaults to the current repository checkout):
 
-1. `packages/workspace-config/src/cli.ts audit --repo-dir "<target-dir>"`
+1. `packages/workspace/src/cli.ts audit --repo-dir "<target-dir>"`
 2. `packages/papers/src/cli.ts check --project "<target-dir>"`
 3. `packages/knowledge/src/cli.ts check --project "<target-dir>"`
 
@@ -28,26 +28,26 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 1. **Workspace configuration (`.paper-craft/workspace-config.json`)**
    - Verify schema `1.0`, valid `base_remote`, `push_remote`, `base_branch`, `delivery_target`, and `worktree_container`.
-   - Review `removedCleanupRules` in the audit draft. Remove legacy blanket deletion rules for durable paths and configure additional project output roots through `preserve_paths`.
-   - Verify appropriate `shared_paths` (such as `.venv`) and `protected_ignored` (for material that must remain in place).
+   - Review `removedCleanupRules` in the audit draft. Remove legacy blanket deletion rules for durable paths and configure durable project output roots through `output_paths` (recommended defaults: `["processed", "results", "logs", "research-state"]`).
+   - Verify appropriate `shared_paths` (pre-existing shared assets such as `[".venv"]`, git-ignored `.paper-craft/compute.md`, or read-only input directories like `data/raw`) and `cleanable_ignored` (explicitly disposable regenerable caches/artifacts).
    - Flag any `unknownKeys` (including migrating legacy `default_workflow` to `workflow`).
 
 2. **Git ignore & tracking contract**
-   - Require `.gitignore` entries and zero Git-tracked files for: `/.paper-craft/workspace-config.json` (migrate out of `.git/info/exclude`), `/research-state/` (when maintained in-repo), every `shared_paths` entry (written without a trailing `/` so directory symlinks match Git ignore rules), and `cleanable_ignored` roots.
+   - Require non-trailing-slash `.gitignore` entries and zero Git-tracked files for: `/.paper-craft/workspace-config.json` (migrate out of `.git/info/exclude`), every `shared_paths` and `output_paths` entry (including `/research-state` when maintained in-repo — written without a trailing `/` so directory symlinks match Git ignore rules), and `cleanable_ignored` roots.
    - Require `/_ignore/` for the user-private directory and leave it outside the audit and cleanup scope. For exploration, require `/scratch/*` with `!/scratch/AGENTS.md` and keep that guide tracked. Use `git ls-files -- scratch/` to verify only `scratch/AGENTS.md` is tracked when scratch is enabled, and `git check-ignore` on a representative run path to verify the effective rule. Flag cleanup rules covering scratch runs or private paths. Require `/.paper-craft/issues/` and `/.paper-craft/pipeline-refactor/` for their local records.
    - Check that preserved non-Git outputs will remain ignored in the primary checkout after delivery. For mixed roots, scope ignore rules to generated files so project sources keep their tracking policy.
    - Track `.paper-craft/refs.jsonl`, `.paper-craft/knowledge.json`, and `.paper-craft/compute.md` in Git by default. If the project explicitly git-ignores `.paper-craft/compute.md`, require `.paper-craft/compute.md` in `shared_paths` so linked worktrees retain access.
 
 3. **Two-tier canonical allowlist**
    - **`.paper-craft/`**: Use the audit entry’s `allowed` field for canonical configuration files and local runtime directories. Flag other entries as `unowned` for deletion (`git rm` when tracked).
-   - **Repository root**: Inspect `rootEntries` from `audit`. Retain paper-craft paths (`AGENTS.md`, `CLAUDE.md`, `PRE-MERGE-CHECKLIST.md`, `.paper-craft`, `research-state`, `.agents/skills`), files and caches belonging to the project's active language, workflow, Git, and editor toolchains and scientific/sandbox directories (including `src`, `manuscript`, `scratch`, and `experiments` when used), and paths explicitly protected or referenced in `workspace-config.json` or `AGENTS.md`. In Snakemake repositories, flag `resources/` as non-canonical (external data belongs in `data/`, derived indexes in `processed/`), and flag all remaining unowned top-level control, config, or state files or dot-directories as `unowned` for deletion.
+   - **Repository root**: Inspect `rootEntries` from `audit`. Retain paper-craft paths (`AGENTS.md`, `CLAUDE.md`, `PRE-MERGE-CHECKLIST.md`, `.paper-craft`, `research-state`, `.agents/skills`), files and caches belonging to the project's active language, workflow, Git, and editor toolchains and scientific/sandbox directories (including `src`, `manuscript`, `scratch`, and `experiments` when used), and paths configured in `workspace-config.json` (`shared_paths`, `output_paths`, `cleanable_ignored`) or referenced in `AGENTS.md`. In Snakemake repositories, flag `resources/` as non-canonical (external data belongs in `data/`, derived indexes in `processed/`), and flag all remaining unowned top-level control, config, or state files or dot-directories as `unowned` for deletion.
 
 4. **Compute policy (`.paper-craft/compute.md`)**
    - Local-only projects need no `.paper-craft/compute.md` (`not_applicable`).
    - When `.paper-craft/compute.md` exists or remote/hybrid CPU/GPU execution is requested, read [references/compute-policy.md](references/compute-policy.md) and verify route coverage, nonempty `Remote workspace`, readable absolute `Platform skill` `SKILL.md` paths (reject relative paths), zero template placeholders or unresolved pending blockers, and alignment of authorized local static-check exceptions with quality gates.
 
 5. **Research-state home (`research-state/`)**
-   - When the project maintains research state in-repo (or initializes one), verify the `/research-state/` ignore rule, zero tracked files inside it, and existence of `research-state/RESEARCH-STATE.local.md` per [research-state convention](../pc-research-state/references/convention.md). Route substantive content migration to `/pc-research-state`.
+   - When the project maintains research state in-repo (or initializes one), verify the `/research-state` non-trailing-slash ignore rule, zero tracked files inside it, and existence of `research-state/RESEARCH-STATE.local.md` per [research-state convention](../pc-research-state/references/convention.md). Route substantive content migration to `/pc-research-state`.
 
 6. **Project literature index (`.paper-craft/refs.jsonl`)**
    - Keep global library setup and sync (`~/papers`, `~/Zotero`) strictly with `/pc-papers`.
@@ -65,7 +65,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
        `Before executing project commands in any phase (including check, review, and delegated work), read [.paper-craft/compute.md](.paper-craft/compute.md) and follow its execution boundary and selected platform skill's procedures.`
      - Verbatim exemption for deterministic CLI mechanical receipts (`pc-workspace` `prepare`/`cleanup`) when guidance sets a non-English language or rewriting rule for deliverables.
      - `Pre-Merge Checklist` (or pointer to `PRE-MERGE-CHECKLIST.md`) naming exact local static check commands and respecting remote test boundaries; propose a diff-scoped gate script only when historical unformatted files require diff-scoped linting.
-     - Conflict and bloat cleanup: exempt `worktree_container` and external `.paper-craft/receipts/` from "outside project root" restrictions, remove obsolete external CLI worker rules that contradict in-session subagents ([agent-platform.md](../lib/agent-platform.md)), and align `.venv`/environment rules with `shared_paths`. Verify every relative Markdown link resolves on disk.
+     - Conflict and bloat cleanup: exempt `worktree_container` and external `.paper-craft/receipts/` from "outside project root" restrictions, remove obsolete external CLI worker rules that contradict in-session subagents ([agent-platform.md](../lib/agent-platform.md)), and align `.venv`/environment rules with `shared_paths` — Python environments must be configured in `primary_checkout` only (`uv sync --no-install-project` + CWD/`PYTHONPATH` module resolution; never install editable worktree paths into the primary `.venv` or create local `.venv` directories inside linked worktrees). Verify every relative Markdown link resolves on disk.
    - **Nested `AGENTS.md`**:
      - When `workflow/Snakefile` exists:
        - Audit `workflow/AGENTS.md` (Stage Registry, global axis order, 6-plane isomorphism, native Slurm, pure CLI scripts, tiered data immutability, compute alignment) against [workflow-agents.md](../pc-pipeline-snakemake/templates/workflow-agents.md) and [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md).
@@ -115,15 +115,15 @@ Re-read every target file immediately before writing; if a file changed concurre
 Execute approved updates:
 
 1. Save `.paper-craft/workspace-config.json` via:
-   `packages/workspace-config/src/cli.ts init --repo-dir "<primary-checkout>" --config-json '<approved_json>' --force --prune-unknown`
+   `packages/workspace/src/cli.ts init --repo-dir "<primary-checkout>" --config-json '<approved_json>' --force --prune-unknown`
 2. Run `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair` when project `refs.jsonl` repair/refresh was approved.
 3. Apply surgical edits to `.gitignore`, `.paper-craft/knowledge.json`, `.paper-craft/compute.md`, `AGENTS.md` (`CLAUDE.md` if maintained), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`, `scratch/`, `experiments/`), and `research-state/RESEARCH-STATE.local.md`.
 4. Execute approved `git rm --cached` (retaining local files for `.paper-craft/workspace-config.json` and `research-state/`), `git rm`, and `rm` cleanups.
 
 Re-run verification probes in parallel:
 
-- `packages/workspace-config/src/cli.ts audit --repo-dir "<primary-checkout>"`
-- `packages/workspace-config/src/cli.ts validate --repo-dir "<primary-checkout>"`
+- `packages/workspace/src/cli.ts audit --repo-dir "<primary-checkout>"`
+- `packages/workspace/src/cli.ts validate --repo-dir "<primary-checkout>"`
 - `packages/papers/src/cli.ts check --project "<primary-checkout>"`
 - `packages/knowledge/src/cli.ts check --project "<primary-checkout>"`
 - Verify every relative Markdown link in modified guidance files resolves on disk.

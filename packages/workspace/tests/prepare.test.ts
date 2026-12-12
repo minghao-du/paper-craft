@@ -3,9 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  copyFileWithCloneFallback,
+  materializeReadOnlyProjection,
+  unlockDirectoryTree,
+} from '../src/readonly-view.js';
 import { prepare } from '../src/prepare.js';
 import { WorkspaceError } from '../src/types.js';
-import { resolvePath } from '../src/git.js';
+import { getGitCommonDir, resolvePath } from '../src/git.js';
 
 interface TestContext {
   tempDir: string;
@@ -58,7 +63,7 @@ function setupTestEnvironment(): TestContext {
     push_remote: 'origin',
     base_branch: 'main',
     worktree_container: '../worktrees',
-    default_workflow: 'default',
+    workflow: 'default',
     delivery_attempts_max: 3,
     replans_max: 2,
   };
@@ -328,7 +333,7 @@ describe('Workspace Preparation (prepare)', () => {
     }
   });
 
-  it('links ignored shared_paths across issue, reuse, and detached worktrees and records primaryCheckout', () => {
+  it('links shared_paths across issue/reuse and projects non-env shared_paths in detached worktrees', () => {
     fs.writeFileSync(
       path.join(ctx.repoDir, '.gitignore'),
       '.paper-craft/\n.venv\n.venv/\n.opt-cache\n',
@@ -340,11 +345,13 @@ describe('Workspace Preparation (prepare)', () => {
 
     const venvDir = path.join(ctx.repoDir, '.venv', 'bin');
     fs.mkdirSync(venvDir, { recursive: true });
+    fs.writeFileSync(path.join(ctx.repoDir, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n', 'utf-8');
     fs.writeFileSync(path.join(venvDir, 'python3'), '#!/bin/sh\n', 'utf-8');
+    fs.writeFileSync(path.join(ctx.repoDir, '.paper-craft', 'compute.md'), '# Compute\n', 'utf-8');
 
     const configPath = path.join(ctx.repoDir, '.paper-craft', 'workspace-config.json');
     const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Record<string, unknown>;
-    cfg.shared_paths = ['.venv', '.opt-cache'];
+    cfg.shared_paths = ['.venv', '.opt-cache', '.paper-craft/compute.md'];
     fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf-8');
 
     const created = prepare({
@@ -353,14 +360,18 @@ describe('Workspace Preparation (prepare)', () => {
     });
     expect(created.primaryCheckout).toBe(ctx.repoDir);
     expect(created.sharedPaths).toEqual([
-      { path: '.venv', status: 'linked' },
-      { path: '.opt-cache', status: 'skipped_absent' },
+      { path: '.venv', role: 'shared', status: 'linked' },
+      { path: '.opt-cache', role: 'shared', status: 'linked' },
+      { path: '.paper-craft/compute.md', role: 'shared', status: 'linked' },
     ]);
+    // Never mkdir absent shared_paths in primaryCheckout
+    expect(fs.existsSync(path.join(ctx.repoDir, '.opt-cache'))).toBe(false);
     const worktreeVenv = path.join(created.path, '.venv');
     expect(fs.lstatSync(worktreeVenv).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(created.path, '.opt-cache')).isSymbolicLink()).toBe(true);
     expect(fs.existsSync(path.join(worktreeVenv, 'bin', 'python3'))).toBe(true);
 
-    // Removing the symlink before reuse should restore it cleanly
+    // Reusing preserves existing symlinks (including dangling .opt-cache) as 'reused' and restores unlinked ones
     fs.unlinkSync(worktreeVenv);
     const reused = prepare({
       sourceCheckout: ctx.repoDir,
@@ -368,22 +379,313 @@ describe('Workspace Preparation (prepare)', () => {
     });
     expect(reused.disposition).toBe('reused');
     expect(reused.sharedPaths).toEqual([
-      { path: '.venv', status: 'linked' },
-      { path: '.opt-cache', status: 'skipped_absent' },
+      { path: '.venv', role: 'shared', status: 'linked' },
+      { path: '.opt-cache', role: 'shared', status: 'reused' },
+      { path: '.paper-craft/compute.md', role: 'shared', status: 'reused' },
     ]);
     expect(fs.lstatSync(worktreeVenv).isSymbolicLink()).toBe(true);
 
-    // Detached verification worktrees also receive shared_paths symlinks
+    // Detached verification worktrees symlink runtime envs (.venv, absent .opt-cache) and readonly-project non-env files
     const detachedPath = path.join(ctx.tempDir, 'worktrees', 'verify-701');
     const detached = prepare({
       sourceCheckout: ctx.repoDir,
       target: { kind: 'detached', commit: created.commit, path: detachedPath },
     });
     expect(detached.sharedPaths).toEqual([
-      { path: '.venv', status: 'linked' },
-      { path: '.opt-cache', status: 'skipped_absent' },
+      { path: '.venv', role: 'shared', status: 'linked' },
+      { path: '.opt-cache', role: 'shared', status: 'linked' },
+      { path: '.paper-craft/compute.md', role: 'shared', status: 'readonly_projected' },
     ]);
     expect(fs.lstatSync(path.join(detachedPath, '.venv')).isSymbolicLink()).toBe(true);
+    const projectedCompute = path.join(detachedPath, '.paper-craft', 'compute.md');
+    expect(fs.lstatSync(projectedCompute).isFile()).toBe(true);
+    expect(fs.lstatSync(projectedCompute).mode & 0o777).toBe(0o444);
+    // Primary compute.md stays writable
+    expect((fs.lstatSync(path.join(ctx.repoDir, '.paper-craft', 'compute.md')).mode & 0o200) !== 0).toBe(true);
+  });
+
+  it('links output_paths in feature worktrees, creates absent primary dirs, and rejects non-directory primary targets', () => {
+    fs.writeFileSync(
+      path.join(ctx.repoDir, '.gitignore'),
+      '.paper-craft/\nresults\nlogs\n',
+      'utf-8',
+    );
+    runGit(ctx.repoDir, 'add', '.gitignore');
+    runGit(ctx.repoDir, 'commit', '-m', 'Ignore results and logs');
+    runGit(ctx.repoDir, 'push', 'origin', 'main');
+
+    const configPath = path.join(ctx.repoDir, '.paper-craft', 'workspace-config.json');
+    const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Record<string, unknown>;
+    cfg.output_paths = ['results', 'logs'];
+    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf-8');
+
+    const created = prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'issue', issue: 710 },
+    });
+    expect(created.sharedPaths).toEqual([
+      { path: 'results', role: 'output', status: 'linked' },
+      { path: 'logs', role: 'output', status: 'linked' },
+    ]);
+    expect(fs.statSync(path.join(ctx.repoDir, 'results')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(created.path, 'results')).isSymbolicLink()).toBe(true);
+
+    const reused = prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'issue', issue: 710 },
+    });
+    expect(reused.sharedPaths).toEqual([
+      { path: 'results', role: 'output', status: 'reused' },
+      { path: 'logs', role: 'output', status: 'reused' },
+    ]);
+
+    // Primary output_paths target as a regular file must fail with CONFIG_INVALID
+    fs.rmSync(path.join(ctx.repoDir, 'logs'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(ctx.repoDir, 'logs'), 'not-a-dir', 'utf-8');
+    expect(() =>
+      prepare({
+        sourceCheckout: ctx.repoDir,
+        target: { kind: 'issue', issue: 711 },
+      }),
+    ).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID' }));
+  });
+
+  it('projects output_paths and non-env shared_paths read-only in detached verification worktrees while keeping scratch writable', () => {
+    fs.writeFileSync(
+      path.join(ctx.repoDir, '.gitignore'),
+      '.paper-craft/\nresults\nabsent_out\ndata/raw\n',
+      'utf-8',
+    );
+    runGit(ctx.repoDir, 'add', '.gitignore');
+    runGit(ctx.repoDir, 'commit', '-m', 'Ignore output and data paths');
+    runGit(ctx.repoDir, 'push', 'origin', 'main');
+    const head = runGit(ctx.repoDir, 'rev-parse', 'HEAD');
+
+    fs.mkdirSync(path.join(ctx.repoDir, 'results', 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(ctx.repoDir, 'results', 'nested', 'summary.csv'), 'x,y\n1,2\n', 'utf-8');
+    fs.writeFileSync(path.join(ctx.repoDir, 'results', 'run.sh'), '#!/bin/sh\necho ok\n', { mode: 0o755 });
+    fs.mkdirSync(path.join(ctx.repoDir, 'data', 'raw'), { recursive: true });
+    fs.writeFileSync(path.join(ctx.repoDir, 'data', 'raw', 'sample.txt'), 'raw-data\n', 'utf-8');
+    // Ensure .git / _ignore / symlinks inside projected dir are stripped from projection
+    fs.mkdirSync(path.join(ctx.repoDir, 'results', '_ignore'), { recursive: true });
+    fs.writeFileSync(path.join(ctx.repoDir, 'results', '_ignore', 'secret.txt'), 'secret', 'utf-8');
+
+    const configPath = path.join(ctx.repoDir, '.paper-craft', 'workspace-config.json');
+    const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Record<string, unknown>;
+    cfg.shared_paths = ['data/raw'];
+    cfg.output_paths = ['results', 'absent_out'];
+    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf-8');
+
+    const detachedPath = path.join(ctx.tempDir, 'worktrees', 'verify-ro');
+    const prepared = prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'detached', commit: head, path: detachedPath },
+    });
+    expect(prepared.sharedPaths).toEqual([
+      { path: 'results', role: 'output', status: 'readonly_projected' },
+      { path: 'absent_out', role: 'output', status: 'readonly_projected' },
+      { path: 'data/raw', role: 'shared', status: 'readonly_projected' },
+    ]);
+    expect(fs.existsSync(path.join(ctx.repoDir, 'absent_out'))).toBe(false);
+    expect(fs.statSync(path.join(detachedPath, 'absent_out')).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(detachedPath, 'absent_out')).mode & 0o777).toBe(0o555);
+    expect(fs.existsSync(path.join(detachedPath, 'results', '_ignore'))).toBe(false);
+    expect(fs.statSync(path.join(detachedPath, 'results', 'run.sh')).mode & 0o777).toBe(0o555);
+    expect(fs.statSync(path.join(detachedPath, 'results', 'nested', 'summary.csv')).mode & 0o777).toBe(0o444);
+
+    // Writes into projected output_paths fail with EACCES/EPERM, while scratch/ remains writable
+    expect(() => fs.writeFileSync(path.join(detachedPath, 'results', 'new.txt'), 'x')).toThrow();
+    expect(() => fs.writeFileSync(path.join(detachedPath, 'absent_out', 'new.txt'), 'x')).toThrow();
+    fs.mkdirSync(path.join(detachedPath, 'scratch'), { recursive: true });
+    fs.writeFileSync(path.join(detachedPath, 'scratch', 'check.log'), 'ok\n');
+    fs.rmSync(path.join(detachedPath, 'scratch'), { recursive: true, force: true });
+
+    // Reusing detached worktree clears and refreshes the projection cleanly
+    fs.writeFileSync(path.join(ctx.repoDir, 'results', 'nested', 'summary.csv'), 'x,y\n3,4\n', 'utf-8');
+    const reused = prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'detached', commit: head, path: detachedPath },
+    });
+    expect(reused.disposition).toBe('reused');
+    expect(fs.readFileSync(path.join(detachedPath, 'results', 'nested', 'summary.csv'), 'utf8')).toBe('x,y\n3,4\n');
+
+    // Detached with readOnly: false links instead of projecting
+    const rwDetachedPath = path.join(ctx.tempDir, 'worktrees', 'verify-rw');
+    const rwDetached = prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'detached', commit: head, path: rwDetachedPath, readOnly: false },
+    });
+    expect(rwDetached.sharedPaths).toEqual([
+      { path: 'results', role: 'output', status: 'linked' },
+      { path: 'absent_out', role: 'output', status: 'linked' },
+      { path: 'data/raw', role: 'shared', status: 'linked' },
+    ]);
+    expect(fs.lstatSync(path.join(rwDetachedPath, 'results')).isSymbolicLink()).toBe(true);
+
+    // Exercise Node-walk fallback (non-macOS / non-APFS), cp-clone failure fallback, and COPYFILE_FICLONE fallbacks
+    const fallbackOut = path.join(ctx.tempDir, 'fallback-copy.txt');
+    for (const code of ['ENOTSUP', 'ENOSYS', 'EXDEV'] as const) {
+      let calls = 0;
+      copyFileWithCloneFallback(
+        path.join(ctx.repoDir, 'results', 'nested', 'summary.csv'),
+        fallbackOut,
+        (src, dst, mode) => {
+          calls += 1;
+          if (calls === 1 && mode === fs.constants.COPYFILE_FICLONE) {
+            const err = new Error(`mock ${code}`) as NodeJS.ErrnoException;
+            err.code = code;
+            throw err;
+          }
+          fs.copyFileSync(src, dst, mode);
+        },
+      );
+      expect(calls).toBe(2);
+    }
+    expect(() =>
+      copyFileWithCloneFallback(
+        path.join(ctx.repoDir, 'results', 'nested', 'summary.csv'),
+        fallbackOut,
+        () => {
+          const err = new Error('enoent') as NodeJS.ErrnoException;
+          err.code = 'ENOENT';
+          throw err;
+        },
+      ),
+    ).toThrow(/enoent/);
+
+    const fallbackWt = path.join(ctx.tempDir, 'fallback-wt');
+    fs.mkdirSync(fallbackWt, { recursive: true });
+    const manifest = materializeReadOnlyProjection(
+      getGitCommonDir(ctx.repoDir),
+      ctx.repoDir,
+      fallbackWt,
+      head,
+      [{ relPath: 'results', role: 'output', primaryTargetExists: true, targetIsDirectory: true }],
+      { useCpClone: true, cloneRunner: () => 1 },
+    );
+    expect(manifest.projectedRoots).toEqual(['results']);
+    expect(fs.statSync(path.join(fallbackWt, 'results', 'nested', 'summary.csv')).mode & 0o777).toBe(0o444);
+
+    // Also cover direct useCpClone: false path and unlockDirectoryTree skipping symlinks
+    const fallbackWt2 = path.join(ctx.tempDir, 'fallback-wt-2');
+    fs.mkdirSync(fallbackWt2, { recursive: true });
+    materializeReadOnlyProjection(
+      getGitCommonDir(ctx.repoDir),
+      ctx.repoDir,
+      fallbackWt2,
+      head,
+      [{ relPath: 'results', role: 'output', primaryTargetExists: true, targetIsDirectory: true }],
+      { useCpClone: false },
+    );
+    const unlockTestDir = path.join(ctx.tempDir, 'unlock-symlink-test');
+    fs.mkdirSync(unlockTestDir, { recursive: true });
+    fs.symlinkSync('missing', path.join(unlockTestDir, 'dangling-link'));
+    unlockDirectoryTree(unlockTestDir);
+
+    // Conflict when unmanifested destination already exists in worktree
+    expect(() =>
+      materializeReadOnlyProjection(
+        getGitCommonDir(ctx.repoDir),
+        ctx.repoDir,
+        fallbackWt,
+        head,
+        [{ relPath: 'results', role: 'output', primaryTargetExists: true, targetIsDirectory: true }],
+      ),
+    ).not.toThrow(); // clearReadOnlyView cleared manifested 'results' first
+    fs.mkdirSync(path.join(fallbackWt, 'conflict-dir'), { recursive: true });
+    expect(() =>
+      materializeReadOnlyProjection(
+        getGitCommonDir(ctx.repoDir),
+        ctx.repoDir,
+        fallbackWt,
+        head,
+        [{ relPath: 'conflict-dir', role: 'output', primaryTargetExists: false, targetIsDirectory: false }],
+      ),
+    ).toThrow(expect.objectContaining({ code: 'WORKTREE_CONFLICT' }));
+
+    // Reject primary symlink resolving outside primaryCheckout
+    const outsideFile = path.join(ctx.tempDir, 'outside-secret.txt');
+    fs.writeFileSync(outsideFile, 'secret');
+    fs.symlinkSync(outsideFile, path.join(ctx.repoDir, 'results', 'escape-link'));
+    expect(() =>
+      materializeReadOnlyProjection(
+        getGitCommonDir(ctx.repoDir),
+        ctx.repoDir,
+        fallbackWt,
+        head,
+        [{ relPath: 'results/escape-link', role: 'shared', primaryTargetExists: true, targetIsDirectory: false }],
+      ),
+    ).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID' }));
+  });
+
+  it('enforces environment hygiene against local virtualenvs and cross-worktree editable .pth/__editable__ installs', () => {
+    fs.writeFileSync(path.join(ctx.repoDir, '.gitignore'), '.paper-craft/\n.venv\n.conda\n', 'utf-8');
+    runGit(ctx.repoDir, 'add', '.gitignore');
+    runGit(ctx.repoDir, 'commit', '-m', 'Ignore .venv and .conda');
+    runGit(ctx.repoDir, 'push', 'origin', 'main');
+
+    const issueRes = prepare({
+      sourceCheckout: ctx.repoDir,
+      target: { kind: 'issue', issue: 720 },
+    });
+
+    // Local .venv directory in linked worktree must block
+    fs.mkdirSync(path.join(issueRes.path, '.venv'), { recursive: true });
+    expect(() =>
+      prepare({
+        sourceCheckout: ctx.repoDir,
+        target: { kind: 'issue', issue: 720 },
+      }),
+    ).toThrow(/must be configured in primary checkout/);
+    fs.rmSync(path.join(issueRes.path, '.venv'), { recursive: true, force: true });
+
+    // Clean primary .venv pointing inside primary is permitted (including non-file entries, python dir without site-packages, relative .pth, and safe quoted path)
+    const sitePackages = path.join(ctx.repoDir, '.venv', 'lib', 'python3.12', 'site-packages');
+    const winSitePackages = path.join(ctx.repoDir, '.venv', 'Lib', 'site-packages');
+    fs.mkdirSync(path.join(ctx.repoDir, '.venv', 'lib', 'python3.11'), { recursive: true });
+    fs.mkdirSync(path.join(sitePackages, 'pkg_dir'), { recursive: true });
+    fs.mkdirSync(winSitePackages, { recursive: true });
+    fs.writeFileSync(path.join(ctx.repoDir, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(sitePackages, 'clean.pth'),
+      `${path.join(ctx.repoDir, 'src')}\n../../../../repo/src\nimport sys; sys.path.insert(0, '${path.join(ctx.repoDir, 'lib')}')\n`,
+      'utf-8',
+    );
+    fs.writeFileSync(path.join(sitePackages, 'ignored.txt'), 'not-a-pth\n', 'utf-8');
+    expect(() =>
+      prepare({
+        sourceCheckout: ctx.repoDir,
+        target: { kind: 'issue', issue: 720 },
+      }),
+    ).not.toThrow();
+
+    // Poisoned .pth in primary checkout's .venv pointing into linked worktree must block
+    fs.writeFileSync(
+      path.join(sitePackages, 'editable.pth'),
+      `# comment\n${path.join(issueRes.path, 'src')}\n`,
+      'utf-8',
+    );
+    expect(() =>
+      prepare({
+        sourceCheckout: ctx.repoDir,
+        target: { kind: 'issue', issue: 721 },
+      }),
+    ).toThrow(/contains an editable install pointing to disposable worktree/);
+    fs.unlinkSync(path.join(sitePackages, 'editable.pth'));
+
+    // Poisoned __editable__*.py in Lib/site-packages pointing into worktree_container_resolved (unregistered dir) must block
+    const unregWorktreeTarget = path.join(ctx.tempDir, 'worktrees', 'unregistered-wt', 'src');
+    fs.writeFileSync(
+      path.join(winSitePackages, '__editable___pkg_0_1_0_finder.py'),
+      `MAPPING = {'pkg': '${unregWorktreeTarget}'}\n`,
+      'utf-8',
+    );
+    expect(() =>
+      prepare({
+        sourceCheckout: ctx.repoDir,
+        target: { kind: 'issue', issue: 721 },
+      }),
+    ).toThrow(/contains an editable install pointing to disposable worktree/);
   });
 
   it('rejects shared_paths that are unignored or ignored only with a trailing slash', () => {

@@ -4,9 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import {
-  auditWorkspaceProject,
-} from './audit.js';
+import { auditWorkspaceProject } from './audit.js';
 import {
   findPrimaryCheckout,
   loadWorkspaceConfig,
@@ -49,7 +47,7 @@ function printHelp(): void {
 Commands:
   init      Initialize workspace configuration (.paper-craft/workspace-config.json)
   show      Show current workspace configuration
-  artifact-policy  Export effective durable roots for an HPC handoff declaration
+  artifact-policy  Export effective output and disposable paths for an HPC handoff declaration
   validate  Validate workspace configuration against repository and schema
   audit     Audit repository config, .paper-craft/ contents, and Git hygiene as JSON
 
@@ -379,7 +377,7 @@ function runCommonCommands(
         console.log(
           JSON.stringify(
             {
-              outputs: config.preserve_paths,
+              outputs: config.output_paths,
               required: [],
               disposable: resolveCleanableIgnored(config.cleanable_ignored),
             },

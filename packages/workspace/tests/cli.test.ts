@@ -51,10 +51,13 @@ describe('workspace CLI strict argument parsing', () => {
     expect(errSpy).toHaveBeenCalled();
   });
 
-  it('help returns 0 without receipts', async () => {
+  it('help returns 0 without receipts and documents lifecycle + configuration subcommands', async () => {
     const receipt = path.join(tmp, 'receipt.md');
     expect(await main(['prepare', '--receipt-path', receipt, '--help'])).toBe(0);
     expect(logSpy).toHaveBeenCalled();
+    const helpOutput = String(logSpy.mock.calls[0][0]);
+    expect(helpOutput).toContain('prepare');
+    expect(helpOutput).toContain('artifact-policy');
     expect(fs.existsSync(receipt)).toBe(false);
   });
 

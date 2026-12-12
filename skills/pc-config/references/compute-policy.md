@@ -35,7 +35,9 @@ Preserve these invariants verbatim in intent and routing logic:
 - Inspect root and applicable nested `AGENTS.md` files, checklists, and check, review, and gate entry points. Trace commands through wrappers and hooks for implicit local runtime assumptions (such as a workstation `.venv` or workflow runner).
 - Update project-owned guidance to use the canonical policy for routing while preserving checks and platform references.
 - Record authorized local static-check exceptions (lint, format, typecheck, build) in `.paper-craft/compute.md` with exact command and scope. Preserve the scope of existing authorizations and report any incompatible requirement that cannot be reconciled as incomplete configuration.
-- If the project explicitly git-ignores `.paper-craft/compute.md`, preserve the ignore rule, require `.paper-craft/compute.md` in `workspace-config.json` `shared_paths` so linked worktrees retain access, and report that it will not travel with the project.
+- If the project explicitly git-ignores `.paper-craft/compute.md`, preserve the ignore rule (without a trailing slash), require `.paper-craft/compute.md` in `workspace-config.json` `shared_paths` so linked worktrees retain access, and report that it will not travel with the project.
+- When a local Python `.venv` is shared via `shared_paths`, require configuring it in `primary_checkout` only (`uv sync --no-install-project` + CWD/`PYTHONPATH` module resolution; never install editable worktree paths into the primary `.venv` or create local `.venv` directories inside linked worktrees).
+- Ensure every `shared_paths` and `output_paths` entry (such as `processed`, `results`, `logs`, `research-state`) has a non-trailing-slash `.gitignore` entry and zero Git-tracked files.
 
 ## 4. Verification & Bounded Connectivity Checks
 

@@ -8,7 +8,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanup } from './cleanup.js';
-import { boundedCleanupReason } from './preservation.js';
+import { runNonInteractiveCli } from './config-cli.js';
+import { boundedCleanupReason } from './ignored-policy.js';
 import { prepare } from './prepare.js';
 import {
   atomicWriteText,
@@ -175,12 +176,19 @@ function parseCliArgs(argv: string[]): { args: CliArgs; help: boolean } {
 }
 
 function printHelp(): void {
-  console.log(`Usage: pc-workspace <prepare|cleanup|verify> [options]
+  console.log(`Usage: pc-workspace <prepare|cleanup|verify|init|show|validate|audit|artifact-policy> [options]
 
-Subcommands:
+Lifecycle Subcommands:
   prepare                   Prepare or validate a feature or detached worktree
   cleanup                   Clean explicitly assigned worktrees and merged branches
   verify                    Verify the assigned checkout using local, read-only Git checks
+
+Configuration Subcommands:
+  init                      Initialize workspace configuration (.paper-craft/workspace-config.json)
+  show                      Show current workspace configuration
+  validate                  Validate workspace configuration against repository and schema
+  audit                     Audit repository config, .paper-craft/ contents, and Git hygiene as JSON
+  artifact-policy           Export effective output and disposable path policy
 
 Options:
   --repo-dir <path>         Existing checkout directory (defaults to '.')
@@ -433,10 +441,6 @@ async function runCleanup(
     const cleanupResult = cleanup(request);
     externalReport = mapCleanupResultToExternalReport(cleanupResult);
     summary = `Confirmed ${externalReport.removed_paths.length} worktrees absent. Retained ${externalReport.retained_paths.length} candidates.`;
-    if (externalReport.preservation) {
-      const { count, destination } = externalReport.preservation;
-      summary += ` Preserved ${count} entries at ${destination}.`;
-    }
   } catch (err) {
     status = 'blocked';
     const errMsg = boundedCleanupReason(err instanceof Error ? err.message : String(err));
@@ -475,6 +479,17 @@ async function runCleanup(
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
+  if (
+    argv.length > 0 &&
+    (argv[0] === 'init' ||
+      argv[0] === 'show' ||
+      argv[0] === 'validate' ||
+      argv[0] === 'audit' ||
+      argv[0] === 'artifact-policy')
+  ) {
+    return runNonInteractiveCli(argv);
+  }
+
   let args: CliArgs;
   try {
     const parsed = parseCliArgs(argv);

@@ -90,6 +90,7 @@ export interface WorkspaceProjectAudit {
       trackedFiles: string[];
     };
     sharedPaths: SharedPathHygieneResult[];
+    outputPaths: SharedPathHygieneResult[];
   };
   rootEntries: RootEntryAudit[];
 }
@@ -138,6 +139,18 @@ function isIgnoredViaExcludeOnly(gitIgnored: boolean, ignoreSource: string | nul
 
 function sortByName<T extends { name: string }>(entries: T[]): T[] {
   return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+function readRawStringArray(data: Record<string, unknown> | null, key: string): string[] {
+  const result: string[] = [];
+  if (data && Array.isArray(data[key])) {
+    for (const item of data[key]) {
+      if (typeof item === 'string' && item.trim()) {
+        result.push(item);
+      }
+    }
+  }
+  return result;
 }
 
 /**
@@ -213,17 +226,12 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
   const configIgnore = checkGitIgnore(primaryCheckout, CONFIG_REL_PATH);
   const configExcludeOnly = isIgnoredViaExcludeOnly(configIgnore.gitIgnored, configIgnore.ignoreSource);
 
-  const configuredSharedPaths: string[] = [];
-  if (savedConfig && Array.isArray(savedConfig.shared_paths)) {
-    for (const item of savedConfig.shared_paths) {
-      if (typeof item === 'string' && item.trim()) {
-        configuredSharedPaths.push(item);
-      }
-    }
-  }
+  const configuredSharedPaths = readRawStringArray(savedConfig, 'shared_paths');
   const normalizedSharedPaths = normalizeRelativePathList(configuredSharedPaths, 'shared_paths', {
     allowGlobs: false,
   }).items;
+
+  const configuredOutputPaths = readRawStringArray(savedConfig, 'output_paths');
 
   const computeRelPath = '.paper-craft/compute.md';
   const computeExists = fs.existsSync(path.join(primaryCheckout, '.paper-craft', 'compute.md'));
@@ -258,6 +266,22 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
   const sharedPathsAudit = configuredSharedPaths.map((relPath) =>
     validateSharedPathGitHygiene(sourceCheckout, primaryCheckout, relPath),
   );
+
+  const outputPathsAudit: SharedPathHygieneResult[] = configuredOutputPaths.map((relPath) => {
+    const hygiene = validateSharedPathGitHygiene(sourceCheckout, primaryCheckout, relPath);
+    if (!hygiene.ok) return hygiene;
+    const primaryTarget = path.join(primaryCheckout, ...hygiene.relPath.split('/'));
+    const lstat = fs.lstatSync(primaryTarget, { throwIfNoEntry: false });
+    if (lstat && !hygiene.targetIsDirectory) {
+      return {
+        ok: false,
+        relPath: hygiene.relPath,
+        code: 'NOT_A_DIRECTORY',
+        message: `Output path '${hygiene.relPath}' already exists in primary checkout as a non-directory entry.`,
+      };
+    }
+    return hygiene;
+  });
 
   const rootEntries: RootEntryAudit[] = [];
   for (const dirent of fs.readdirSync(primaryCheckout, { withFileTypes: true })) {
@@ -323,6 +347,7 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
         trackedFiles: researchStateTrackedFiles,
       },
       sharedPaths: sharedPathsAudit,
+      outputPaths: outputPathsAudit,
     },
     rootEntries,
   };

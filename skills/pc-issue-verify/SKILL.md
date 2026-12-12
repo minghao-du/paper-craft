@@ -19,6 +19,8 @@ Follow [the environment contract](../pc-workspace/references/environment.md) in 
 working directory supplied by the caller. For manual use, select an existing checkout or prepare
 one with [pc-workspace](../pc-workspace/SKILL.md) before starting.
 
+In an orchestrated `detached_commit` verification worktree, `output_paths` and non-env `shared_paths` are materialized as instance-scoped read-only projections (`primary_checkout` is unexposed). Do not mutate projected paths; direct all active reproduction/verification temporary outputs and logs to `./scratch/` (or `$TMPDIR`).
+
 ## Scientific Problem Context
 
 In paper-craft, the root issue represents a concrete scientific question or computational research problem. Consequently, verification is the ultimate gatekeeper: **did the delivery actually solve the scientific problem?**
@@ -69,7 +71,7 @@ Verify that the declared research artifacts exist in the named environment and r
 
 ### Tier 3: Scientific Goal & Reproducibility Check
 Actively execute verification commands on the integrated Git HEAD to validate the primary scientific claims:
-- Run the designated reproduction or evaluation command (e.g., `snakemake --cores 1 <target>`, benchmark evaluation script, or statistical hypothesis test).
+- Run the designated reproduction or evaluation command (e.g., `snakemake --cores 1 <target>`, benchmark evaluation script, or statistical hypothesis test), routing any temporary outputs and logs to `./scratch/` (or `$TMPDIR`) so read-only `output_paths` / non-env `shared_paths` projections remain untouched.
 - Compare the computed metrics against the quantitative thresholds defined in the parent issue (e.g., accuracy, loss, effect size, execution time, invariance bounds).
 - **Test Discovery Rule**: If the issue does not specify an explicit command, inspect workflow targets, benchmark scripts, or test suites. If no automated or falsifiable verification command can be established, reject verification with `rework_needed` citing missing falsifiable gates. Never issue `verified` without verifiable execution evidence.
 

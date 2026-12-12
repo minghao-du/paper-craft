@@ -1,12 +1,12 @@
 /**
  * Completion lifecycle operation.
  */
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  collectDiffSummary,
   isValidCommitSha,
+  verifyAssignedEnvironment,
+  WorkspaceError,
 } from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
 import {
@@ -59,20 +59,14 @@ function resolveWorkingDirectoryForDispatch(
   return isNonEmptyString(repoCheckout) ? path.resolve(repoCheckout) : undefined;
 }
 
-function tryCollectObservedChangedPaths(
-  state: RuntimeState,
-  workingDirectory: string | undefined,
-  headCommit: string,
-): string[] | undefined {
-  if (!workingDirectory || !fs.existsSync(workingDirectory)) return undefined;
-  const inside = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
-    cwd: workingDirectory,
-    encoding: "utf8",
-  });
-  if (inside.status !== 0 || inside.stdout.trim() !== "true") {
-    return undefined;
-  }
+function isGitCheckoutDir(dir?: string): dir is string {
+  return Boolean(dir && fs.existsSync(dir) && fs.existsSync(path.join(dir, ".git")));
+}
 
+function resolveBaseEnvironmentRefs(state: RuntimeState): {
+  baseRemote: string;
+  baseBranch: string;
+} {
   const baseRemote =
     (state.config_snapshot?.base_remote as string | undefined) ||
     (state.context?.base_remote as string | undefined) ||
@@ -81,22 +75,86 @@ function tryCollectObservedChangedPaths(
     (state.config_snapshot?.base_branch as string | undefined) ||
     (state.context?.base_branch as string | undefined) ||
     "main";
-  const candidateRefs = [`${baseRemote}/${baseBranch}`, baseBranch];
-  const baseRef = candidateRefs.find((ref) => {
-    const check = spawnSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
-      cwd: workingDirectory,
-      encoding: "utf8",
-    });
-    return check.status === 0;
-  });
-  if (!baseRef) return undefined;
+  return { baseRemote, baseBranch };
+}
 
-  try {
-    const summary = collectDiffSummary(workingDirectory, baseRef, headCommit);
-    return summary.changedPaths;
-  } catch {
+function verifyWorktreeWithDiffFallback(
+  workdir: string,
+  baseRemote: string,
+  baseBranch: string,
+  collectDiff: boolean,
+): string[] | undefined {
+  if (!collectDiff) {
+    verifyAssignedEnvironment({
+      workingDirectory: workdir,
+      baseRemote,
+      requireClean: false,
+      checkHygiene: true,
+    });
     return undefined;
   }
+
+  for (const diffBaseRef of [`${baseRemote}/${baseBranch}`, baseBranch]) {
+    try {
+      const verified = verifyAssignedEnvironment({
+        workingDirectory: workdir,
+        baseRemote,
+        requireClean: false,
+        checkHygiene: true,
+        diffBaseRef,
+      });
+      return verified.changedPaths;
+    } catch (err) {
+      if (err instanceof WorkspaceError && err.code === "COMMAND_FAILED") {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  verifyAssignedEnvironment({
+    workingDirectory: workdir,
+    baseRemote,
+    requireClean: false,
+    checkHygiene: true,
+  });
+  return undefined;
+}
+
+function resolveExpectedVerifyCommit(
+  state: RuntimeState,
+  envelopePath: string | undefined,
+  stepIndex: number | undefined,
+  result: Record<string, unknown>,
+): string | undefined {
+  if (envelopePath && fs.existsSync(envelopePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(envelopePath, "utf8")) as {
+        environment?: { commit?: unknown };
+      };
+      const envCommit = parsed.environment?.commit;
+      if (isNonEmptyString(envCommit) && isValidCommitSha(envCommit.trim())) {
+        return envCommit.trim();
+      }
+    } catch {
+      // Fall through to prepared_workspaces / evaluatedHead.
+    }
+  }
+  if (stepIndex !== undefined) {
+    const prepCommit = state.prepared_workspaces?.findLast(
+      (p) => p.step_index === stepIndex,
+    )?.commit;
+    if (isNonEmptyString(prepCommit) && isValidCommitSha(prepCommit.trim())) {
+      return prepCommit.trim();
+    }
+  }
+  if (
+    isNonEmptyString(result.evaluatedHead) &&
+    isValidCommitSha(result.evaluatedHead.trim())
+  ) {
+    return result.evaluatedHead.trim();
+  }
+  return undefined;
 }
 
 export function completeDispatch(
@@ -270,24 +328,79 @@ export function completeDispatch(
     return { action: "continue_same_dispatch", dispatch_id: dispatchId, missing_evidence: missingFinalization };
   }
 
+  const { baseRemote, baseBranch } = resolveBaseEnvironmentRefs(state);
+
   let observedChangedPaths: string[] | undefined;
   if (
     (stage.logical_task === "issue_work" ||
       stage.logical_task === "pipeline_refactor_execute") &&
-    report.execution_status === "succeeded" &&
-    isNonEmptyString(report.result.commit) &&
-    isValidCommitSha(report.result.commit)
+    report.execution_status === "succeeded"
   ) {
     const workdir = resolveWorkingDirectoryForDispatch(
       state,
       active.envelope_path,
       active.step_index,
     );
-    observedChangedPaths = tryCollectObservedChangedPaths(
+    if (isGitCheckoutDir(workdir)) {
+      const hasValidCommit =
+        isNonEmptyString(report.result.commit) &&
+        isValidCommitSha(report.result.commit.trim());
+      try {
+        observedChangedPaths = verifyWorktreeWithDiffFallback(
+          workdir,
+          baseRemote,
+          baseBranch,
+          hasValidCommit,
+        );
+      } catch (err) {
+        if (err instanceof WorkspaceError && err.code === "WORKTREE_CONFLICT") {
+          return {
+            action: "continue_same_dispatch",
+            dispatch_id: dispatchId,
+            missing_evidence: [err.message],
+          };
+        }
+        throw err;
+      }
+    }
+  }
+
+  if (
+    stage.logical_task === "issue_verify" &&
+    report.execution_status === "succeeded"
+  ) {
+    const workdir = resolveWorkingDirectoryForDispatch(
       state,
-      workdir,
-      String(report.result.commit).trim(),
+      active.envelope_path,
+      active.step_index,
     );
+    const expectedCommit = resolveExpectedVerifyCommit(
+      state,
+      active.envelope_path,
+      active.step_index,
+      report.result,
+    );
+    if (
+      isGitCheckoutDir(workdir) &&
+      expectedCommit &&
+      isValidCommitSha(expectedCommit)
+    ) {
+      try {
+        verifyAssignedEnvironment({
+          workingDirectory: workdir,
+          baseRemote,
+          branch: null,
+          commit: expectedCommit,
+          requireClean: true,
+          checkHygiene: true,
+        });
+      } catch (err) {
+        return reject(
+          "readonly_violation",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
   }
 
   const completedAt = new Date().toISOString();

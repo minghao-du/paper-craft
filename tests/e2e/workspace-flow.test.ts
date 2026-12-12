@@ -56,8 +56,8 @@ describe('Issue #38: Workspace Config E2E', () => {
     git(repoDir, 'config', 'user.email', 'tester@example.com');
     git(repoDir, 'config', 'commit.gpgsign', 'false');
 
-    // Add .gitignore ignoring .paper-craft/ and data (without trailing slash so Git ignores symlinks)
-    fs.writeFileSync(path.join(repoDir, '.gitignore'), '.paper-craft/\ndata\n', 'utf-8');
+    // Add .gitignore ignoring .paper-craft/, data, and results (without trailing slash so Git ignores symlinks)
+    fs.writeFileSync(path.join(repoDir, '.gitignore'), '.paper-craft/\ndata\nresults\n', 'utf-8');
     fs.writeFileSync(path.join(repoDir, 'README.md'), '# Test Project\n', 'utf-8');
     git(repoDir, 'add', '.gitignore', 'README.md');
     git(repoDir, 'commit', '-m', 'Initial commit');
@@ -143,8 +143,9 @@ describe('Issue #38: Workspace Config E2E', () => {
     expect(config.base_branch).toBe('main');
     expect(config.worktree_container).toBe('../project-worktrees');
 
-    // Configure shared_paths and seed ignored shared asset in primary checkout
+    // Configure shared_paths & output_paths and seed ignored shared asset in primary checkout
     config.shared_paths = ['data'];
+    config.output_paths = ['results'];
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
     fs.mkdirSync(path.join(repoDir, 'data'), { recursive: true });
     fs.writeFileSync(path.join(repoDir, 'data', 'shared.txt'), 'shared-dataset-v1\n', 'utf-8');
@@ -184,6 +185,14 @@ describe('Issue #38: Workspace Config E2E', () => {
     const linkedData = path.join(expectedWorktree, 'data');
     expect(fs.lstatSync(linkedData).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(path.join(linkedData, 'shared.txt'), 'utf-8')).toBe('shared-dataset-v1\n');
+
+    // output_paths auto-created in primary checkout and writes live from feature worktree
+    const primaryResultsDir = path.join(repoDir, 'results');
+    const linkedResults = path.join(expectedWorktree, 'results');
+    expect(fs.existsSync(primaryResultsDir)).toBe(true);
+    expect(fs.lstatSync(linkedResults).isSymbolicLink()).toBe(true);
+    fs.writeFileSync(path.join(linkedResults, 'out.tsv'), 'metric\t1\n', 'utf-8');
+    expect(fs.readFileSync(path.join(primaryResultsDir, 'out.tsv'), 'utf-8')).toBe('metric\t1\n');
 
     // state.json records prepared_workspaces and envelope/receipt paths remain outside disposable worktree
     const state = JSON.parse(fs.readFileSync(path.join(receiptRoot, 'state.json'), 'utf-8'));
@@ -386,6 +395,13 @@ describe('Issue #38: Workspace Config E2E', () => {
     ]);
     expect(initCfgRes.status).toBe(0);
 
+    const cfgPath = path.join(repoDir, '.paper-craft', 'workspace-config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+    cfg.output_paths = ['results'];
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf-8');
+    fs.mkdirSync(path.join(repoDir, 'results'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'results', 'baseline.tsv'), 'score\t0.9\n', 'utf-8');
+
     const receiptRoot = path.join(testEnv.dir, 'receipts', 'issue-150');
     const initKernelRes = runLifecycleKernelCli([
       'init',
@@ -413,12 +429,25 @@ describe('Issue #38: Workspace Config E2E', () => {
     expect(envelope.task.root_issue_id).toBe('150');
     expect(envelope.task.current_issue_id).toBe('150');
     expect(envelope.environment.working_directory).toBe(resolvedVerifyDir);
+    expect(envelope.environment.primary_checkout).toBeUndefined();
     expect(envelope.environment.branch).toBeNull();
     expect(envelope.environment.commit).toBe(headSha);
 
     expect(fs.existsSync(resolvedVerifyDir)).toBe(true);
     expect(git(resolvedVerifyDir, 'rev-parse', 'HEAD')).toBe(headSha);
     expect(git(resolvedVerifyDir, 'branch', '--show-current')).toBe('');
+
+    // output_paths is projected read-only in detached verify view while primary checkout remains unlocked
+    expect(fs.readFileSync(path.join(resolvedVerifyDir, 'results', 'baseline.tsv'), 'utf-8')).toBe('score\t0.9\n');
+    expect(() =>
+      fs.writeFileSync(path.join(resolvedVerifyDir, 'results', 'baseline.tsv'), 'tamper\n', 'utf-8'),
+    ).toThrow(/EACCES/);
+    fs.accessSync(path.join(repoDir, 'results'), fs.constants.W_OK);
+    fs.accessSync(path.join(repoDir, 'results', 'baseline.tsv'), fs.constants.W_OK);
+
+    // ./scratch/ is writable inside detached verify worktree
+    fs.mkdirSync(path.join(resolvedVerifyDir, 'scratch'), { recursive: true });
+    fs.writeFileSync(path.join(resolvedVerifyDir, 'scratch', 'verify.log'), 'checks passed\n', 'utf-8');
 
     const state = JSON.parse(fs.readFileSync(path.join(receiptRoot, 'state.json'), 'utf-8'));
     expect(state.prepared_workspaces).toEqual([
@@ -434,4 +463,168 @@ describe('Issue #38: Workspace Config E2E', () => {
       },
     ]);
   }, 20000);
+
+  it('Test 6: Full CLI lifecycle with output_paths, read-only issue_verify, and clean resolve --decision finish', () => {
+    const { repoDir, originBare } = setupGitRepo('full-ro-flow');
+
+    const initCfgRes = runWorkspaceConfigCli([
+      'init',
+      '--repo-dir', repoDir,
+      '--delivery-target', 'local/repo',
+      '--defaults',
+    ]);
+    expect(initCfgRes.status, initCfgRes.stderr).toBe(0);
+
+    const cfgPath = path.join(repoDir, '.paper-craft', 'workspace-config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+    cfg.output_paths = ['results'];
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf-8');
+
+    const receiptRoot = path.join(testEnv.dir, 'receipts', 'issue-160');
+    expect(
+      runLifecycleKernelCli([
+        'init',
+        '--receipt-root', receiptRoot,
+        '--root-issue', '160',
+        '--repo-dir', repoDir,
+      ]).status,
+    ).toBe(0);
+
+    // 1. Plan direct
+    const planOut = JSON.parse(
+      runDispatchTaskCli(receiptRoot, { stage: 'stage_1_plan', objective: 'Plan 160' }).stdout,
+    );
+    fs.writeFileSync(planOut.receipt_path, '# Plan 160\n');
+    expect(
+      runLifecycleKernelCli([
+        'complete',
+        '--receipt-root', receiptRoot,
+        '--dispatch-id', planOut.dispatch_id,
+        '--report', JSON.stringify({
+          execution_status: 'succeeded',
+          result: { outcome: 'direct' },
+          receipt_path: planOut.receipt_path,
+          summary: 'Direct plan',
+        }),
+        '--decision', 'continue',
+        '--reason', 'Accept plan',
+        '--plan-dispatch-id', planOut.dispatch_id,
+        '--next-stage', 'stage_2_work',
+      ]).status,
+    ).toBe(0);
+
+    // 2. Work in feature worktree writes live to primary_checkout output_paths
+    const workOut = JSON.parse(
+      runDispatchTaskCli(receiptRoot, { stage: 'stage_2_work', objective: 'Work 160' }).stdout,
+    );
+    const workEnv: TaskInputEnvelope = JSON.parse(fs.readFileSync(workOut.envelope_path, 'utf-8'));
+    const workWt = workEnv.environment.working_directory;
+    expect(fs.existsSync(path.join(repoDir, 'results'))).toBe(true);
+    fs.writeFileSync(path.join(workWt, 'results', 'table.tsv'), 'k\tv\n1\t2\n', 'utf-8');
+    expect(fs.readFileSync(path.join(repoDir, 'results', 'table.tsv'), 'utf-8')).toBe('k\tv\n1\t2\n');
+
+    fs.writeFileSync(path.join(workWt, 'feature.txt'), 'hello\n', 'utf-8');
+    git(workWt, 'add', 'feature.txt');
+    git(workWt, 'commit', '-m', 'feat: 160');
+    const workSha = git(workWt, 'rev-parse', 'HEAD');
+    fs.writeFileSync(workOut.receipt_path, '# Work 160\n');
+    expect(
+      runLifecycleKernelCli([
+        'complete',
+        '--receipt-root', receiptRoot,
+        '--dispatch-id', workOut.dispatch_id,
+        '--report', JSON.stringify({
+          execution_status: 'succeeded',
+          result: {
+            outcome: 'completed',
+            commit: workSha,
+            quality_gates: 'passed',
+            self_review: 'completed',
+            external_compute: 'none',
+            research_state_impact: 'none',
+            research_impact_reason: 'Pure code.',
+          },
+          receipt_path: workOut.receipt_path,
+          summary: 'Work done',
+        }),
+        '--decision', 'continue',
+        '--reason', 'Land 160',
+        '--next-stage', 'stage_2_land',
+      ]).status,
+    ).toBe(0);
+
+    // 3. Land to bare origin main
+    const landOut = JSON.parse(
+      runDispatchTaskCli(receiptRoot, { stage: 'stage_2_land', objective: 'Land 160' }).stdout,
+    );
+    git(repoDir, 'fetch', 'origin');
+    git(repoDir, 'merge', '--ff-only', workSha);
+    git(repoDir, 'push', originBare, 'main');
+    const mergedSha = git(repoDir, 'rev-parse', 'HEAD');
+    fs.writeFileSync(landOut.receipt_path, '# Land 160\n');
+    expect(
+      runLifecycleKernelCli([
+        'complete',
+        '--receipt-root', receiptRoot,
+        '--dispatch-id', landOut.dispatch_id,
+        '--report', JSON.stringify({
+          execution_status: 'succeeded',
+          result: { outcome: 'landed', merged: true, mergedCommit: mergedSha },
+          receipt_path: landOut.receipt_path,
+          summary: 'Merged',
+        }),
+        '--decision', 'continue',
+        '--reason', 'Proceed to verify',
+        '--landing-dispatch-id', landOut.dispatch_id,
+        '--skip-stage', 'stage_4_refactor_audit',
+        '--skip-stage', 'stage_6_research_record',
+        '--next-stage', 'stage_3_verify',
+      ]).status,
+    ).toBe(0);
+
+    // 4. Verify in detached read-only worktree
+    const verifyOut = JSON.parse(
+      runDispatchTaskCli(receiptRoot, { stage: 'stage_3_verify', objective: 'Verify 160' }).stdout,
+    );
+    const verifyEnv: TaskInputEnvelope = JSON.parse(fs.readFileSync(verifyOut.envelope_path, 'utf-8'));
+    expect(verifyEnv.environment.primary_checkout).toBeUndefined();
+    const verifyWt = verifyEnv.environment.working_directory;
+    expect(fs.readFileSync(path.join(verifyWt, 'results', 'table.tsv'), 'utf-8')).toBe('k\tv\n1\t2\n');
+    expect(() => fs.writeFileSync(path.join(verifyWt, 'results', 'table.tsv'), 'bad\n')).toThrow(/EACCES/);
+    fs.accessSync(path.join(repoDir, 'results', 'table.tsv'), fs.constants.W_OK);
+
+    fs.mkdirSync(path.join(verifyWt, 'scratch'), { recursive: true });
+    fs.writeFileSync(path.join(verifyWt, 'scratch', 'verify.log'), 'verified\n', 'utf-8');
+    fs.writeFileSync(verifyOut.receipt_path, '# Verify 160\n');
+
+    const verifyComp = runLifecycleKernelCli([
+      'complete',
+      '--receipt-root', receiptRoot,
+      '--dispatch-id', verifyOut.dispatch_id,
+      '--report', JSON.stringify({
+        execution_status: 'succeeded',
+        result: {
+          outcome: 'verified',
+          evaluatedHead: mergedSha,
+          research_state_impact: 'none',
+          research_impact_reason: 'Pure code.',
+        },
+        receipt_path: verifyOut.receipt_path,
+        summary: 'Verified',
+      }),
+    ]);
+    expect(verifyComp.status, verifyComp.stderr).toBe(0);
+
+    // 5. Finish cleans up both feature and read-only verification worktrees
+    const finishRes = runLifecycleKernelCli([
+      'resolve',
+      '--receipt-root', receiptRoot,
+      '--decision', 'finish',
+      '--reason', 'Verification and cleanup complete',
+    ]);
+    expect(finishRes.status, finishRes.stderr).toBe(0);
+    expect(fs.existsSync(workWt)).toBe(false);
+    expect(fs.existsSync(verifyWt)).toBe(false);
+    expect(fs.readFileSync(path.join(repoDir, 'results', 'table.tsv'), 'utf-8')).toBe('k\tv\n1\t2\n');
+  }, 40000);
 });

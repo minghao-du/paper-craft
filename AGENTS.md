@@ -38,8 +38,7 @@ Provide a skill entry point for every user-facing task. Users may also run CLI c
 - `packages/pr-evidence/src/`: PR capture, verification, remote readback, hygiene enforcement, and guarded squash landing (`cli.ts`, `evidence.ts`, `landing.ts`), orthogonally consuming `packages/workspace` helpers. Tests in `packages/pr-evidence/tests/`.
 - `packages/papers/src/`: Zotero-backed `refs.jsonl` store, Markdown retrieval, BibTeX export, and read-only ASTA queries, accessible through `cli.ts`. Tests in `packages/papers/tests/`.
 - `packages/knowledge/src/`: global `~/knowledge` domain indexing, search, section reads, ingestion ledger, and atomic mutation CLI (`cli.ts`). Tests in `packages/knowledge/tests/`.
-- `packages/workspace/src/`: workspace creation, reuse, isolation, and task IO helpers (`cli.ts`). Tests in `packages/workspace/tests/`.
-- `packages/workspace-config/src/`: configuration resolution, initialization, and validation for orchestrator helpers (`cli.ts`). Tests in `packages/workspace-config/tests/`.
+- `packages/workspace/src/`: unified workspace configuration, Git hygiene audit, artifact policy, primary-only environment hygiene, instance-scoped read-only verification views, and zero-copy fail-closed lifecycle deep module (`cli.ts`). Tests in `packages/workspace/tests/`.
 - `skills/pc-config/`: unified project configuration, Git hygiene, compute policy, and `AGENTS.md` audit skill.
 - `skills/pc-orchestrator/`: LLM dispatch guidance, `workflows/default.json`, and receipt templates.
 - `skills/pc-retrieval/`: read-only research discovery, evidence-grounded answers, and claim verification across `packages/knowledge`, `packages/papers`, and `skills/pc-asta/`, sharing `skills/lib/paper-evidence.md`.

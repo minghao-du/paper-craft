@@ -30,7 +30,7 @@ export const LIFECYCLE_KERNEL_SCRIPT = path.join(
  */
 export const WORKSPACE_CONFIG_SCRIPT = path.join(
   REPO_ROOT,
-  'packages/workspace-config/src/cli.ts',
+  'packages/workspace/src/cli.ts',
 );
 
 /**

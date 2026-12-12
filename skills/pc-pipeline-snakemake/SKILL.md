@@ -60,7 +60,7 @@ Separate version-controlled orchestration (`config/`, `workflow/`, `src/`, `test
 
 Read [architecture reference](references/architecture.md) as the single source of truth before designing, modifying, or auditing modules—it specifies **Six-Plane Isomorphism**, **Stage vs. Substage Selection (4-Axis Pre-Check)**, **Output Axis Governance & Hive Partitioning**, **Dual-Mode `_contracts.smk`**, **3-Track Script Execution**, and **Config Purity**.
 
-Use the scoped `AGENTS.md` files for formal workflow guidance and a topic README for retained experimental evidence. Preserve `processed/`, `results/`, and `logs/` at the execution host's persistent paths; record extra roots via `preserve_paths` in [project configuration](../pc-config/SKILL.md) and follow [worker delivery](../pc-workspace/references/environment.md#worker-delivery) and [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff) before releasing scratch worktrees.
+Use the scoped `AGENTS.md` files for formal workflow guidance and a topic README for retained experimental evidence. Preserve `processed/`, `results/`, and `logs/` at the execution host's persistent paths; configure them (plus any extra output roots) via `output_paths` in [project configuration](../pc-config/SKILL.md) and follow [worker delivery](../pc-workspace/references/environment.md#worker-delivery) and [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff) before releasing scratch worktrees.
 
 For a feasibility trial, candidate comparison, or authorized method adoption, use [pc-method-trial](../pc-method-trial/SKILL.md). For its Snakemake execution, follow [method trials](references/method-trials.md).
 

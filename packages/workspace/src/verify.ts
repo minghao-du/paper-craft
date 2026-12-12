@@ -1,6 +1,30 @@
 import path from 'node:path';
-import { loadWorkspaceConfig, parseRepoFromUrl } from '../../workspace-config/src/index.js';
-import { findRepoRoot, isValidCommitSha, listRemotes, requireClean, resolvePath, runGit } from './git.js';
+import {
+  loadWorkspaceConfig,
+  normalizeRelativePathList,
+  parseRepoFromUrl,
+  resolveCleanableIgnored,
+  resolveWorkspaceConfig,
+} from './config.js';
+import { assertEnvironmentHygiene } from './env-hygiene.js';
+import {
+  collectDiffSummary,
+  findPrimaryCheckout,
+  findRepoRoot,
+  getGitCommonDir,
+  isValidCommitSha,
+  listRemotes,
+  requireClean,
+  resolvePath,
+  runGit,
+} from './git.js';
+import {
+  expandCollapsedStatusEntries,
+  isManagedSharedSymlink,
+  listWorktreeStatus,
+  matchesAnyPattern,
+} from './ignored-policy.js';
+import { type ReadOnlyViewManifest, verifyReadOnlyViewManifest } from './readonly-view.js';
 import { WorkspaceError } from './types.js';
 
 export interface AssignedEnvironment {
@@ -10,6 +34,8 @@ export interface AssignedEnvironment {
   commit?: string | null;
   requireClean: boolean;
   baseRemote?: string;
+  diffBaseRef?: string;
+  checkHygiene?: boolean;
 }
 
 export interface VerifiedEnvironment {
@@ -18,6 +44,7 @@ export interface VerifiedEnvironment {
   baseRemote: string;
   branch: string | null;
   commit: string;
+  changedPaths?: string[];
 }
 
 function verifyRepository(
@@ -65,6 +92,92 @@ function verifyRepository(
     `Expected repository ${expected ?? 'identity'} at ${directory}, observed ${observed ?? 'unavailable'} from base remote '${baseRemote}'. Reconcile the assignment with the configured Git remotes.`,
     { directory, baseRemote, expected, observed },
   );
+}
+
+function resolveOptionalHygieneConfig(
+  directory: string,
+  primaryCheckout: string,
+): {
+  sharedPaths: string[];
+  cleanableIgnored: string[];
+  worktreeContainerResolved?: string;
+} {
+  try {
+    const resolved = resolveWorkspaceConfig({ repoDir: directory });
+    return {
+      sharedPaths: resolved.shared_paths,
+      cleanableIgnored: resolved.cleanable_ignored,
+      worktreeContainerResolved: resolved.worktree_container_resolved,
+    };
+  } catch {
+    try {
+      const loaded = loadWorkspaceConfig({ repoDir: directory });
+      const data = loaded?.data;
+      const sharedPaths = data && Array.isArray(data.shared_paths)
+        ? normalizeRelativePathList(data.shared_paths, 'shared_paths', { allowGlobs: false }).items
+        : [];
+      const cleanableIgnored = data && Array.isArray(data.cleanable_ignored)
+        ? normalizeRelativePathList(data.cleanable_ignored, 'cleanable_ignored', { allowGlobs: true }).items
+        : [];
+      const rawContainer = data && typeof data.worktree_container === 'string' && data.worktree_container.trim()
+        ? data.worktree_container.trim()
+        : undefined;
+      const worktreeContainerResolved = rawContainer
+        ? resolvePath(path.isAbsolute(rawContainer) ? rawContainer : path.resolve(primaryCheckout, rawContainer))
+        : undefined;
+      return { sharedPaths, cleanableIgnored, worktreeContainerResolved };
+    } catch {
+      return { sharedPaths: [], cleanableIgnored: [] };
+    }
+  }
+}
+
+function verifyReadOnlyWorktreeCleanliness(
+  directory: string,
+  primaryCheckout: string,
+  manifest: ReadOnlyViewManifest,
+  sharedPaths: readonly string[],
+  cleanableIgnored: readonly string[],
+): void {
+  const status = listWorktreeStatus(directory);
+  if (status.incomplete || status.trackedChanges.length > 0) {
+    throw new WorkspaceError(
+      'UNCLEAN_CHECKOUT',
+      `Uncommitted changes in ${directory}: ${status.trackedChanges.join(', ') || 'incomplete git status'}.`,
+      { directory, status: status.trackedChanges.join('\n') },
+    );
+  }
+
+  const managedPrefixes = [...manifest.projectedRoots, ...sharedPaths, 'scratch'];
+  const cleanableRules = resolveCleanableIgnored(cleanableIgnored);
+  const candidates = [
+    ...expandCollapsedStatusEntries(directory, status.untracked, managedPrefixes),
+    ...expandCollapsedStatusEntries(directory, status.ignored, managedPrefixes),
+  ];
+
+  const unexpected = candidates.filter((name) => {
+    if (manifest.projectedRoots.some((root) => name === root || name.startsWith(`${root}/`))) {
+      return false;
+    }
+    if (name === 'scratch' || name.startsWith('scratch/')) {
+      return false;
+    }
+    if (isManagedSharedSymlink(directory, primaryCheckout, name, sharedPaths)) {
+      return false;
+    }
+    if (matchesAnyPattern(name, cleanableRules) !== null) {
+      return false;
+    }
+    return true;
+  });
+
+  if (unexpected.length > 0) {
+    throw new WorkspaceError(
+      'UNCLEAN_CHECKOUT',
+      `Unexpected files in verified read-only worktree '${directory}': ${unexpected.join(', ')}.`,
+      { directory, status: unexpected.join('\n') },
+    );
+  }
 }
 
 /** Inspect the assigned Git checkout using local, read-only operations. */
@@ -127,6 +240,36 @@ export function verifyAssignedEnvironment(assignment: AssignedEnvironment): Veri
       { directory, expected: expectedCommit, observed: commit },
     );
   }
-  if (assignment.requireClean) requireClean(directory);
-  return { workingDirectory: directory, ...repository, branch, commit };
+
+  if (assignment.checkHygiene !== false) {
+    const primaryCheckout = findPrimaryCheckout(directory);
+    const { sharedPaths, cleanableIgnored, worktreeContainerResolved } = resolveOptionalHygieneConfig(
+      directory,
+      primaryCheckout,
+    );
+    assertEnvironmentHygiene(directory, primaryCheckout, worktreeContainerResolved, sharedPaths);
+    const commonDir = getGitCommonDir(directory);
+    const manifest = verifyReadOnlyViewManifest(commonDir, directory);
+    if (assignment.requireClean) {
+      if (manifest) {
+        verifyReadOnlyWorktreeCleanliness(directory, primaryCheckout, manifest, sharedPaths, cleanableIgnored);
+      } else {
+        requireClean(directory);
+      }
+    }
+  } else if (assignment.requireClean) {
+    requireClean(directory);
+  }
+
+  const changedPaths = assignment.diffBaseRef !== undefined
+    ? collectDiffSummary(directory, assignment.diffBaseRef, commit).changedPaths
+    : undefined;
+
+  return {
+    workingDirectory: directory,
+    ...repository,
+    branch,
+    commit,
+    ...(changedPaths !== undefined ? { changedPaths } : {}),
+  };
 }
