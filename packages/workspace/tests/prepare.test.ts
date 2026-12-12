@@ -566,7 +566,39 @@ describe('Workspace Preparation (prepare)', () => {
     expect(manifest.projectedRoots).toEqual(['results']);
     expect(fs.statSync(path.join(fallbackWt, 'results', 'nested', 'summary.csv')).mode & 0o777).toBe(0o444);
 
-    // Also cover direct useCpClone: false path and unlockDirectoryTree skipping symlinks
+    // Also cover useCpClone: true with succeeding cloneRunner, defaultCloneCopyRunner, direct useCpClone: false path, and unlockDirectoryTree skipping symlinks
+    const cloneSuccessWt = path.join(ctx.tempDir, 'clone-success-wt');
+    fs.mkdirSync(cloneSuccessWt, { recursive: true });
+    const cloneSuccessManifest = materializeReadOnlyProjection(
+      getGitCommonDir(ctx.repoDir),
+      ctx.repoDir,
+      cloneSuccessWt,
+      head,
+      [{ relPath: 'results', role: 'output', primaryTargetExists: true, targetIsDirectory: true }],
+      {
+        useCpClone: true,
+        cloneRunner: (src, dst) => {
+          fs.cpSync(src, dst, { recursive: true });
+          return 0;
+        },
+      },
+    );
+    expect(cloneSuccessManifest.projectedRoots).toEqual(['results']);
+    expect(fs.existsSync(path.join(cloneSuccessWt, 'results', '_ignore'))).toBe(false);
+    expect(fs.statSync(path.join(cloneSuccessWt, 'results', 'nested', 'summary.csv')).mode & 0o777).toBe(0o444);
+
+    const defaultCloneWt = path.join(ctx.tempDir, 'default-clone-wt');
+    fs.mkdirSync(defaultCloneWt, { recursive: true });
+    const defaultCloneManifest = materializeReadOnlyProjection(
+      getGitCommonDir(ctx.repoDir),
+      ctx.repoDir,
+      defaultCloneWt,
+      head,
+      [{ relPath: 'results', role: 'output', primaryTargetExists: true, targetIsDirectory: true }],
+      { useCpClone: true },
+    );
+    expect(defaultCloneManifest.projectedRoots).toEqual(['results']);
+
     const fallbackWt2 = path.join(ctx.tempDir, 'fallback-wt-2');
     fs.mkdirSync(fallbackWt2, { recursive: true });
     materializeReadOnlyProjection(
@@ -643,6 +675,7 @@ describe('Workspace Preparation (prepare)', () => {
     const sitePackages = path.join(ctx.repoDir, '.venv', 'lib', 'python3.12', 'site-packages');
     const winSitePackages = path.join(ctx.repoDir, '.venv', 'Lib', 'site-packages');
     fs.mkdirSync(path.join(ctx.repoDir, '.venv', 'lib', 'python3.11'), { recursive: true });
+    fs.mkdirSync(path.join(ctx.repoDir, '.venv', 'lib', 'pkgconfig'), { recursive: true });
     fs.mkdirSync(path.join(sitePackages, 'pkg_dir'), { recursive: true });
     fs.mkdirSync(winSitePackages, { recursive: true });
     fs.writeFileSync(path.join(ctx.repoDir, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n', 'utf-8');
