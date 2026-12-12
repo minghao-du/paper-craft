@@ -1,6 +1,6 @@
 ---
 name: pc-config
-description: Initialize, audit, or update all paper-craft configurations, Git hygiene, compute policy, and AGENTS.md contracts for a managed research project.
+description: Initialize, audit, or update a managed project's configuration, Python/R quality gates, Git hygiene, compute policy and AGENTS.md contracts.
 disable-model-invocation: true
 ---
 
@@ -58,13 +58,14 @@ Audit every category below against disk evidence and classify each item as `ok`,
    - Treat an absent `.paper-craft/knowledge.json` as `ok`; otherwise report schema `errors` or `missingDomains` from `packages/knowledge/src/cli.ts check --project "<target-dir>"`.
 
 8. **`AGENTS.md` contracts, nested guidance, & quality gates**
+   - Audit the project's Pre-Merge Checklist against [project quality](../lib/project-quality.md). For new projects and projects using or adopting Python or R, follow [quality toolchains](references/quality-toolchains.md) through audit, setup and verification. Check actual source coverage, runner configuration, dependencies, locks and execution routes. Report tool readiness separately from project results, including when no tests exist.
    - **Root `AGENTS.md` (and `CLAUDE.md` if maintained)**:
      - Audit the [project path contract](templates/project-paths.md) and preserve project-designated paths for user deliverables.
      - Fixed research-state entry pointer and `/pc-research-state` routing (when applicable), noting that research records alone do not authorize execution.
      - Canonical `.paper-craft/compute.md` pointer covering all phases and subagents (when `compute.md` exists):
        `Before executing project commands in any phase (including check, review, and delegated work), read [.paper-craft/compute.md](.paper-craft/compute.md) and follow its execution boundary and selected platform skill's procedures.`
      - Verbatim exemption for deterministic CLI mechanical receipts (`pc-workspace` `prepare`/`cleanup`) when guidance sets a non-English language or rewriting rule for deliverables.
-     - `Pre-Merge Checklist` (or pointer to `PRE-MERGE-CHECKLIST.md`) naming exact local static check commands and respecting remote test boundaries; propose a diff-scoped gate script only when historical unformatted files require diff-scoped linting.
+     - Keep one checklist in `PRE-MERGE-CHECKLIST.md` with a root pointer, or inline in root `AGENTS.md`. Record when to use each entry point and link to the compute policy where present. Keep command composition in the project runner and rules in tool configs.
      - Conflict and bloat cleanup: exempt `worktree_container` and external `.paper-craft/receipts/` from "outside project root" restrictions, remove obsolete external CLI worker rules that contradict in-session subagents ([agent-platform.md](../lib/agent-platform.md)), and align `.venv`/environment rules with `shared_paths` — Python environments must be configured in `primary_checkout` only (`uv sync --no-install-project` + CWD/`PYTHONPATH` module resolution; never install editable worktree paths into the primary `.venv` or create local `.venv` directories inside linked worktrees). Verify every relative Markdown link resolves on disk.
    - **Nested `AGENTS.md`**:
      - When `workflow/Snakefile` exists:
@@ -88,6 +89,7 @@ When authoring, updating, or repairing `.paper-craft/compute.md`, read [referenc
 Ask one consolidated round of questions for decisions that cannot be inferred from disk:
 
 - Local-only vs. remote CPU/GPU backend selection (and GPU model/resource defaults only when required by the platform or specified by the user).
+- Intended languages and delivery use when initializing an empty or ambiguous project.
 - Whether to use Git (`yes` or `no`) on each selected HPC backend.
 - `Remote workspace` nonempty project root for any selected backend where it is unknown.
 - Custom `cleanable_ignored` roots when the user wants explicitly disposable ignored material cleaned on worktree teardown.
@@ -103,6 +105,7 @@ Present one consolidated diff and action list covering every planned mutation:
 - `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair --dry-run` output when project `refs.jsonl` repairs or refreshes apply.
 - Exact diffs or initial drafts for `.gitignore`, `.paper-craft/knowledge.json`, `.paper-craft/compute.md`, root `AGENTS.md` (`CLAUDE.md`), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`, `scratch/`, `experiments/`), `PRE-MERGE-CHECKLIST.md` or diff-scoped gate scripts (if proposed), and `research-state/RESEARCH-STATE.local.md`.
 - Exact `git rm --cached`, `git rm`, and `rm` target paths.
+- Quality runner, tool configuration and dependency edits, lockfile generation, install locations and verification commands per execution environment.
 
 Wait for explicit user approval before modifying any file on disk.
 
@@ -119,6 +122,7 @@ Execute approved updates:
 2. Run `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair` when project `refs.jsonl` repair/refresh was approved.
 3. Apply surgical edits to `.gitignore`, `.paper-craft/knowledge.json`, `.paper-craft/compute.md`, `AGENTS.md` (`CLAUDE.md` if maintained), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`, `scratch/`, `experiments/`), and `research-state/RESEARCH-STATE.local.md`.
 4. Execute approved `git rm --cached` (retaining local files for `.paper-craft/workspace-config.json` and `research-state/`), `git rm`, and `rm` cleanups.
+5. Apply approved quality setup, inspect generated locks and run the toolchain verification probes in each authorized environment. On interruption, report completed changes and resume from the first unsatisfied requirement after re-auditing.
 
 Re-run verification probes in parallel:
 
@@ -130,4 +134,4 @@ Re-run verification probes in parallel:
 
 When remote compute backends are configured or updated, run bounded, non-interactive, read-only connectivity checks per [references/compute-policy.md](references/compute-policy.md). Report configuration status separately from connectivity status (`verified`, `failed`, or `not checked` with reason), along with clickable links to modified files and the CPU/GPU mapping.
 
-**Done:** `audit`, `validate`, `papers check`, `knowledge check`, and relative-link checks pass with zero remaining defects in scope, remote connectivity is reported separately from configuration status, and all changed paths are summarized.
+**Done:** `audit`, `validate`, `papers check`, `knowledge check`, and relative-link checks pass with zero remaining configuration defects in scope. Report changed paths, connectivity, tool readiness and actual gate results separately. Identify any unverified route and the outstanding verification before claiming readiness.

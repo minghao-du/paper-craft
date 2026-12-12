@@ -69,16 +69,11 @@ Record a user's mid-implementation clarification in the receipt (for the PR body
 ### Step 2: Implementation via TDD red-green loop
 
 - Work inside the validated assigned worktree from Step 0.
-- Follow the TDD red-green loop:
+- Apply the [test budget](../pc-test-budget/SKILL.md) before adding or changing tests. For behavior that warrants a test, follow the TDD red-green loop:
   1. Write failing tests first at public seams.
   2. Implement minimal code to pass the tests.
   3. Refactor while keeping tests passing.
-- Keep individual test execution well within the project budget (under 120 seconds).
-- Ensure all project-configured quality gates pass using the project's local environment (`.venv/bin/`, `uv run`, `node_modules/.bin/`) and honoring `.paper-craft/compute.md`:
-  - Static type checks (e.g. `npm run typecheck`, `pyright`, `mypy`)
-  - Linting and formatting (e.g. `npm run lint`, `ruff check`, `cargo clippy`)
-  - Automated test suite (e.g. `npm test`, `pytest`, `cargo test`)
-- When pipeline or Snakemake files (`workflow/`, `Snakefile`, `*.smk`, `config/*.yaml`, `config/schema.json`, `config/profiles/`) are touched, apply the L1 / L2 / L3 change-surface verification tiers in [Snakemake smoke validation](../pc-pipeline-snakemake/references/smoke.md#change-surface-verification-tiers-l1--l2--l3) (escalating upward whenever uncertain, and recording the chosen tier + rationale) and follow incremental recovery before rerunning failed DAGs.
+- Apply the [project quality policy](../lib/project-quality.md) to the intended delivery. Run the applicable engineering checks, retaining results for review. For a failed pipeline, follow incremental recovery before rerunning a DAG.
 
 ### Step 3: In-flight execution and passive-first waiting
 
@@ -109,24 +104,14 @@ Apply these universal principles to all local and remote computation, training, 
 
 ### Step 4: Subagent self-review and repair
 
-After implementation and verification finish, complete self-review before the final commit and delivery.
-
-1. Fix the review scope to the issue's full changes from the merge-base with `origin/<baseBranch>`, including committed, staged, unstaged, and new issue files.
-2. **Code, workflow, schema, or test changes (subagent review required):** Whenever ANY executable code, workflow rule, schema, or test file changes:
-   - Give each reviewer the same absolute working directory, repository, branch, base SHA, current HEAD, changed-file list, issue requirements, and verification evidence. Bind its execution to that directory under the environment contract and keep the reviewed files unchanged while reviewers run.
-   - Use the [current session's native subagent tools](../lib/agent-platform.md) to launch **1 independent read-only review subagent** instructed to read and follow [pc-review-clean-code](../pc-review-clean-code/SKILL.md) and then [pc-review-code-reuse](../pc-review-code-reuse/SKILL.md), returning findings and evidence separately for each skill. Resolve skill paths relative to this skill's real installation directory and pass their absolute paths.
-   - When the task produces or relies on computational research conclusions, launch a separate read-only subagent in parallel to follow [pc-skeptic](../pc-skeptic/SKILL.md), with the exact claims and supporting artifacts or logs. Otherwise skip `pc-skeptic` and record that no computational research conclusion requires audit.
-   - Require each subagent to cover the supplied working-tree scope, including uncommitted and new files, and return findings and evidence for every assigned skill. The implementation agent owns all repairs.
-   - Record `self_review: "completed"` in compact `result` once required reviews and repairs pass.
-3. **Pure documentation/static-text changes (`inline_docs_only`):** Strictly ONLY when 100% of changed files are pure documentation, comments, or static text (zero executable code, workflow rules, schemas, or test files), you may perform an inline self-review instead of launching a review subagent, verify doc/lint gates (e.g. `pnpm docs:check`), and report `self_review: "inline_docs_only"` with the explicit scope rationale in the receipt.
-4. Wait for every required review. Resolve missing review evidence with the original reviewer and release completed reviewers when their results have been consumed. Reconcile findings against the issue scope and repository guidance, fix confirmed defects, and record a reason for dismissed findings or optional suggestions. Re-run configured quality gates after repairs.
-5. **Post-repair re-review rule:** After fixes, launch a fresh read-only subagent for affected skills (`pc-review-clean-code`, `pc-review-code-reuse`, or separate `pc-skeptic`) whenever logic, control-flow, or contracts changed. Mechanical naming or constant tweaks with green quality gates may be cleared directly by the worker with explicit rationale in the receipt. Retain unaffected review results with a reason.
-6. If a required subagent cannot run, fails, or lacks necessary evidence, preserve completed work and report a blocked outcome with the missing review or evidence and recovery action. Resume the outstanding reviews before declaring completion.
+1. Fix the scope from the merge-base with the assigned base branch through the working tree, including committed, staged, unstaged and new issue files. Include any newly relied-on results and producing code for zero-diff work.
+2. Complete the [independent judgments](../lib/project-quality.md#assign-independent-judgments) required for this scope. Wait for all reviewers, resolve evidence gaps with each original reviewer and release them after consuming their results. If required review cannot complete, preserve the work and report `blocked` with the gap and recovery action.
+3. Own all repairs. Reconcile findings against the requirements, fix confirmed defects and justify dismissals. Apply the [evidence reuse and re-review rules](../lib/project-quality.md#reuse-evidence-and-report-gaps) through the final revision.
 
 ### Step 5: Pre-commit quality gates, workspace check, and commit
 
 Before creating the final delivery commit, pass all applicable project quality gates and maintain zero transient artifacts in git history:
-1. **Pre-commit quality gates:** Inspect `PRE-MERGE-CHECKLIST.md` in the repo root, or the `Pre-PR Quality Checklist` / `Pre-Merge Checklist` section in `AGENTS.md` / `CLAUDE.md`, together with `.paper-craft/compute.md` when present. For each required check, reuse its latest passing result from Step 2 or Step 4 when its inputs, command, and required execution environment still match. Run checks with missing, failed, or stale results using the project's declared toolchain in the environment required by `.paper-craft/compute.md` when present. Resolve every failure in scope before staging.
+1. **Pre-commit quality gates:** Reconcile the final tree against the project policy. Fill any gaps left by Steps 2 and 4 before staging.
 2. **Workspace check:** Complete the [workspace check](../pc-workspace/references/environment.md#workspace-check) before staging. Apply it before reporting a failed or blocked execution as well.
 3. **Selective staging:** Stage modified or new source, test, and doc files explicitly using single-file or multi-file explicit paths:
    ```bash
@@ -143,11 +128,11 @@ Before creating the final delivery commit, pass all applicable project quality g
 ## Quality Requirements & Completion Criteria
 
 A task is complete only when all criteria are met:
-1. **Functional verification:** All new and existing tests pass cleanly.
-2. **Static verification:** Configured static analysis, formatting, and lint gates (including any `PRE-MERGE-CHECKLIST.md` or `AGENTS.md`/`CLAUDE.md` pre-merge checklist) pass cleanly after the final Step 4 repair.
-3. **Test budget:** All individual tests execute within 120 seconds.
+1. **Functional verification:** The required delivery suite passes.
+2. **Static verification:** Every applicable static gate passes for the final tree.
+3. **Test budget:** Changed tests meet the project quality policy.
 4. **External compute gate (conditional):**
-   - **Pure-code / local tasks (no external or HPC jobs required):** Explicitly record `external_compute: "none"` in the receipt and compact `result` (and skip `pc-skeptic` with reason per Step 4).
+   - **Pure-code / local tasks (no external or HPC jobs required):** Explicitly record `external_compute: "none"` in the receipt and compact `result`.
    - **Tasks requiring HPC or remote computation:** Reporting `execution_status: "succeeded"` or creating the final delivery commit while any required job is `submitted`, `pending`, or `running` is strictly forbidden. Remote/HPC completion requires both (a) verified terminal job or process success with its exit status (for example, Slurm `COMPLETED` with exit code `0:0`) and (b) publishing outputs from the task-owned `scratch` to the durable remote project root via `deliver-artifacts.py` per [remote artifact delivery](../pc-workspace/references/remote-delivery.md) (never leaving `checked_artifacts` in scratch or reporting `artifact_delivery` as a free-text string), with verified output artifacts on the durable root and passing post-run validation checks before Step 4 and Step 5 complete.
 5. **Workspace check:** Complete Step 5 and leave the worktree free of unstaged changes and disposable outputs eligible for immediate removal.
 6. **Self-review:** Step 4 is complete for the delivered changes, with evidence for required reviews and any skeptic skip.
@@ -157,7 +142,7 @@ A task is complete only when all criteria are met:
 1. **Git delivery:** Report the full verified feature HEAD. When the acceptance criteria are met using existing code, preserve that HEAD. For a zero-diff handoff, refresh the assigned base from its verified remote, resolve its full commit SHA, confirm a clean worktree (including untracked files), and compare the two pinned revisions with `git diff --quiet --no-ext-diff --ignore-submodules=none <base-sha>...<work-sha> --`. Record `no_change_base: "<base-sha>"` in the compact result only on a successful empty comparison. Include the repository, branch, comparison, and the evidence satisfying each acceptance criterion in the receipt. Exit status 1 indicates changes for PR delivery. Diagnose any other nonzero status before reporting the result.
 2. **Verification evidence:** For a successful implementation delivery, report:
    - Full verified Git SHA in `commit`
-   - `self_review`: `"completed"` (when any code/workflow/schema/test file changed) or `"inline_docs_only"` (strictly for 100% pure documentation/comment/static-text changes)
+   - `self_review`: `"completed"` after required reviews, including zero-diff delivery, or `"inline_docs_only"` only for pure documentation, comments or static text requiring solely inline review. Include the scope rationale in the receipt.
    - `quality_gates`: `"passed"` (or a summary object with `status: "passed"`)
    - `research_state_impact`: `"required"` | `"none"` and `research_impact_reason` (explaining whether new scientific findings, experimental outcomes, or research decisions require updating `research-state/`)
    - `external_compute`: `"none"` for local work, or one job object / nonempty list covering every required job. Each job object carries `status: "completed"`, string `job_id` (the scheduler ID or host-qualified process identifier), successful `exit_code` (`0` / `"0"` / `"0:0"`), job-level `provenance` (how this job produced the outputs or verified permitted reuse), and `artifact_delivery` set verbatim to the structured JSON object returned by `deliver-artifacts.py` (`{ outcome: "delivered", project_root, verified_files, checked_artifacts }`, per [remote artifact delivery](../pc-workspace/references/remote-delivery.md)). Job-level `checked_artifacts` is optional when already in `artifact_delivery`; do not duplicate `checked_artifacts` or add `provenance` inside `artifact_delivery`.

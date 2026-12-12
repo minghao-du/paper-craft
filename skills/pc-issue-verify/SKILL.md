@@ -60,7 +60,7 @@ Validate the assigned integrated checkout against the expected commit before che
 fixed SHA as `evaluatedHead` throughout verification. Return environment conflicts to the caller.
 Verify repository integrity and automated checks on the integrated commit:
 - Inspect Git HEAD commit SHA (`git rev-parse HEAD`).
-- Run project build, lint, and core test suites (e.g., `npm run lint`, `npm run typecheck`, `npm test`, `pnpm docs:check`).
+- Apply the [project quality assessment](../lib/project-quality.md) to the integrated scope and current use, including promotion of existing results with no code changes. Reconcile engineering and scientific reviews with the delivered inputs. Fill gaps read-only where permitted and report unresolved gaps. This verification owns objective acceptance in Tier 3.
 - Check that PR deliveries are integrated. For zero-diff deliveries, trace the accepted work evidence to its recorded revision and check that it still applies to the assigned integrated HEAD. Report stale or missing evidence as a verification gap.
 
 ### Tier 2: Scientific Artifact Authenticity & Non-Triviality

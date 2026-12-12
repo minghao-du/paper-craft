@@ -16,6 +16,8 @@ For Snakemake, apply the [execution and root checks](../../pc-pipeline-snakemake
 
 ## Judge the evidence
 
+When retaining a reproducible experiment, apply the [engineering requirements](../../lib/project-quality.md#resolve-the-policy) for that use. Reassess for formal use at adoption.
+
 For each candidate, report the requested population and the actual units that produced valid outputs. Account for every other unit as missing, excluded, or failed, with reasons. Report counts with denominators and keep the IDs or reproducible manifests. For a comparison, show the shared successful units and calculate paired metrics there, with an explicit denominator. Report retention and failures across the full requested population separately so an attractive result on the overlap cannot conceal selection effects. When the overlap is inadequate or empty, report that limit and leave the ranking unresolved. State which conclusions concern feasibility, which concern the comparison population, and which still require a researcher’s judgment.
 
 The trial is complete when each requested run or blocker is documented, actual coverage and any comparison overlap can be verified, and the evidence supports the stated judgment or explains why it remains open.
