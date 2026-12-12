@@ -41,7 +41,7 @@ When the scope contains pipeline work, ensure the following inputs are available
 1. **Target pipeline & repository path:** Directory root of the target workflow (e.g. `workflow/`, `Snakefile`, `config/`).
 2. **Refactoring brief & scope:** Specific stages, rules, scripts, or structural debt targeted for migration.
 3. **Approved migration ledger (optional for execution pass):** Pre-approved migration ledger path (defaults to `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md`) or predecessor receipt when executing a previously confirmed plan.
-4. **Compute environment:** Local workstation environment and remote HPC connection details specified in `.paper-craft/compute.md` or configuration.
+4. **Compute environment:** Local workstation environment and remote HPC backend/connection details resolved from `.paper-craft/workspace-config.json` (`packages/workspace/src/config-cli.ts compute resolve`) and policy in `.paper-craft/compute.md`.
 5. **Migration ledger template:** Template located at [templates/migration-ledger.md](templates/migration-ledger.md).
 
 ## Core Principles
@@ -160,7 +160,7 @@ No orphan files, dangling directories, or broken symlinks remain.
 
 ### Phase 5: Verification & Commit
 
-Verify the changed paths and dependencies through the execution environment and platform procedures defined in `.paper-craft/compute.md`.
+Verify the changed paths and dependencies through the execution environment resolved via `packages/workspace/src/config-cli.ts compute resolve`, the policy in `.paper-craft/compute.md`, and the selected platform skill's procedures.
 
 Verification steps:
 1. **Tiered Layout & Smoke Verification (L1 / L2 / L3):**

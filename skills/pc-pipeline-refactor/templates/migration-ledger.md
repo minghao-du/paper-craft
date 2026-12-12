@@ -98,5 +98,5 @@ All gates must pass before finalizing the refactor (delete this ledger file at `
 - [ ] **Production Paths**: Actual local/remote mappings and input locations match the ledger; active references use the intended paths.
 - [ ] **Cutover**: Legacy paths are absent locally and on remote HPC, no compatibility symlinks remain at legacy paths, and repository search confirms zero shims (no aliased/dual-read config keys, forwarding rules, re-export/import shims, old/new path fallbacks, or `test-*.yaml` / `*-slurm` aliases).
 - [ ] **Production DAG Checks**: Record any risk requiring expanded checks, their targets and results, or why none are needed in `verificationEvidence`. Required checks pass; unfinished checks and uncovered production behavior are explicit.
-- [ ] **Compute Boundary Guard**: The actual test execution environment and platform procedure conform to the project's `.paper-craft/compute.md`.
+- [ ] **Compute Boundary Guard**: The actual test execution environment and platform procedure conform to the project's `.paper-craft/compute.md` policy and configured `compute` routes (`packages/workspace/src/config-cli.ts compute resolve` / `compute local-check`).
 - [ ] **Repository Status**: `git status` clean with no untracked file debris or uncommitted staged fragments, and any Breaking Changes recorded in the commit message body.

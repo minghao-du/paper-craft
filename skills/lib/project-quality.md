@@ -17,7 +17,7 @@ For example, adopting an experiment's existing output for a paper brings the pro
 
 ## Check the engineering requirements
 
-Use the project entry point locally for local-only projects. When `.paper-craft/compute.md` exists, follow its execution boundaries, routing static checks and tests separately when required. Use check-only commands for assessment. A combined command is valid only where every component may run.
+Use the project entry point locally for local-only projects. When `.paper-craft/compute.md` or configured `compute` settings exist, follow its execution boundaries and check `packages/workspace/src/config-cli.ts compute resolve` / `compute local-check`, routing static checks and tests separately when required. Use check-only commands for assessment. A combined command is valid only where every component may run.
 
 - Keep passing whole-project gates whole. With legacy failures, scope formatting and file-local lint to added and modified files, expanding for cross-file rules. Use a baseline only where incremental checking cannot reliably isolate regressions. Apply full standards to new formal code.
 - Type-check the whole applicable project by default. During development focus tests on affected behavior. At delivery require the entire prescribed suite. Changes to rules, tool configuration or dependencies invalidate affected checks across their full scope.

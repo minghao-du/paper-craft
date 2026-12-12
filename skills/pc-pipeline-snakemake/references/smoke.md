@@ -44,7 +44,7 @@ Two execution modes share the same production DAG:
 
 ## Execute and Inspect
 
-1. Check `.paper-craft/compute.md` (when present) and the selected platform skill before execution; its compute boundary applies to smoke tests.
+1. Check `.paper-craft/compute.md` (when present), resolve routes/backends via `packages/workspace/src/config-cli.ts compute resolve`, and read the selected platform skill before execution; the compute boundary applies to smoke tests.
 2. Dry-run the target with `-n` (adding `--software-deployment-method conda` when Conda rules exist) and verify every planned output and log stays isolated under the smoke roots:
    ```bash
    uv run snakemake -n --configfile config/test.yaml <target>

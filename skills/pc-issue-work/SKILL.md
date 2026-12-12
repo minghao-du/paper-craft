@@ -36,7 +36,7 @@ Verify that all external prerequisite dependencies and requirements are satisfie
 
 #### External dependency verification
 Inspect the issue requirements for required external inputs — trained models, weights, data tables, or external files.
-- When `.paper-craft/compute.md` exists, read it to resolve where each input is consumed and its expected path. Otherwise, use the environment and paths specified in the issue.
+- When `.paper-craft/compute.md` or configured `compute` settings exist (resolve via `packages/workspace/src/config-cli.ts compute resolve`), use the resolved backend (`remote_workspace`, `environment_paths`), `.paper-craft/compute.md` policy, and project guidance to determine where each input is consumed and its expected path. Otherwise, use the environment and paths specified in the issue.
 - Follow the [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff) for prior outputs.
 - Verify each prerequisite file exists and is readable in that environment.
 - Resolve [worker delivery](../pc-workspace/references/environment.md#worker-delivery) destinations and prepare for the [workspace check](../pc-workspace/references/environment.md#workspace-check) before running commands that write files.

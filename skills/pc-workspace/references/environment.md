@@ -5,9 +5,12 @@ environment file. `worktree` names the same directory in existing environment ou
 For direct invocation, an explicitly selected current checkout is an assignment too.
 Before running any project command or modifying files, read `AGENTS.md` (or `CLAUDE.md` if absent)
 in the assigned checkout together with any project or compute policy documents it references,
-and strictly follow their execution boundaries and environment rules.
-Before executing project code remotely, prepare and bind a
-[remote run workspace](remote-delivery.md#prepare-and-bind-the-run).
+and strictly follow their execution boundaries and environment rules. Resolve configured backends,
+routes, and authorized local checks via `packages/workspace/src/config-cli.ts compute resolve` and
+`compute local-check`.
+Before executing project code remotely, plan, prepare, and bind a
+[remote run workspace](remote-delivery.md#prepare-and-bind-the-run) (using `config-cli.ts remote-plan`
+for SSH backends).
 
 **When to run `packages/workspace/src/cli.ts verify`:**
 - **Orchestrated Task Input Envelope:** When launched from a kernel-prepared Task Input Envelope, `dispatch` has already resolved `EnvironmentIntent` and prepared/validated `environment.working_directory`; skip redundant `verify` calls and bind directly to the envelope's `environment`.

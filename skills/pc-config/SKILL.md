@@ -18,7 +18,7 @@ node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craf
 
 Run all three deterministic probes in parallel against `<target-dir>` (defaults to the current repository checkout):
 
-1. `packages/workspace/src/cli.ts audit --repo-dir "<target-dir>"`
+1. `packages/workspace/src/config-cli.ts audit --repo-dir "<target-dir>"`
 2. `packages/papers/src/cli.ts check --project "<target-dir>"`
 3. `packages/knowledge/src/cli.ts check --project "<target-dir>"`
 
@@ -42,9 +42,9 @@ Audit every category below against disk evidence and classify each item as `ok`,
    - **`.paper-craft/`**: Use the audit entry’s `allowed` field for canonical configuration files and local runtime directories. Flag other entries as `unowned` for deletion (`git rm` when tracked).
    - **Repository root**: Inspect `rootEntries` from `audit`. Retain paper-craft paths (`AGENTS.md`, `CLAUDE.md`, `PRE-MERGE-CHECKLIST.md`, `.paper-craft`, `research-state`, `.agents/skills`), files and caches belonging to the project's active language, workflow, Git, and editor toolchains and scientific/sandbox directories (including `src`, `manuscript`, `scratch`, and `experiments` when used), and paths configured in `workspace-config.json` (`shared_paths`, `output_paths`, `cleanable_ignored`) or referenced in `AGENTS.md`. In Snakemake repositories, flag `resources/` as non-canonical (external data belongs in `data/`, derived indexes in `processed/`), and flag all remaining unowned top-level control, config, or state files or dot-directories as `unowned` for deletion.
 
-4. **Compute policy (`.paper-craft/compute.md`)**
-   - Local-only projects need no `.paper-craft/compute.md` (`not_applicable`).
-   - When `.paper-craft/compute.md` exists or remote/hybrid CPU/GPU execution is requested, read [references/compute-policy.md](references/compute-policy.md) and verify route coverage, nonempty `Remote workspace`, readable absolute `Platform skill` `SKILL.md` paths (reject relative paths), zero template placeholders or unresolved pending blockers, and alignment of authorized local static-check exceptions with quality gates.
+4. **Compute configuration & policy (`workspace-config.json` `compute` & `.paper-craft/compute.md`)**
+   - `audit` flags a missing `compute` key in `.paper-craft/workspace-config.json` (`findings` entry pointing to `/pc-config`). For local-only projects, configure `routes: { cpu: null, gpu: null }`, `backends: {}`, and `local_checks: []`; local-only projects need no `.paper-craft/compute.md`.
+   - When remote/hybrid CPU/GPU execution is configured or requested (or `.paper-craft/compute.md` exists), read [references/compute-policy.md](references/compute-policy.md) and verify via `config-cli.ts validate`, `config-cli.ts compute resolve`, and `audit` that `compute` is valid (`routes`, `backends` with readable absolute `platform_skill` `SKILL.md` paths, `transport`/`connection`, nonempty `remote_workspace`, `use_git`, and `local_checks` aligned with quality gates) and that `.paper-craft/compute.md` holds policy text only (zero hardcoded routes, backend connection fields, or local-check tables).
 
 5. **Research-state home (`research-state/`)**
    - When the project maintains research state in-repo (or initializes one), verify the `/research-state` non-trailing-slash ignore rule, zero tracked files inside it, and existence of `research-state/RESEARCH-STATE.local.md` per [research-state convention](../pc-research-state/references/convention.md). Route substantive content migration to `/pc-research-state`.
@@ -82,17 +82,18 @@ Present a concise Health Table citing each item's status and observed disk evide
 
 ## 2. Resolve missing decisions in one batch
 
-When the user specifies a narrow target (e.g., `/pc-config update GPU backend`), scope edits to that target plus coupled invariants (`compute.md` <-> `AGENTS.md` <-> `shared_paths`); otherwise cover all non-`ok` items.
+When the user specifies a narrow target (e.g., `/pc-config update GPU backend`), scope edits to that target plus coupled invariants (`workspace-config.json` `compute` <-> `compute.md` <-> `AGENTS.md` <-> `shared_paths`); otherwise cover all non-`ok` items.
 
-When authoring, updating, or repairing `.paper-craft/compute.md`, read [references/compute-policy.md](references/compute-policy.md) and [templates/compute.md](templates/compute.md).
+When configuring structured `compute` settings or authoring, updating, or repairing `.paper-craft/compute.md`, read [references/compute-policy.md](references/compute-policy.md) and [templates/compute.md](templates/compute.md).
 
 Ask one consolidated round of questions for decisions that cannot be inferred from disk:
 
-- Local-only vs. remote CPU/GPU backend selection (and GPU model/resource defaults only when required by the platform or specified by the user).
-- Intended languages and delivery use when initializing an empty or ambiguous project.
-- Whether to use Git (`yes` or `no`) on each selected HPC backend.
-- `Remote workspace` nonempty project root for any selected backend where it is unknown.
+- Local-only vs. remote CPU/GPU backend selection (`routes.cpu`, `routes.gpu`, and GPU model/resource defaults only when required by the platform or specified by the user).
+- `transport` (`ssh` or `platform`), `connection` (for `ssh`), and `use_git` (`true` or `false`) on each selected HPC backend.
+- `remote_workspace` nonempty project root for any selected backend where it is unknown.
+- Authorized local static-check exceptions (`local_checks`: `command`, `scope`, `loads_workflow`) when lint, format, typecheck, or build commands should run locally.
 - Custom `cleanable_ignored` roots when the user wants explicitly disposable ignored material cleaned on worktree teardown.
+- Intended languages and delivery use when initializing an empty or ambiguous project.
 - Confirmation to delete flagged `unowned` entries or `git rm --cached` tracked ignored paths.
 
 **Done:** Every decision required for in-scope fixes is established from disk or answered by the user, with any remaining unavailable compute settings named as explicit pending items.
@@ -101,7 +102,7 @@ Ask one consolidated round of questions for decisions that cannot be inferred fr
 
 Present one consolidated diff and action list covering every planned mutation:
 
-- Exact `.paper-craft/workspace-config.json` draft (including `--prune-unknown` key removals and `removedCleanupRules`).
+- Exact `.paper-craft/workspace-config.json` draft (including `--prune-unknown` key removals, `removedCleanupRules`, and the `compute` JSON payload for `compute set --file`).
 - `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair --dry-run` output when project `refs.jsonl` repairs or refreshes apply.
 - Exact diffs or initial drafts for `.gitignore`, `.paper-craft/knowledge.json`, `.paper-craft/compute.md`, root `AGENTS.md` (`CLAUDE.md`), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`, `scratch/`, `experiments/`), `PRE-MERGE-CHECKLIST.md` or diff-scoped gate scripts (if proposed), and `research-state/RESEARCH-STATE.local.md`.
 - Exact `git rm --cached`, `git rm`, and `rm` target paths.
@@ -118,7 +119,8 @@ Re-read every target file immediately before writing; if a file changed concurre
 Execute approved updates:
 
 1. Save `.paper-craft/workspace-config.json` via:
-   `packages/workspace/src/cli.ts init --repo-dir "<primary-checkout>" --config-json '<approved_json>' --force --prune-unknown`
+   `packages/workspace/src/config-cli.ts init --repo-dir "<primary-checkout>" --config-json '<approved_json>' --force --prune-unknown`
+   (and/or update `compute` atomically after validation via `packages/workspace/src/config-cli.ts compute set --file "<compute-json-path>" --repo-dir "<primary-checkout>"`).
 2. Run `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair` when project `refs.jsonl` repair/refresh was approved.
 3. Apply surgical edits to `.gitignore`, `.paper-craft/knowledge.json`, `.paper-craft/compute.md`, `AGENTS.md` (`CLAUDE.md` if maintained), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`, `scratch/`, `experiments/`), and `research-state/RESEARCH-STATE.local.md`.
 4. Execute approved `git rm --cached` (retaining local files for `.paper-craft/workspace-config.json` and `research-state/`), `git rm`, and `rm` cleanups.
@@ -126,8 +128,9 @@ Execute approved updates:
 
 Re-run verification probes in parallel:
 
-- `packages/workspace/src/cli.ts audit --repo-dir "<primary-checkout>"`
-- `packages/workspace/src/cli.ts validate --repo-dir "<primary-checkout>"`
+- `packages/workspace/src/config-cli.ts audit --repo-dir "<primary-checkout>"`
+- `packages/workspace/src/config-cli.ts validate --repo-dir "<primary-checkout>"`
+- `packages/workspace/src/config-cli.ts compute resolve --repo-dir "<primary-checkout>"` (and `--route cpu|gpu` / `compute local-check --command "<cmd>"` for configured routes and local checks)
 - `packages/papers/src/cli.ts check --project "<primary-checkout>"`
 - `packages/knowledge/src/cli.ts check --project "<primary-checkout>"`
 - Verify every relative Markdown link in modified guidance files resolves on disk.

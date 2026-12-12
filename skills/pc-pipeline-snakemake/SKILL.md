@@ -13,7 +13,7 @@ Authoritative workflow design, scaffolding, auditing, and recovery for Agent-Fir
 Confirm the available inputs before acting:
 1. **Mode & scope:** Architecture planning (`Branch 0` / `planning-only`), scaffolding (`Branch 1`), pipeline audit (`Branch 2`), or failure recovery (`Incremental recovery`).
 2. **Target repository:** Workflow root (`workflow/Snakefile`, `workflow/rules/`, `config/`) or greenfield directory.
-3. **Compute boundary:** `.paper-craft/compute.md` and site profile settings when running locally or on HPC.
+3. **Compute boundary:** `.paper-craft/compute.md` (policy), `.paper-craft/workspace-config.json` `compute` settings (`packages/workspace/src/config-cli.ts compute resolve` / `compute local-check`), and site profile settings when running locally or on HPC.
 
 ## Standard Directory Layout
 

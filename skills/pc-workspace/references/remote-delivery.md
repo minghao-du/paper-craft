@@ -1,55 +1,57 @@
 # Remote run workspaces and artifact delivery
 
-I/O paths for a remote run come from two places. The compute policy's `Remote workspace` is the
-durable project root for inputs and accepted results. Each dispatch that executes project code
-gets a fresh run directory with its own code, controls, and output scratch on each execution
-backend. For standalone work, use the same lifecycle for each execution attempt.
+I/O paths for a remote run come from two places. The `remote_workspace` configured in
+`.paper-craft/workspace-config.json` (`compute.backends.<name>.remote_workspace`, resolved via
+`packages/workspace/src/config-cli.ts compute resolve`) is the durable project root for inputs and
+accepted results. Each dispatch that executes project code gets a fresh run directory with its own
+code, controls, and output scratch on each execution backend. For standalone work, use the same
+lifecycle for each execution attempt.
 
 ## Prepare and bind the run
 
-1. Resolve the assigned local checkout, the configured backend, and the absolute, canonical
-   durable project root.
-   Keep project Git operations local and stage Git-free files to HPC. Verify the HPC project
-   root is an existing directory free of `.git` metadata. If it is a legacy checkout, report
-   the conflict and establish a Git-free durable root before running there.
-2. Allocate exclusively on a filesystem visible to the jobs via the platform skill. For
-   example, run this in its remote shell with `remote_project` set to that root without a
-   trailing slash, when the platform permits a sibling directory there:
+1. **Plan the run:** From the assigned local checkout, run `remote-plan` for the target route
+   (`cpu` or `gpu`):
 
    ```sh
-   set -eu
-   run_root=$(mktemp -d "${remote_project}.run.XXXXXXXX")
-   printf '%s\n' "$run_root"
-   mkdir -p "$run_root/code" "$run_root/output" "$run_root/control/logs"
+   node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/config-cli.ts remote-plan --route <cpu|gpu> --checkout "$checkout" --repo-dir "$checkout"
    ```
 
-   If the platform requires another parent, use a permitted task-owned location outside the
-   durable root and outside other runs, with the same exclusive allocation. Record the
-   returned path and its dispatch or standalone attempt in the existing work log or receipt.
-   Keep the artifact declaration, delivery helper, and launchers in `control`, and keep
+   This returns a bound JSON plan containing `backend`, `run_root`, `allocate_script`,
+   `staging_manifest_path`, `artifact_declaration`, `transfer_hint`, and `deliver_command`.
+   (`remote-plan` targets `transport: "ssh"` backends; for `transport: "platform"` backends,
+   delegate allocation, staging, and execution directly to the configured `platform_skill`.)
+   Keep project Git operations local and stage Git-free files to HPC.
+2. **Allocate on the execution host:** Execute the plan's `allocate_script` on the execution host
+   via the platform skill. `allocate_script` verifies the durable `remote_workspace` directory exists
+   and is free of `.git` metadata (reporting any legacy checkout conflict before proceeding), then
+   exclusively creates the bound `run_root` with `code`, `output`, `control`, and `control/logs`
+   subdirectories. If the platform requires another parent, use a permitted task-owned location
+   outside the durable root and outside other runs, with the same exclusive allocation. Record the
+   returned `run_root` path and its dispatch or standalone attempt in the existing work log or
+   receipt. Keep the artifact declaration, delivery helper, and launchers in `control`, and keep
    `output` empty until execution. Bind explicit paths for inputs, environments, and output
    scratch using the project's existing entry points.
-3. Stage the complete code and configuration needed by the run from the assigned local
-   checkout into `code`. Use the platform's verified transfer procedure with `$run_root/code`
-   as the explicit destination root. Select required files even when they are unchanged in Git.
-   Exclude Git metadata, `_ignore/`, credentials, and local environments. Stage required
-   submodule content and materialize any code links pointing outside the run copy.
-   Use explicit paths for durable inputs and compatible shared environments. Keep shared
-   dependencies stable while the run uses them. For a run spanning backends, stage the
-   required code on each backend from the same stable checkout contents before launching.
-   Record source revision, any task-local changes included, and transfer verification in the
-   existing log.
-4. Use `$run_root/control` as the submission or wrapper working directory for launchers
-   that generate relative `logs/` paths. Submit Slurm scripts from there and switch to
-   `$run_root/code` inside the script after Slurm sets up its logs. For `exec_gpu.py --bg`,
-   pass `$run_root/control` as `--workdir` so its PID file and log land in `control/logs`,
-   and set the payload's working directory inside its command. Use literal run paths in
-   queued scripts and child jobs, including log paths when a child launcher uses another
-   working directory.
+3. **Stage code and controls:** Transfer the complete code and configuration needed by the run from
+   the assigned local checkout into the `code` directory under `run_root`, using the platform's
+   verified transfer procedure according to `staging_manifest_path` (for example, following
+   `transfer_hint` with `rsync --files-from`). The manifest selects tracked and non-ignored project
+   files while excluding `.git`, `_ignore/`, `disposable` patterns, `shared_paths`, and `outputs`.
+   Stage any required submodule content and materialize any code links pointing outside the run
+   copy. Use explicit paths for durable inputs and compatible shared environments. Keep shared
+   dependencies stable while the run uses them. For a run spanning backends, stage the required
+   code on each backend from the same stable checkout contents before launching. Record source
+   revision, any task-local changes included, and transfer verification in the existing log.
+4. Use the `control` subdirectory under the planned `run_root` as the submission or wrapper working
+   directory for launchers that generate relative `logs/` paths. Submit Slurm scripts from there and
+   switch to the `code` directory inside the script after Slurm sets up its logs. For
+   `exec_gpu.py --bg`, pass the `control` directory as `--workdir` so its PID file and log land in
+   `control/logs`, and set the payload's working directory inside its command. Use literal run paths
+   in queued scripts and child jobs, including log paths when a child launcher uses another working
+   directory.
 
    Verify the actual command, launcher, working directory, code and configuration paths,
    log locations, and output scratch before submission. Check that project modules resolve
-   within `$run_root/code`, including through editable installs, import paths, and shared
+   within the staged `code` directory, including through editable installs, import paths, and shared
    environment launchers. Keep staged source and launch files unchanged until all jobs and
    consumers are done. Fixes that require changing code use a fresh allocation.
 5. Record each backend job ID or process identifier as soon as the platform returns it.
@@ -68,11 +70,11 @@ remain pending after accepted delivery.
 
 ## Artifact declaration
 
-Before execution, generate the baseline declaration on the local checkout from the project's
-effective preservation and cleanable-cache policy:
+Start from the baseline `artifact_declaration` emitted by `remote-plan` (or export it standalone on
+the local checkout from the project's effective preservation and cleanable-cache policy):
 
 ```sh
-node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/cli.ts artifact-policy --repo-dir "$checkout" > "$declaration"
+node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/config-cli.ts artifact-policy --repo-dir "$checkout" > "$declaration"
 ```
 
 This exports `{ "outputs": [...], "required": [], "disposable": [...] }`, where `outputs` comes
@@ -89,21 +91,14 @@ no `/`, full-path prefix or glob match when `/` is present).
 Start with an empty output scratch. If the task authorizes reuse, record why the earlier result
 applies to this revision, inputs, and parameters, and declare its previously verified digest in
 `"reuse": {"results/table.tsv": "<sha256>"}`. Take the digest from that accepted evidence.
-Stage the finished declaration as `control/artifacts.json` with
-[deliver-artifacts.py](../scripts/deliver-artifacts.py) on the execution host.
+Stage the finished declaration as `control/artifacts.json` alongside
+[deliver-artifacts.py](../scripts/deliver-artifacts.py) in `control` on the execution host.
 
 ## Physical delivery (`deliver-artifacts.py`)
 
 After all writers exit, stage any launcher logs selected for delivery into their declared paths
-under scratch. Run the helper on the execution host with the recorded paths:
-
-```sh
-python3 "$run_root/control/deliver-artifacts.py" \
-  --scratch "$run_root/output" --project "$remote_project" \
-  --declaration "$run_root/control/artifacts.json"
-```
-
-Use `--declaration -` to read the declaration from standard input when transporting it that way.
+under scratch. Run the bound `deliver_command` returned by `remote-plan` on the execution host
+(passing `--declaration -` if reading the declaration from standard input).
 
 The helper inspects the entire scratch directory, skips entries matching `disposable`, checks
 `required` outputs and `reuse` digests, and atomically publishes regular files at their original
