@@ -9,11 +9,13 @@ import {
   suspendWork,
   isValidCommitSha,
   verifyAssignedEnvironment,
+  verifyLayoutGate,
   WorkspaceError,
 } from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
 import {
   decideTransition,
+  isAcceptedCompletion,
   evaluateWorkEvidence,
   missingFinalizationEvidence,
   planningReportDefect,
@@ -91,42 +93,26 @@ function verifyWorktreeWithDiffFallback(
   baseRemote: string,
   baseBranch: string,
   collectDiff: boolean,
-): string[] | undefined {
-  if (!collectDiff) {
-    verifyAssignedEnvironment({
-      workingDirectory: workdir,
-      baseRemote,
-      requireClean: false,
-      checkHygiene: true,
-    });
-    return undefined;
-  }
-
-  for (const diffBaseRef of [`${baseRemote}/${baseBranch}`, baseBranch]) {
-    try {
-      const verified = verifyAssignedEnvironment({
-        workingDirectory: workdir,
-        baseRemote,
-        requireClean: false,
-        checkHygiene: true,
-        diffBaseRef,
-      });
-      return verified.changedPaths;
-    } catch (err) {
-      if (err instanceof WorkspaceError && err.code === "COMMAND_FAILED") {
-        continue;
-      }
-      throw err;
-    }
-  }
-
-  verifyAssignedEnvironment({
+) {
+  const verify = (diffBaseRef?: string) => verifyAssignedEnvironment({
     workingDirectory: workdir,
     baseRemote,
     requireClean: false,
     checkHygiene: true,
+    diffBaseRef,
   });
-  return undefined;
+  if (collectDiff) {
+    for (const baseRef of [`${baseRemote}/${baseBranch}`, baseBranch]) {
+      try {
+        return { ...verify(baseRef), baseRef };
+      } catch (err) {
+        if (err instanceof WorkspaceError && err.code === "COMMAND_FAILED") continue;
+        throw err;
+      }
+    }
+  }
+  // Preserve hygiene verification even when Git cannot supply a diff.
+  return { ...verify(), baseRef: baseBranch };
 }
 
 function resolveExpectedVerifyCommit(
@@ -408,12 +394,40 @@ export function completeDispatch(
         isNonEmptyString(report.result.commit) &&
         isValidCommitSha(report.result.commit.trim());
       try {
-        observedChangedPaths = verifyWorktreeWithDiffFallback(
+        const verified = verifyWorktreeWithDiffFallback(
           workdir,
           baseRemote,
           baseBranch,
           hasValidCommit,
         );
+        observedChangedPaths = verified.changedPaths;
+        if (isAcceptedCompletion(report)) {
+          const gates = report.result.quality_gates;
+          const layout = verifyLayoutGate({
+            workingDirectory: workdir,
+            baseRef: verified.baseRef,
+            headCommit: verified.commit,
+            integration: false,
+            reportPath: isObject(gates) && isNonEmptyString(gates.layout_report)
+              ? gates.layout_report : undefined,
+          });
+          if (layout.status !== "not_applicable") {
+            if (verified.commit !== report.result.commit) {
+              return {
+                action: "continue_same_dispatch", dispatch_id: dispatchId,
+                missing_evidence: ["commit"],
+                diagnostics: [`Layout verification requires the delivered HEAD ${verified.commit}.`],
+              };
+            }
+            if (layout.status !== "passed") {
+              return {
+                action: "continue_same_dispatch", dispatch_id: dispatchId,
+                missing_evidence: ["quality_gates.layout_report"],
+                diagnostics: [layout.reason],
+              };
+            }
+          }
+        }
       } catch (err) {
         if (err instanceof WorkspaceError && err.code === "WORKTREE_CONFLICT") {
           return {

@@ -75,7 +75,7 @@ Record a user's mid-implementation clarification in the receipt (for the PR body
   1. Write failing tests first at public seams.
   2. Implement minimal code to pass the tests.
   3. Refactor while keeping tests passing.
-- Apply the [project quality policy](../lib/project-quality.md) to the intended delivery. Run the applicable engineering checks, retaining results for review. For a failed pipeline, follow incremental recovery before rerunning a DAG.
+- Apply the [project quality policy](../lib/project-quality.md) to the intended delivery. Run the [source layout preflight](../lib/project-quality.md#snakemake-source-layout) before remote tests, smoke or production and retain all applicable engineering checks for review. For a failed pipeline, follow incremental recovery before rerunning a DAG.
 
 ### Step 3: In-flight execution and passive-first waiting
 
@@ -129,6 +129,8 @@ Before creating the final delivery commit, pass all applicable project quality g
    Inspect all staged paths against forbidden transient patterns (`output/*`, `results/*`, `*.joblib`, `*.pt`, `*.tsv`, `*.csv`, `*.png`). If any forbidden path is staged, unstage it immediately (`git reset HEAD <file>`).
 5. **Commit:** Commit only verified source code, tests, and documentation using conventional commit messages.
 
+6. **Delivery evidence:** Verify [source layout](../lib/project-quality.md#snakemake-source-layout) against the final committed revision before reporting completion, including direct invocations. Repeat affected verification after repairs.
+
 ## Quality Requirements & Completion Criteria
 
 A task is complete only when all criteria are met:
@@ -147,7 +149,7 @@ A task is complete only when all criteria are met:
 2. **Verification evidence:** For a successful implementation delivery, report:
    - Full verified Git SHA in `commit`
    - `self_review`: `"completed"` after required reviews, including zero-diff delivery, or `"inline_docs_only"` only for pure documentation, comments or static text requiring solely inline review. Include the scope rationale in the receipt.
-   - `quality_gates`: `"passed"` (or a summary object with `status: "passed"`)
+   - `quality_gates`: `"passed"` (use the summary object with `status: "passed"` and `layout_report` when the source gate applies)
    - `research_state_impact`: `"required"` | `"none"` and `research_impact_reason` (explaining whether new scientific findings, experimental outcomes, or research decisions require updating `research-state/`)
    - `external_compute`: `"none"` for local work, or one job object / nonempty list covering every required job. Each job object carries `status: "completed"`, string `job_id` (the scheduler ID or host-qualified process identifier), successful `exit_code` (`0` / `"0"` / `"0:0"`), job-level `provenance` (how this job produced the outputs or verified permitted reuse), and `artifact_delivery` set verbatim to the structured JSON object returned by `deliver-artifacts.py` (`{ outcome: "delivered", project_root, verified_files, checked_artifacts }`, per [remote artifact delivery](../pc-workspace/references/remote-delivery.md)). Job-level `checked_artifacts` is optional when already in `artifact_delivery`; do not duplicate `checked_artifacts` or add `provenance` inside `artifact_delivery`.
    Do NOT hand-list `changed_paths` in compact `result` JSON — the kernel collects touched Git paths deterministically from Git. Keep supporting gate outputs (including pipeline verification tier L1/L2/L3 when applicable), reviews, repairs, finding dispositions, and any skeptic skip reason in the receipt. Report actual blockers or scope decisions through their normal outcomes.

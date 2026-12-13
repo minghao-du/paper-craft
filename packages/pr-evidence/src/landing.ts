@@ -1,10 +1,11 @@
-import { WorkspaceError } from '../../workspace/src/index.js';
+import { verifyLayoutGate, WorkspaceError } from '../../workspace/src/index.js';
 import { readback, RevisionMismatch, verify, type CaptureOptions, type reviewedIdentity } from './evidence.js';
 import { runGitHub } from './github-command.js';
 import { verifyPreMergeHygiene } from './hygiene.js';
 
 export interface LandOptions {
   enforceHygiene?: boolean;
+  layoutReport?: string;
   maxBlobBytes?: number;
 }
 
@@ -49,6 +50,21 @@ export function landReviewed(
           reason: hygiene.defects.join('; '),
         };
       }
+    }
+    const layout = verifyLayoutGate({
+      workingDirectory: options.workingDirectory,
+      baseRef: verified.baseCommit,
+      headCommit: verified.commit,
+      integration: true,
+      reportPath: landOptions?.layoutReport,
+    });
+    if (layout.status !== 'passed' && layout.status !== 'not_applicable') {
+      return {
+        ...identity,
+        outcome: layout.status === 'rework' ? 'rework_needed' as const : 'blocked' as const,
+        merged: false,
+        reason: layout.reason,
+      };
     }
     attempted = true;
     runGitHub(options.workingDirectory, 'pr', 'merge', String(verified.prNumber), '--repo', verified.repository,

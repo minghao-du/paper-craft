@@ -30,8 +30,8 @@ the fork. GitHub.com accepts the short `OWNER/REPO` form. Pass an explicit host 
   checks against the clean checkout and PR metadata: descriptive non-WIP title (`<= 72` chars),
   squashed PR body (`## Summary`, `## Test plan`, no unsquashed commit-log/review-round noise),
   and absence of forbidden transient cruft or oversized blobs (`> 102400` bytes) in the PR diff.
-- **`land --review "<absolute capture JSON path>" [--issue <number>] [--enforce-hygiene]`** is the
-  writing operation for the landing skill. It verifies the reviewed/captured version and live checks
+- **`land --review "<absolute capture JSON path>" [--issue <number>] [--enforce-hygiene] [--layout-report <absolute path>]`** is the
+  writing operation for the landing skill. Supply the [integration layout report](../../lib/project-quality.md#snakemake-source-layout) for applicable changes. It verifies the reviewed/captured version and live checks
   (plus deterministic `hygiene` checks when `--enforce-hygiene` is passed, as used on orchestrated
   `pc-issue-work` / `pc-pipeline-refactor` branches) before attempting a guarded squash merge.
   Readback resolves the outcome, including an already merged PR or an interrupted merge command.

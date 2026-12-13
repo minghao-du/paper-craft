@@ -91,3 +91,4 @@ export {
   type HandoffResult,
 } from './handoff.js';
 export { issueWorkScope } from './task-io.js';
+export { verifyLayoutGate } from './layout-gate.js';

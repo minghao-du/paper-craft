@@ -97,6 +97,8 @@ Check the [applicability of prior evidence](../lib/project-quality.md#reuse-evid
 
 ### Step 3: Land the verified PR
 
+On both paths, verify the [integration layout decision](../lib/project-quality.md#snakemake-source-layout) against the fetched live base and delivered HEAD. Reuse a matching report from the receipt or review. Recover missing evidence before merging and pass `--layout-report "<absolute path>"` to `land` when applicable. A blocking finding returns `rework_needed`. If the base moves, refresh evidence for the new comparison.
+
 Run the [landing command](../pc-pr-review/references/pr-evidence.md) in the assigned checkout with
 the capture/review JSON, destination repository, numbered PR, assigned identity flags, `--issue <number>`
 for an assigned issue, and `--enforce-hygiene` (for orchestrated branches, enforcing PR title,

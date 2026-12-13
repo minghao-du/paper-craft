@@ -59,6 +59,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 8. **`AGENTS.md` contracts, nested guidance, & quality gates**
    - Audit the project's Pre-Merge Checklist against [project quality](../lib/project-quality.md). For new projects and projects using or adopting Python or R, follow [quality toolchains](references/quality-toolchains.md) through audit, setup and verification. Check actual source coverage, runner configuration, dependencies, locks and execution routes. Report tool readiness separately from project results, including when no tests exist.
+   - For Snakemake, verify an authorized [source layout gate](../lib/project-quality.md#snakemake-source-layout) for working and committed sources. During approved setup expose a stable runner such as `just check-layout` using the installed analyzer, with baseline and candidate supplied as Git revisions and JSON on stdout. Verify both passing and failing examples. Include the exact runner and scope in `compute.local_checks` only with local authorization (`loads_workflow: false`). Flag missing routes instead of assuming a static exception.
    - **Root `AGENTS.md` (and `CLAUDE.md` if maintained)**:
      - Audit the [project path contract](templates/project-paths.md) and preserve project-designated paths for user deliverables.
      - Fixed research-state entry pointer and `/pc-research-state` routing (when applicable), noting that research records alone do not authorize execution.

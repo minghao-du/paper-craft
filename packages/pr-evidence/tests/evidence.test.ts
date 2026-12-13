@@ -1,9 +1,10 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { collectDiffSummary } from '../../workspace/src/index.js';
+import { runCli } from '../src/cli.js';
 import { landReviewed } from '../src/landing.js';
 import { capture, readback, verify } from '../src/evidence.js';
 import { verifyPreMergeHygiene } from '../src/hygiene.js';
@@ -202,6 +203,49 @@ console.log(JSON.stringify(response));
     expect(badHygiene.defects.join('\n')).toMatch(/## Summary/);
     expect(badHygiene.defects.join('\n')).toMatch(/## Test plan/);
     expect(badHygiene.defects.join('\n')).toMatch(/auto-closing/);
+  });
+
+  it('requires a layout report for workflow changes and refuses to merge a verified defect', () => {
+    const cwd = options.workingDirectory;
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    const baseCommit = git('rev-parse', 'HEAD');
+    mkdirSync(path.join(cwd, 'workflow/rules'), { recursive: true });
+    writeFileSync(path.join(cwd, 'workflow/AGENTS.md'), '# align\n');
+    writeFileSync(path.join(cwd, 'workflow/rules/align.smk'), 'rule bad_name:\n    pass\n');
+    git('add', 'workflow');
+    git('-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+      'commit', '-m', 'Add workflow');
+    options = { ...options, commit: git('rev-parse', 'HEAD') };
+    mockGitHub({
+      baseCommit, title: 'Add workflow',
+      body: '## Summary\nAdds align.\n\n## Test plan\n- layout\n\nRefs #42',
+    });
+    const review = capture(options);
+    expect(landReviewed(options, review, '42')).toMatchObject({
+      outcome: 'blocked', merged: false, reason: expect.stringContaining('--baseline'),
+    });
+
+    const checker = spawnSync('python3', [
+      'skills/pc-pipeline-snakemake/scripts/check_pipeline_layout.py',
+      '--repo-dir', cwd, '--baseline', baseCommit, '--tree', 'HEAD', '--json',
+    ], { encoding: 'utf8' });
+    expect(checker.status, checker.stderr).toBe(1);
+    const reportPath = path.join(directory, 'layout.json');
+    const reviewPath = path.join(directory, 'review.json');
+    writeFileSync(reportPath, checker.stdout);
+    writeFileSync(reviewPath, JSON.stringify(review));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(runCli(['land', '--worktree', cwd, '--repository', review.repository, '--pr', '12',
+        '--base-remote', 'upstream', '--review', reviewPath, '--issue', '42', '--enforce-hygiene',
+        '--layout-report', reportPath])).toBe(1);
+      expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({
+        outcome: 'rework_needed', merged: false, reason: expect.stringContaining('INVALID_RULE_PREFIX'),
+      });
+    } finally {
+      log.mockRestore();
+    }
+    expect(existsSync(path.join(directory, 'merges'))).toBe(false);
   });
 
   it('blocks landReviewed before gh pr merge when enforceHygiene detects cruft, >100KB blobs, or Closes #42', () => {

@@ -23,6 +23,34 @@ Use the project entry point locally for local-only projects. When `.paper-craft/
 - Type-check the whole applicable project by default. During development focus tests on affected behavior. At delivery require the entire prescribed suite. Changes to rules, tool configuration or dependencies invalidate affected checks across their full scope.
 - Apply [test budget](../pc-test-budget/SKILL.md) to changed tests and [Snakemake verification tiers](../pc-pipeline-snakemake/references/smoke.md#change-surface-verification-tiers-l1--l2--l3) to pipeline changes. Record the tier and rationale.
 
+## Snakemake source layout
+
+Apply this independent static gate at every verification tier, including L1. It covers changes to `workflow/`, `config/`, `tests/`, `resources/` and standalone Slurm scripts in projects with `workflow/Snakefile` or `workflow/rules/`. Include moves, deletions and new files. Full migration audits still inspect all planes. A project runner counts only if it covers this gate.
+
+Use the installed [layout analyzer](../pc-pipeline-snakemake/scripts/check_pipeline_layout.py) on an authorized route. Respect the project's exact command and scope for local checks. Use an approved runner when required. The analyzer reads source and Git objects without loading the workflow. For a Git-free execution route, use the [source transfer procedure](../pc-pipeline-snakemake/references/smoke.md#git-free-layout-verification). If no route is authorized, report `blocked` and route the gap to pc-config.
+
+1. **Before expensive execution and after relevant repairs**, check the working sources, including untracked files intended for delivery. Use the merge base of the assigned target and feature HEAD as the baseline.
+
+   ```bash
+   python3 "<skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py" --repo-dir "<checkout>" --source-only --baseline "<merge-base>" --json
+   ```
+
+   Repair new findings and historical findings affected by the change, including shared constraints such as multiple profiles for one backend. Keep unrelated historical findings visible for audit. If a repair exceeds the issue or migration authority, stop and report the required scope decision. Exit 1 means findings, so inspect the classification even when the command fails. Execution errors or incomplete output cannot establish compliance.
+
+2. **For committed delivery**, use the workspace quality decision below with the verified feature SHA and fetched target. For PR review and landing supply the captured base SHA and add `--integration`. Supply an existing report with `--layout-report "<absolute path>"` when available.
+
+   ```bash
+   node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/workspace/src/cli.ts" layout-gate --repo-dir "<checkout>" --base "<target>" --commit "<head>"
+   ```
+
+   The gate selects the merge base and feature tree. For a relevant base advance, it selects the current base and predicted merged tree. Resolve conflicts before proceeding. Only `passed` or `not_applicable` allows delivery. On `missing`, generate the report for the returned trees, then repeat the decision with `--layout-report`. Preserve the complete JSON even on exit 1. A `rework` decision requires repair by the author. On `blocked`, report the unavailable comparison or execution route.
+
+   ```bash
+   python3 "<skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py" --repo-dir "<checkout>" --baseline "<baseline_tree>" --tree "<candidate_tree>" --json > "<absolute report path>"
+   ```
+
+3. Save each report alongside its receipt outside the checkout. Preserve it through landing and retries. Record its absolute path, decision, and any unrelated findings in the receipt. For successful work or refactor execution with an applicable check, set compact `result.quality_gates` to `{"status":"passed","layout_report":"<absolute report path>"}`. A working tree check cannot satisfy committed delivery. Reassess after a revision or policy change.
+
 ## Assign independent judgments
 
 - **Engineering** — Use one [pc-review-code](../pc-review-code/SKILL.md) review for executable code in any language, workflow rules, schemas or tests, including producing code newly relied on for formal results. Supply the requirements, relevant project conventions, scope and gate evidence. Review pure documentation, comments and static text inline.

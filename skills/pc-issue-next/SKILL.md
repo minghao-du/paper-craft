@@ -80,7 +80,7 @@ Use the repo to fill in concrete details:
 
 If the next-action creates, expands, or refactors a Snakemake workflow, run **Branch 0 (Architecture & Extensibility Planning)** of `/pc-pipeline-snakemake` ([skill source](../pc-pipeline-snakemake/SKILL.md)) before drafting, with an explicit **planning-only** scope: settle `<stage>[/<substage>]` boundaries, experiment axis order, and `_contracts.smk` exports; leave scaffolding, implementation, and execution checks to the implementation task.
 
-Inspect any existing workflow and settle the paths and responsibilities of all files affected by this issue, using `/pc-pipeline-snakemake` as the single source of truth for 6-plane layout conventions.
+Identify existing naming and backend profile conflicts in scope, including affected consumers. Settle any necessary migration authority and acceptance criteria before implementation. Inspect any existing workflow and settle the paths and responsibilities of all files affected by this issue, using `/pc-pipeline-snakemake` as the single source of truth for 6-plane layout conventions.
 In Step 4, record the design in a **File structure** subsection of **Proposed implementation**: a project-root-relative tree of the affected files, annotated with each file's responsibility and intended change, plus generated-output path patterns for the affected stages.
 Keep the authored-file changes consistent with **Files to modify**, and distinguish generated outputs from files to edit.
 

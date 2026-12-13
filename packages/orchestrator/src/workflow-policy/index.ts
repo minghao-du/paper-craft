@@ -34,6 +34,7 @@ export {
 export {
   assertCanFinish,
   inspectDelivery,
+  isAcceptedCompletion,
   evaluateWorkEvidence,
   missingWorkEvidence,
   missingFinalizationEvidence,
