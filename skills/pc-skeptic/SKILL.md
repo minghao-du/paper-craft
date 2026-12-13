@@ -1,12 +1,11 @@
 ---
 name: pc-skeptic
-description: Rigorously audit surprising, negative, or extraordinary computational findings for bugs, asymmetric evaluations, and confounded measurements.
-disable-model-invocation: true
+description: Audit computational research claims for bugs, asymmetric evaluations and confounding, including surprising results and findings reused for a new purpose.
 ---
 
 # /pc-skeptic
 
-Audit surprising, strong, or negative computational research results before follow-up work or theoretical explanations are built upon them. Find the simplest explanation for an unexpected finding.
+Assess whether the supplied evidence supports each computational claim for its intended use. For unexpected findings, test the simplest competing explanation first.
 
 ## Core Audit Checklist
 
@@ -44,7 +43,7 @@ Use simple explanations to prioritize checks. Base the verdict on evidence of th
 ## Verdict Format
 
 Report separately for each claim:
-- **Claim**: Exact statement of the surprising result.
+- **Claim**: Exact statement and intended use of the result.
 - **Surprise Level**: Routine / Notable / Extraordinary, with the expected result and its source. Mark the level undetermined if the expectation lacks support.
 - **Identified Concerns**: Ordered list of concrete discrepancies, bugs, or asymmetries found in code or configuration.
 - **Validation Test**: Give the command or check and its observed outcome. Mark pending checks explicitly and state which inference depends on them.

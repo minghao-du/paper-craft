@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   type CompactReceiptReport,
   createTestDir,
+  writeManualWorkflow,
   REPO_ROOT,
   runLifecycleKernelCli,
   runDispatchTaskCli,
@@ -191,6 +192,7 @@ if __name__ == "__main__":
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '55',
+      '--workflow', writeManualWorkflow(testEnv.dir),
     ]);
     const prepRes = runDispatchTaskCli(testEnv.dir, {
       stage: 'issue_verify',

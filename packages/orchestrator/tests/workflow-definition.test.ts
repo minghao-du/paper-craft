@@ -44,6 +44,7 @@ import {
 import type { DeliveryState, WorkflowDefinition } from '../src/workflow-policy/types.js';
 import {
   createTestDir,
+  writeManualWorkflow,
   REPO_ROOT,
   runLifecycleKernelCli,
   runDispatchTaskCli,
@@ -110,7 +111,9 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
     const stages = parseWorkflowStages(defaultWorkflowJsonPath);
 
     expect(manifest.name).toBe('default');
-    expect(manifest.version).toBe('2.0.0');
+    expect(manifest.version).toBe('3.0.0');
+    expect(manifest.transition_policy).toBe('issue_delivery_v1');
+    expect(() => loadAndValidateWorkflow({ ...manifest, transition_policy: 'unknown' })).toThrow(/transition_policy/);
     expect(manifest.initial_stage).toBe('stage_1_plan');
     expect(manifest.stages.length).toBe(9);
     expect(stages.length).toBe(manifest.stages.length);
@@ -132,13 +135,14 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
     const stages = parseWorkflowStages(defaultWorkflowJsonPath);
     expect(stages.length).toBeGreaterThan(0);
 
+    const workflow = writeManualWorkflow(testEnv.dir);
     for (const stage of stages) {
       const receiptRoot = path.join(testEnv.dir, stage.id);
       initWorkflow({
         receipt_root: receiptRoot,
         root_issue: '100',
         repo_dir: REPO_ROOT,
-        workflow: defaultWorkflowJsonPath,
+        workflow,
       });
 
       const dispatch = dispatchTask({

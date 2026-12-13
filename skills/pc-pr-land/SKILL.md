@@ -13,7 +13,7 @@ This skill can be invoked directly by a human or agent with an ordinary task pro
 
 `pc-pr-land` is responsible for:
 1. Creating or updating the PR on GitHub for the designated feature branch with a clean squashed title (`<= 72` chars, non-WIP) and body (`## Summary`, `## Test plan`, `Refs #<issue>` without auto-closing keywords).
-2. For orchestrated `pc-issue-work` or `pc-pipeline-refactor` branches (already self-reviewed and gated): running `packages/pr-evidence/src/cli.ts` `capture` + `land --enforce-hygiene` directly without invoking `pc-pr-review`.
+2. For orchestrated branches with current quality and review evidence, running `packages/pr-evidence/src/cli.ts` `capture` + `land --enforce-hygiene` directly.
 3. For manual or unreviewed branches: invoking `pc-pr-review` to evaluate the PR head commit before landing.
 4. If hygiene checks, merge gates, or review findings indicate defects or require changes, returning structured `rework_needed` findings without taking over implementation.
 5. Note: `pc-pr-land` does NOT reclaim or delete worktrees; workspace lifecycle is managed by the orchestrator kernel on `finish` or manually via [pc-workspace](../pc-workspace/SKILL.md).
@@ -75,11 +75,13 @@ If an open PR already exists, update its title/body (`gh pr edit`) when needed s
 
 ### Step 2: Pre-merge gate (Orchestrated vs Manual/Unreviewed)
 
-- **Orchestrated `pc-issue-work` or `pc-pipeline-refactor` branch** (predecessor receipt shows completed self-review and quality gates):
+Check the [applicability of prior evidence](../lib/project-quality.md#reuse-evidence-and-report-gaps) against the delivered revision, scope and current claims before choosing a path. Preserve the assigned HEAD and PR identity checks on both paths.
+
+- **Orchestrated `pc-issue-work` or `pc-pipeline-refactor` branch** (predecessor receipt covers the delivered commit with applicable completed self-review and quality gates):
   Do **not** invoke `pc-pr-review`. Run [`capture` from the pull request evidence helper](../pc-pr-review/references/pr-evidence.md) to save the capture JSON outside the checkout, then proceed directly to Step 3 with `land --enforce-hygiene`.
-- **Manual or unreviewed branch** (no completed `pc-issue-work` / `pc-pipeline-refactor` review gate):
+- **Manual branch or missing, incomplete or stale review evidence**:
   Invoke `pc-pr-review` with execution bound to the same absolute `working_directory` / `worktree`, supplying the repository, base remote, base branch, numbered PR, head repository, branch, and delivered commit as the expected evaluated SHA.
-  - Require a `pass` verdict and its `prEvidence` JSON to proceed. Save the original evidence to an absolute file outside the checkout for verification and readback. Reuse a supplied passing review only when it includes that evidence.
+  - Require a `pass` verdict and its `prEvidence` JSON to proceed. Save the original evidence to an absolute file outside the checkout for verification and readback. Reuse a supplied passing review only when it includes that evidence and still covers the delivery.
 
 #### Handling review or hygiene findings
 - If `pc-pr-review` verdict is **`rework`** or `land --enforce-hygiene` returns **`rework_needed`**:

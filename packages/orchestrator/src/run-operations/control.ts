@@ -3,9 +3,9 @@
  *
  * Control intent lives in `orchestrator_decision` (halt / wait_user pause the run,
  * continue resumes it, finish ends it). Task results live in `stage_status` and
- * `completed_stages`; completing a task never changes the control intent.
+ * `completed_stages`; an automatic decision cannot release an existing pause.
  */
-import type { RuntimeState } from "./types.js";
+import type { DecisionRecord, NextAction, RuntimeState } from "./types.js";
 
 export function isFinished(state: RuntimeState): boolean {
   return (
@@ -64,4 +64,56 @@ export function assertMatchesPendingStageDecision(
       `Cannot dispatch stage '${stage}': the latest resolve decision selected next_stage '${selected.next_stage}'. Dispatch that stage, or record a new 'resolve --decision continue --next-stage <stage>' first.`,
     );
   }
+}
+
+/** Apply the same cursor and pause rules for automatic and explicit decisions. */
+export function applyControlDecision(state: RuntimeState, record: DecisionRecord, source?: string) {
+  const decisionIndex = state.decisions.length;
+  const canonicalNextStage = record.next_stage;
+  const activeRunning = ["handed_off", "running"].includes(
+    state.active_dispatch?.status ?? "",
+  );
+  let stageStatus = state.stage_status;
+  let currentStage = state.current_stage;
+
+  if (record.decision === "halt") {
+    if (!activeRunning) stageStatus = "halted";
+  } else if (record.decision === "wait_user") {
+    if (!activeRunning) stageStatus = "blocked";
+  } else {
+    stageStatus = activeRunning ? "in_progress" : "pending";
+  }
+
+  let nextPendingSelection = state.pending_stage_selection ?? null;
+  if (canonicalNextStage) {
+    currentStage = canonicalNextStage;
+    stageStatus = "pending";
+    nextPendingSelection = {
+      stage: canonicalNextStage,
+      decision_index: decisionIndex,
+      ...(source ? { source_dispatch_id: source } : {}),
+    };
+  }
+
+  return {
+    current_stage: currentStage,
+    stage_status: stageStatus,
+    pending_stage_selection: nextPendingSelection,
+    decisions: [...state.decisions, record],
+    orchestrator_decision: record.decision,
+    last_updated: record.timestamp,
+  };
+}
+
+export function nextAction(state: RuntimeState): NextAction {
+  if (isFinished(state)) return { action: "finished" };
+  if (state.protocol_error || state.orchestrator_decision === "halt" ||
+      state.stage_status === "failed") return { action: "blocked" };
+  if (state.orchestrator_decision === "wait_user") return { action: "wait_user" };
+  if (state.active_dispatch) return { action: "await_worker" };
+  if (state.stage_status === "blocked") return { action: "blocked" };
+  if (state.pending_stage_selection || !state.completed_stages.length) {
+    return { action: "dispatch", stage: state.pending_stage_selection?.stage ?? state.current_stage };
+  }
+  return { action: "decide" };
 }

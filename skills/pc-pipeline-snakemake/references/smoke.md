@@ -8,7 +8,7 @@ Select the verification tier matching the change surface. **Escalate upward when
 
 | Tier | Change Surface | Required Verification Gates |
 | --- | --- | --- |
-| **L1** | Script-internal changes (`workflow/scripts/**/*.py` or `src/<pkg>/**/*.py`) with zero changes to rule CLI flags, `_contracts.smk`, rules, config schema, or Conda/container environments. | Relevant `pytest` unit tests + static lint/typecheck (`uv run ruff check`, `pyright`/`mypy`). |
+| **L1** | Script-internal changes under `workflow/scripts/` or `src/` (including Python and R) with zero changes to rule CLI flags, `_contracts.smk`, rules, config schema, or Conda/container environments. | Relevant unit tests and static checks for each affected language using the project checklist. |
 | **L2** | Rule, config, or path rewiring (`workflow/rules/**/*.smk`, `Snakefile`, `config/*.yaml`) without `_contracts.smk` schema changes or Conda/container environment changes. | `check_pipeline_layout.py`, `uv run snakefmt --check workflow/`, `uv run snakemake --lint`, and `uv run snakemake -n --configfile config/test.yaml <target>`. Add `isolated_stage` smoke execution only if rule CLI/shell wiring changed. |
 | **L3** | New pipeline or stage/substage, `_contracts.smk` contract schema change, `config/schema.json` change, or Conda/container environment change (`workflow/envs/*.yaml`). | All L1/L2 checks plus full-chain or affected-subgraph `config/test.yaml` smoke execution and output artifact schema/content checks below. |
 
@@ -44,7 +44,7 @@ Two execution modes share the same production DAG:
 
 ## Execute and Inspect
 
-1. Check `.paper-craft/compute.md` (when present) and the selected platform skill before execution; its compute boundary applies to smoke tests.
+1. Check `.paper-craft/compute.md` (when present), resolve routes/backends via `packages/workspace/src/config-cli.ts compute resolve`, and read the selected platform skill before execution; the compute boundary applies to smoke tests.
 2. Dry-run the target with `-n` (adding `--software-deployment-method conda` when Conda rules exist) and verify every planned output and log stays isolated under the smoke roots:
    ```bash
    uv run snakemake -n --configfile config/test.yaml <target>

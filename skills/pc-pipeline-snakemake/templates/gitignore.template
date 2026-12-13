@@ -13,13 +13,13 @@
 __pycache__/
 *.egg-info/
 
-# Generated execution data tiers
-processed/
-results/
-logs/
+# Generated execution data tiers (no trailing slash so directory symlinks are ignored)
+/processed
+/results
+/logs
 
 # Local research workspace when this repository is the designated research home
-/research-state/
+/research-state
 
 # Local paper-craft workspace configuration
 /.paper-craft/workspace-config.json

@@ -1,26 +1,33 @@
 /**
  * Completion lifecycle operation.
  */
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  collectDiffSummary,
+  finishWork,
+  issueWorkScope,
+  suspendWork,
   isValidCommitSha,
+  verifyAssignedEnvironment,
+  WorkspaceError,
 } from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
 import {
+  decideTransition,
   evaluateWorkEvidence,
   missingFinalizationEvidence,
   resolveCanonicalStage,
 } from "../workflow-policy/index.js";
 import { compareCompleteReports, parseResolveOptions } from "./requests.js";
-import { parseReportInput, ProtocolError, isNonEmptyString } from "../protocol/index.js";
+import { parseReportInput, ProtocolError, isObject, isNonEmptyString } from "../protocol/index.js";
+import { applyControlDecision, isPaused, nextAction } from "./control.js";
 import { resolveDecision } from "./resolve.js";
 import type {
   CompactReport,
   CompletedDispatch,
   CompleteOptions,
+  DecisionRecord,
+  ResolveOptions,
   RuntimeState,
 } from "./types.js";
 
@@ -59,20 +66,14 @@ function resolveWorkingDirectoryForDispatch(
   return isNonEmptyString(repoCheckout) ? path.resolve(repoCheckout) : undefined;
 }
 
-function tryCollectObservedChangedPaths(
-  state: RuntimeState,
-  workingDirectory: string | undefined,
-  headCommit: string,
-): string[] | undefined {
-  if (!workingDirectory || !fs.existsSync(workingDirectory)) return undefined;
-  const inside = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
-    cwd: workingDirectory,
-    encoding: "utf8",
-  });
-  if (inside.status !== 0 || inside.stdout.trim() !== "true") {
-    return undefined;
-  }
+function isGitCheckoutDir(dir?: string): dir is string {
+  return Boolean(dir && fs.existsSync(dir) && fs.existsSync(path.join(dir, ".git")));
+}
 
+function resolveBaseEnvironmentRefs(state: RuntimeState): {
+  baseRemote: string;
+  baseBranch: string;
+} {
   const baseRemote =
     (state.config_snapshot?.base_remote as string | undefined) ||
     (state.context?.base_remote as string | undefined) ||
@@ -81,22 +82,126 @@ function tryCollectObservedChangedPaths(
     (state.config_snapshot?.base_branch as string | undefined) ||
     (state.context?.base_branch as string | undefined) ||
     "main";
-  const candidateRefs = [`${baseRemote}/${baseBranch}`, baseBranch];
-  const baseRef = candidateRefs.find((ref) => {
-    const check = spawnSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
-      cwd: workingDirectory,
-      encoding: "utf8",
-    });
-    return check.status === 0;
-  });
-  if (!baseRef) return undefined;
+  return { baseRemote, baseBranch };
+}
 
-  try {
-    const summary = collectDiffSummary(workingDirectory, baseRef, headCommit);
-    return summary.changedPaths;
-  } catch {
+function verifyWorktreeWithDiffFallback(
+  workdir: string,
+  baseRemote: string,
+  baseBranch: string,
+  collectDiff: boolean,
+): string[] | undefined {
+  if (!collectDiff) {
+    verifyAssignedEnvironment({
+      workingDirectory: workdir,
+      baseRemote,
+      requireClean: false,
+      checkHygiene: true,
+    });
     return undefined;
   }
+
+  for (const diffBaseRef of [`${baseRemote}/${baseBranch}`, baseBranch]) {
+    try {
+      const verified = verifyAssignedEnvironment({
+        workingDirectory: workdir,
+        baseRemote,
+        requireClean: false,
+        checkHygiene: true,
+        diffBaseRef,
+      });
+      return verified.changedPaths;
+    } catch (err) {
+      if (err instanceof WorkspaceError && err.code === "COMMAND_FAILED") {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  verifyAssignedEnvironment({
+    workingDirectory: workdir,
+    baseRemote,
+    requireClean: false,
+    checkHygiene: true,
+  });
+  return undefined;
+}
+
+function resolveExpectedVerifyCommit(
+  state: RuntimeState,
+  envelopePath: string | undefined,
+  stepIndex: number | undefined,
+  result: Record<string, unknown>,
+): string | undefined {
+  if (envelopePath && fs.existsSync(envelopePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(envelopePath, "utf8")) as {
+        environment?: { commit?: unknown };
+      };
+      const envCommit = parsed.environment?.commit;
+      if (isNonEmptyString(envCommit) && isValidCommitSha(envCommit.trim())) {
+        return envCommit.trim();
+      }
+    } catch {
+      // Fall through to prepared_workspaces / evaluatedHead.
+    }
+  }
+  if (stepIndex !== undefined) {
+    const prepCommit = state.prepared_workspaces?.findLast(
+      (p) => p.step_index === stepIndex,
+    )?.commit;
+    if (isNonEmptyString(prepCommit) && isValidCommitSha(prepCommit.trim())) {
+      return prepCommit.trim();
+    }
+  }
+  if (
+    isNonEmptyString(result.evaluatedHead) &&
+    isValidCommitSha(result.evaluatedHead.trim())
+  ) {
+    return result.evaluatedHead.trim();
+  }
+  return undefined;
+}
+
+/** Inline flags may confirm a selected route or pause it, never skip approval. */
+function completionDecision(
+  state: RuntimeState,
+  entry: CompletedDispatch,
+  steering?: ResolveOptions,
+): DecisionRecord | undefined {
+  if (isPaused(state)) return;
+  const automatic = decideTransition(state.workflow_snapshot, entry);
+  const timestamp = entry.completed_at;
+  if (steering && (steering.decision === "halt" || steering.decision === "wait_user")) {
+    if (steering.next_stage) throw new Error("A pause cannot select a next stage.");
+    return {
+      decision: steering.decision,
+      action: steering.decision,
+      reason: steering.reason,
+      options: steering.options ?? [],
+      timestamp,
+    };
+  }
+  if (!automatic) return;
+  if (steering) {
+    const confirmsRoute =
+      automatic.decision === "continue" && steering.decision === "continue" &&
+      steering.next_stage &&
+      resolveCanonicalStage(state.workflow_snapshot, steering.next_stage).id === automatic.next_stage &&
+      !steering.plan_dispatch_id && !steering.landing_dispatch_id &&
+      !steering.no_change_dispatch_id && !steering.skip_stages;
+    if (!confirmsRoute) {
+      throw new Error("Inline steering conflicts with the automatic transition. Submit the report without steering.");
+    }
+  }
+  return {
+    ...automatic,
+    action: automatic.decision,
+    reason: steering?.reason ?? automatic.reason,
+    options: steering?.options ?? [],
+    timestamp,
+  };
 }
 
 export function completeDispatch(
@@ -108,10 +213,11 @@ export function completeDispatch(
   }
 
   const root = path.resolve(o.receipt_root);
+  let steering: ResolveOptions | undefined;
   if (o.inline_resolve !== undefined) {
     const rest: Record<string, unknown> = { ...o.inline_resolve };
     delete rest.hooks;
-    parseResolveOptions({
+    steering = parseResolveOptions({
       receipt_root: root,
       ...rest,
     });
@@ -193,6 +299,9 @@ export function completeDispatch(
   const settled = history.findLast((entry) => entry.dispatch_id === dispatchId);
   if (settled) {
     if (compareCompleteReports(settled, report)) {
+      if (state.workflow_snapshot.transition_policy) {
+        return settled;
+      }
       if (o.inline_resolve) {
         const decision_record = resolveDecision({
           receipt_root: root,
@@ -270,24 +379,79 @@ export function completeDispatch(
     return { action: "continue_same_dispatch", dispatch_id: dispatchId, missing_evidence: missingFinalization };
   }
 
+  const { baseRemote, baseBranch } = resolveBaseEnvironmentRefs(state);
+
   let observedChangedPaths: string[] | undefined;
   if (
     (stage.logical_task === "issue_work" ||
       stage.logical_task === "pipeline_refactor_execute") &&
-    report.execution_status === "succeeded" &&
-    isNonEmptyString(report.result.commit) &&
-    isValidCommitSha(report.result.commit)
+    report.execution_status === "succeeded"
   ) {
     const workdir = resolveWorkingDirectoryForDispatch(
       state,
       active.envelope_path,
       active.step_index,
     );
-    observedChangedPaths = tryCollectObservedChangedPaths(
+    if (isGitCheckoutDir(workdir)) {
+      const hasValidCommit =
+        isNonEmptyString(report.result.commit) &&
+        isValidCommitSha(report.result.commit.trim());
+      try {
+        observedChangedPaths = verifyWorktreeWithDiffFallback(
+          workdir,
+          baseRemote,
+          baseBranch,
+          hasValidCommit,
+        );
+      } catch (err) {
+        if (err instanceof WorkspaceError && err.code === "WORKTREE_CONFLICT") {
+          return {
+            action: "continue_same_dispatch",
+            dispatch_id: dispatchId,
+            missing_evidence: [err.message],
+          };
+        }
+        throw err;
+      }
+    }
+  }
+
+  if (
+    stage.logical_task === "issue_verify" &&
+    report.execution_status === "succeeded"
+  ) {
+    const workdir = resolveWorkingDirectoryForDispatch(
       state,
-      workdir,
-      String(report.result.commit).trim(),
+      active.envelope_path,
+      active.step_index,
     );
+    const expectedCommit = resolveExpectedVerifyCommit(
+      state,
+      active.envelope_path,
+      active.step_index,
+      report.result,
+    );
+    if (
+      isGitCheckoutDir(workdir) &&
+      expectedCommit &&
+      isValidCommitSha(expectedCommit)
+    ) {
+      try {
+        verifyAssignedEnvironment({
+          workingDirectory: workdir,
+          baseRemote,
+          branch: null,
+          commit: expectedCommit,
+          requireClean: true,
+          checkHygiene: true,
+        });
+      } catch (err) {
+        return reject(
+          "readonly_violation",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
   }
 
   const completedAt = new Date().toISOString();
@@ -334,10 +498,53 @@ export function completeDispatch(
     last_updated: completedAt,
   };
 
+  if (state.workflow_snapshot.transition_policy) {
+    const decision = completionDecision(state, entry, steering);
+    if (decision) {
+      entry.decision_record = decision;
+      Object.assign(nextState, applyControlDecision(nextState, decision, entry.dispatch_id));
+    }
+    if (decision || !steering || isPaused(state)) {
+      entry.next_action = nextAction(nextState);
+    }
+  }
+
+  // Bind writes to the kernel's original feature assignment, never to a
+  // worker-supplied directory. Validate receipt and steering before Git I/O.
+  const workspace = state.prepared_workspaces?.findLast((p) => p.step_index === active.step_index);
+  if (
+    stage.logical_task === "issue_work" && workspace?.branch &&
+    (workspace.kind === "fresh_feature_branch" || workspace.kind === "reuse_unmerged_feature")
+  ) {
+    const { commit, workspace_handoff: declaration, outcome } = report.result;
+    const context = {
+      workingDirectory: workspace.worktree,
+      branch: workspace.branch,
+      commit: isNonEmptyString(commit) ? commit.trim() : workspace.commit,
+      scope: issueWorkScope(assignedReceipt, workspace.issue_id),
+    };
+    if (report.execution_status !== "succeeded") {
+      const owned = isObject(declaration) ? declaration.owned_paths : undefined;
+      entry.workspace_handoff = suspendWork(context,
+        Array.isArray(owned) && owned.every(isNonEmptyString) ? owned : []);
+    } else if (
+      workspace.kind === "reuse_unmerged_feature" &&
+      outcome !== "rework_needed" && outcome !== "out_of_scope"
+    ) {
+      const delivery = finishWork(context);
+      if (delivery.status === "preserved") {
+        return { action: "continue_same_dispatch", dispatch_id: dispatchId,
+          missing_evidence: [delivery.reason ?? "Resolve outstanding workspace changes before delivery."] };
+      }
+    }
+  }
+
   commitRun(root, {
     expected_previous_state: expectedPreviousState,
     target_state: nextState,
   });
+
+  if (entry.next_action) return entry;
 
   if (o.inline_resolve) {
     const decision_record = resolveDecision({

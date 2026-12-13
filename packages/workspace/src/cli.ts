@@ -6,9 +6,12 @@
  */
 
 import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { finishWork, inspectWork, resumeWork, suspendWork, type HandoffContext } from './handoff.js';
 import { fileURLToPath } from 'node:url';
 import { cleanup } from './cleanup.js';
-import { boundedCleanupReason } from './preservation.js';
+import { runNonInteractiveCli } from './config-cli.js';
+import { boundedCleanupReason } from './ignored-policy.js';
 import { prepare } from './prepare.js';
 import {
   atomicWriteText,
@@ -17,6 +20,7 @@ import {
   buildPrepareReceiptArtifacts,
   CompactReceiptReport,
   formatPrepareSummary,
+  issueWorkScope,
   loadEnvelope,
   mapCleanupResultToExternalReport,
   mapPreparedWorkspaceToResult,
@@ -175,12 +179,22 @@ function parseCliArgs(argv: string[]): { args: CliArgs; help: boolean } {
 }
 
 function printHelp(): void {
-  console.log(`Usage: pc-workspace <prepare|cleanup|verify> [options]
+  console.log(`Usage: pc-workspace <prepare|cleanup|verify|handoff|init|show|validate|audit|artifact-policy|compute|remote-plan> [options]
 
-Subcommands:
+Lifecycle Subcommands:
   prepare                   Prepare or validate a feature or detached worktree
   cleanup                   Clean explicitly assigned worktrees and merged branches
+  handoff                   Inspect, suspend, resume, finish or abandon interrupted feature work
   verify                    Verify the assigned checkout using local, read-only Git checks
+
+Configuration Subcommands:
+  init                      Initialize workspace configuration (.paper-craft/workspace-config.json)
+  show                      Show current workspace configuration
+  validate                  Validate workspace configuration against repository and schema
+  audit                     Audit repository config, .paper-craft/ contents, and Git hygiene as JSON
+  artifact-policy           Export effective output and disposable path policy
+  compute                   Resolve, check, or update compute configuration
+  remote-plan               Generate a remote run-workspace plan and staging manifest as JSON
 
 Options:
   --repo-dir <path>         Existing checkout directory (defaults to '.')
@@ -199,6 +213,11 @@ Options:
   --receipt-path <path>     Path to write Markdown receipt
   --output-format <format>  Output format: raw or compact
 
+Handoff:
+  handoff <resume|abandon> --input-envelope <path>
+  handoff <inspect|suspend|resume|finish|abandon> --repo-dir <path> --branch <name>
+          --commit <sha> --scope <task-id> [--owned-path <file> ...] (paths for suspend only)
+
 Verify:
   --input-envelope <path>   Read the assignment from an envelope, or select the checkout with --repo-dir
   --repository <owner/repo> Expected repository for direct verification
@@ -207,6 +226,61 @@ Verify:
   --commit <sha>            Expected full HEAD SHA for direct verification
   --cleanliness <policy>    Required, either clean or allow-dirty
 `);
+}
+
+function runHandoff([action, ...args]: string[]): number {
+  const { values, tokens } = parseArgs({
+    args, tokens: true,
+    options: {
+      'input-envelope': { type: 'string' },
+      'repo-dir': { type: 'string' },
+      branch: { type: 'string' },
+      commit: { type: 'string' },
+      scope: { type: 'string' },
+      'owned-path': { type: 'string', multiple: true },
+    },
+  });
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== 'option') continue;
+    if (token.name !== 'owned-path' && seen.has(token.name)) throw new Error(`Duplicate --${token.name}`);
+    seen.add(token.name);
+  }
+  let ctx: HandoffContext;
+  if (values['input-envelope'] !== undefined) {
+    if (seen.size !== 1 || (action !== 'resume' && action !== 'abandon')) {
+      throw new Error('Use the assigned envelope alone with resume or abandon.');
+    }
+    const { environment, task, contract, inputs } = loadEnvelope(values['input-envelope']);
+    const { branch, commit, working_directory } = environment;
+    const pending = inputs.parameters?.workspace_handoff;
+    if (!branch || !commit || !pending || typeof pending !== 'object' || !('status' in pending) || pending.status !== 'saved') {
+      throw new Error('Expected an assigned feature workspace with saved work.');
+    }
+    ctx = { workingDirectory: working_directory, branch, commit,
+      scope: issueWorkScope(contract.receipt_path, task.current_issue_id) };
+  } else {
+    const { 'repo-dir': workingDirectory, branch, commit, scope } = values;
+    if (!workingDirectory || !branch || !commit || !scope || (action !== 'suspend' && values['owned-path'])) {
+      throw new Error('Provide --repo-dir, --branch, --commit and --scope. Only suspend accepts --owned-path.');
+    }
+    ctx = { workingDirectory, branch, commit, scope };
+  }
+
+  let result;
+  switch (action) {
+    case 'inspect': result = inspectWork(ctx); break;
+    case 'suspend': result = suspendWork(ctx, values['owned-path'] ?? []); break;
+    case 'resume': result = resumeWork(ctx); break;
+    case 'finish':
+    case 'abandon': result = finishWork(ctx, action === 'abandon'); break;
+    default: throw new Error('Expected inspect, suspend, resume, finish or abandon.');
+  }
+  if (values['input-envelope'] && action === 'resume' && result.status === 'clean') {
+    throw new Error('Saved work is no longer available. Check the original workspace before continuing.');
+  }
+  console.log(JSON.stringify(result));
+  return result.status === 'preserved' ? 1 : 0;
 }
 
 function runVerify(args: CliArgs, envelope?: WorkspaceTaskInput): number {
@@ -433,10 +507,6 @@ async function runCleanup(
     const cleanupResult = cleanup(request);
     externalReport = mapCleanupResultToExternalReport(cleanupResult);
     summary = `Confirmed ${externalReport.removed_paths.length} worktrees absent. Retained ${externalReport.retained_paths.length} candidates.`;
-    if (externalReport.preservation) {
-      const { count, destination } = externalReport.preservation;
-      summary += ` Preserved ${count} entries at ${destination}.`;
-    }
   } catch (err) {
     status = 'blocked';
     const errMsg = boundedCleanupReason(err instanceof Error ? err.message : String(err));
@@ -475,6 +545,28 @@ async function runCleanup(
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
+  if (
+    argv.length > 0 &&
+    (argv[0] === 'init' ||
+      argv[0] === 'show' ||
+      argv[0] === 'validate' ||
+      argv[0] === 'audit' ||
+      argv[0] === 'artifact-policy' ||
+      argv[0] === 'compute' ||
+      argv[0] === 'remote-plan')
+  ) {
+    return runNonInteractiveCli(argv);
+  }
+
+  if (argv[0] === 'handoff' && !argv.includes('--help') && !argv.includes('-h')) {
+    try {
+      return runHandoff(argv.slice(1));
+    } catch (err) {
+      console.error((err as Error).message);
+      return 1;
+    }
+  }
+
   let args: CliArgs;
   try {
     const parsed = parseCliArgs(argv);

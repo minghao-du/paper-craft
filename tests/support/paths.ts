@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -30,7 +31,7 @@ export const LIFECYCLE_KERNEL_SCRIPT = path.join(
  */
 export const WORKSPACE_CONFIG_SCRIPT = path.join(
   REPO_ROOT,
-  'packages/workspace-config/src/cli.ts',
+  'packages/workspace/src/cli.ts',
 );
 
 /**
@@ -48,3 +49,15 @@ export const TSX_LOADER_PATH = path.join(
   REPO_ROOT,
   'node_modules/tsx/dist/loader.mjs',
 );
+
+/** Isolated stage tests use the explicit-staging contract of pre-v3 workflows. */
+export function writeManualWorkflow(dir: string): string {
+  const workflow = JSON.parse(fs.readFileSync(
+    path.join(REPO_ROOT, 'skills/pc-orchestrator/workflows/default.json'), 'utf8',
+  ));
+  delete workflow.transition_policy;
+  workflow.version = '2.0.0';
+  const file = path.join(dir, 'manual-workflow.json');
+  fs.writeFileSync(file, JSON.stringify(workflow));
+  return file;
+}

@@ -13,7 +13,7 @@ Authoritative workflow design, scaffolding, auditing, and recovery for Agent-Fir
 Confirm the available inputs before acting:
 1. **Mode & scope:** Architecture planning (`Branch 0` / `planning-only`), scaffolding (`Branch 1`), pipeline audit (`Branch 2`), or failure recovery (`Incremental recovery`).
 2. **Target repository:** Workflow root (`workflow/Snakefile`, `workflow/rules/`, `config/`) or greenfield directory.
-3. **Compute boundary:** `.paper-craft/compute.md` and site profile settings when running locally or on HPC.
+3. **Compute boundary:** `.paper-craft/compute.md` (policy), `.paper-craft/workspace-config.json` `compute` settings (`packages/workspace/src/config-cli.ts compute resolve` / `compute local-check`), and site profile settings when running locally or on HPC.
 
 ## Standard Directory Layout
 
@@ -22,7 +22,7 @@ Separate version-controlled orchestration (`config/`, `workflow/`, `src/`, `test
 ```text
 .
 ├── AGENTS.md                        # Root discovery pointer (including research-state home)
-├── pyproject.toml                   # Minimal controller deps (snakemake, snakefmt, ruff, pytest, src/<pkg>)
+├── pyproject.toml                   # Controller and shared development dependencies
 ├── uv.lock                          # Locked controller Python environment
 ├── src/<pkg>/                       # (Optional) Editable shared domain package; zero Snakemake coupling
 ├── config/
@@ -60,7 +60,7 @@ Separate version-controlled orchestration (`config/`, `workflow/`, `src/`, `test
 
 Read [architecture reference](references/architecture.md) as the single source of truth before designing, modifying, or auditing modules—it specifies **Six-Plane Isomorphism**, **Stage vs. Substage Selection (4-Axis Pre-Check)**, **Output Axis Governance & Hive Partitioning**, **Dual-Mode `_contracts.smk`**, **3-Track Script Execution**, and **Config Purity**.
 
-Use the scoped `AGENTS.md` files for formal workflow guidance and a topic README for retained experimental evidence. Preserve `processed/`, `results/`, and `logs/` at the execution host's persistent paths; record extra roots via `preserve_paths` in [project configuration](../pc-config/SKILL.md) and follow [worker delivery](../pc-workspace/references/environment.md#worker-delivery) and [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff) before releasing scratch worktrees.
+Use the scoped `AGENTS.md` files for formal workflow guidance and a topic README for retained experimental evidence. Preserve `processed/`, `results/`, and `logs/` at the execution host's persistent paths; configure them (plus any extra output roots) via `output_paths` in [project configuration](../pc-config/SKILL.md) and follow [worker delivery](../pc-workspace/references/environment.md#worker-delivery) and [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff) before releasing scratch worktrees.
 
 For a feasibility trial, candidate comparison, or authorized method adoption, use [pc-method-trial](../pc-method-trial/SKILL.md). For its Snakemake execution, follow [method trials](references/method-trials.md).
 
@@ -100,7 +100,7 @@ When fixing a failed Snakemake run:
 ### Branch 1: Workflow Scaffolding (Authoring)
 
 When scaffolding a new workflow or adding a stage:
-1. **Scaffold Roots & Hygiene**: Create the Standard Directory Layout incrementally and apply [gitignore.template](templates/gitignore.template). For projects using exploration roots, apply the [root path contract](../pc-config/templates/project-paths.md), [scratch guidance](../pc-config/templates/scratch-agents.md), and [experiment guidance](../pc-config/templates/experiments-agents.md). Initialize minimal root `pyproject.toml` (`snakemake`, `snakefmt`, `ruff`, `pytest`) and `uv.lock`, and resolve the fixed `/pc-research-state` entry from `AGENTS.md`.
+1. **Scaffold Roots & Hygiene**: Create the Standard Directory Layout incrementally and apply [gitignore.template](templates/gitignore.template). For projects using exploration roots, apply the [root path contract](../pc-config/templates/project-paths.md), [scratch guidance](../pc-config/templates/scratch-agents.md), and [experiment guidance](../pc-config/templates/experiments-agents.md). Initialize the controller (`snakemake`, `snakefmt`) in root `pyproject.toml` and `uv.lock`. Apply [pc-config](../pc-config/SKILL.md) quality setup for controller and analysis languages, preserving stage-specific environments. Resolve the fixed `/pc-research-state` entry from `AGENTS.md`.
 2. **Establish Scoped `AGENTS.md` Files**: Populate `workflow/AGENTS.md` from [workflow-agents.md](templates/workflow-agents.md) (Stage Registry + global Hive axis order), `config/AGENTS.md` from [config-agents.md](templates/config-agents.md), `data/AGENTS.md` from [data-agents.md](templates/data-agents.md), and `tests/AGENTS.md` from [tests-agents.md](../pc-test-budget/templates/tests-agents.md).
 3. **Configure Schema & Contracts**: Author `config/schema.json` from [schema.json](templates/schema.json), `config/config.yaml`, `config/test.yaml`, and `workflow/rules/_contracts.smk` from [contracts.smk](templates/contracts.smk).
 4. **Author Modules & Scripts**: Construct `workflow/Snakefile` (startup `validate`, `_contracts.smk` first, rule includes, `all`/`<stage>`/`<stage>__<substage>` targets). Author rules and pure-CLI scripts matching [rule.smk](templates/rule.smk) and [script.py](templates/script.py). For HPC, configure `config/profiles/slurm/config.yaml` per [Slurm profiles](references/slurm.md).

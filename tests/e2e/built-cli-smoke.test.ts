@@ -27,18 +27,18 @@ const BUILT_CLIS: ReadonlyArray<{
     invalidArgs: [],
   },
   {
-    name: 'workspace-config cli',
-    distRelPath: 'dist/packages/workspace-config/src/cli.js',
-    validArgs: ['--help'],
-    expectedStdout: /Usage: \/pc-config/,
-    invalidArgs: ['unknown-cmd'],
-  },
-  {
     name: 'workspace cli',
     distRelPath: 'dist/packages/workspace/src/cli.js',
     validArgs: ['prepare', '--help'],
     expectedStdout: /Usage:/,
     invalidArgs: ['bogus'],
+  },
+  {
+    name: 'workspace config subcommand cli',
+    distRelPath: 'dist/packages/workspace/src/cli.js',
+    validArgs: ['validate', '--help'],
+    expectedStdout: /Usage: \/pc-config/,
+    invalidArgs: ['validate', '--unknown-flag'],
   },
   {
     name: 'issues cli',

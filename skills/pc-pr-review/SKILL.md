@@ -6,9 +6,7 @@ allowed-tools: Bash, Read, Edit, Write, Glob, Grep, Task
 
 # /pc-pr-review
 
-Authoritative instructions for conducting a comprehensive pre-merge quality review on standalone, external, or manually prepared pull requests (branches prepared via orchestrated `pc-issue-work` or `pc-pipeline-refactor` already carry completed self-review and quality gates and are gated at landing via `pr-evidence` `land --enforce-hygiene`).
-This skill can be invoked directly by a human or agent with an ordinary task prompt or parameters.
-This skill strictly reviews the specified revision, returns structured conclusions and evidence, and does not modify source code, execute automatic rebase/push operations, or schedule next steps.
+Review the specified PR revision read-only. Return findings and evidence to the caller. The author owns repairs and the landing operator owns merge actions.
 
 ## Working directory
 
@@ -75,24 +73,9 @@ gh pr view "<prNumber>" --repo "<repository>" --json title,body
 
    Flag unsquashed commit logs or noisy revision history as review defects.
 
-### Step 3: Check for project-specific checklist & detect project type
+### Step 3: Establish the delivery scope
 
-First check for custom project guidelines:
-1. Look for `PRE-MERGE-CHECKLIST.md` in the repo root.
-2. If not found, inspect `AGENTS.md` or `CLAUDE.md` for a "Pre-PR Quality Checklist" or "Pre-Merge Checklist" section.
-3. If a project-specific checklist is present, apply its PR-specific requirements.
-
-Use the following project indicators to select code/domain reviewers:
-
-| Indicator | Project Type | Reviewers / Skills |
-|-----------|--------------|-------------------|
-| `workflow/**/*.smk` or `Snakefile` | Snakemake pipeline | `pc-pipeline-snakemake` |
-| `*.py` files in `src/` or root | Python project | `pc-review-clean-code` + `pc-review-code-reuse` |
-| `package.json` | Node.js / TypeScript | `pc-review-clean-code` + `pc-review-code-reuse` |
-| `build.zig` or `*.zig` | Zig project | `pc-review-zig` |
-| `go.mod` | Go project | `pc-review-clean-code` + `pc-review-code-reuse` |
-
-When both code audits apply, run them in parallel.
+Resolve the [project quality policy](../lib/project-quality.md#resolve-the-policy) for the captured diff and any claims in the PR or linked issue. Apply the project's additional PR requirements. Include every affected language and any project-specific specialist reviews.
 
 ### Step 4: Check for large files and transient cruft in diff
 
@@ -102,18 +85,12 @@ Scan changed files for artifacts that should never be committed:
   `<commit>:<path>` as a single argument to `git cat-file -s` and flag sizes above 102400 bytes.
   Flag any detected cruft or oversized files as blocking issues.
 
-### Step 5: Quality checks
+### Step 5: Quality checks and independent review
 
-Run the project-configured type, lint, format, and test checks using the project toolchain and checklist commands. Honor `.paper-craft/compute.md` execution boundaries and use remote results for checks required there. Verify successful completion, compliance with the project's mock policy, and individual test runtimes under 120 seconds.
+Apply the [shared assessment](../lib/project-quality.md#check-the-engineering-requirements) through its evidence and reporting steps. As an independent reviewer, cover the captured revision and declared use. Report any missing checks, incomplete review or stale evidence that could not be resolved.
 
-### Step 6: Test assertions
+### Step 6: PR-specific domain reviews
 
-Inspect changed tests for empty or placeholder bodies, trivial assertions, and silently swallowed exceptions.
-
-### Step 7: Conditional domain reviews
-
-- **Scientific Conclusion Skeptic (conditional):**
-  Run `pc-skeptic` on benchmark, accuracy, or comparison claims in the PR.
 - **Rendered Notebook Cold Read (conditional):**
   If the PR adds or updates committed `.html` notebook renders:
   Perform a cold read to ensure the stated question and answer are immediately clear from the first screen.
@@ -121,9 +98,9 @@ Inspect changed tests for empty or placeholder bodies, trivial assertions, and s
   If the PR implements mathematical, statistical, or algorithmic formulas:
   Verify that mathematical specifications are documented with LaTeX formulas matching the implementation and literature citations.
 
-### Step 8: Synthesize review findings & generate report
+### Step 7: Synthesize review findings & generate report
 
-Compile findings into a structured report:
+Mark only verified items complete. Include scope, purpose and evidence with the results.
 
 ```markdown
 ## Pre-Merge Quality Report
@@ -134,12 +111,11 @@ Compile findings into a structured report:
 - Verdict: `<pass | rework | blocked>`
 
 ### Quality Checklist
-- [x] PR Head and base branch verified
-- [x] Worktree clean (git status --short -uall emits zero uncommitted changes/cruft)
-- [x] PR Title: descriptive and under 70 characters
-- [x] PR Body: squashed summary (no commit logs or chronological round noise)
-- [x] No transient cruft or oversized binaries
-- [x] Changed tests contain meaningful assertions and surface unexpected errors
+- [ ] PR Head and base branch verified
+- [ ] Worktree clean (git status --short -uall emits zero uncommitted changes/cruft)
+- [ ] PR Title: descriptive and under 70 characters
+- [ ] PR Body: squashed summary (no commit logs or chronological round noise)
+- [ ] No transient cruft or oversized binaries
 - [ ] Quality checks and applicable code audits: `<results>`
 - [ ] Domain-specific audits: `<result or skipped>`
 
@@ -155,7 +131,7 @@ Compile findings into a structured report:
    - Worktree is clean and PR metadata (title and squashed body) meets standards.
    - All applicable reviews are free of blocking defects.
    - Zero transient cruft or unauthorized large files.
-   - Changed tests pass the Step 6 audit and Step 5 quality checks pass.
+   - All applicable Step 5 checks and reviews have current passing evidence.
 2. **Rework (`rework`):**
    - Actionable defects, test failures, linter/typecheck errors, PR body commit noise, or architectural violations requiring code changes.
    - Detail the defect list and reproduction steps in `findings`.

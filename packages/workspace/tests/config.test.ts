@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { executeInProcessCli } from '../../../tests/support/in-process-cli.js';
-import { runNonInteractiveCli } from '../src/cli.js';
+import { executeInProcessCli, executeInProcessCliAsync } from '../../../tests/support/in-process-cli.js';
+import { runNonInteractiveCli } from '../src/config-cli.js';
+import { main as workspaceCliMain } from '../src/cli.js';
 import {
   ALLOWED_PAPER_CRAFT_FILES,
   ALLOWED_WORKSPACE_CONFIG_KEYS,
@@ -169,7 +170,6 @@ describe('workspace-config unit and CLI tests', () => {
       expect(primaryFromSelf).toBe(repoDir);
       expect(primaryFromLinked).toBe(repoDir);
 
-      // Initialize config in primary checkout
       const configPath = getConfigFilePath(repoDir);
       atomicWriteJson(configPath, {
         schema_version: SCHEMA_VERSION,
@@ -180,14 +180,14 @@ describe('workspace-config unit and CLI tests', () => {
         worktree_container: '../project-worktrees',
       });
 
-      // Resolving from primary
       const resolvedFromPrimary = resolveWorkspaceConfig({ repoDir });
       expect(resolvedFromPrimary.repo_checkout).toBe(repoDir);
       expect(resolvedFromPrimary.worktree_container_resolved).toBe(
         path.resolve(repoDir, '../project-worktrees'),
       );
+      expect(resolvedFromPrimary.shared_paths).toEqual([]);
+      expect(resolvedFromPrimary.output_paths).toEqual([]);
 
-      // Resolving from linked worktree should anchor on primary checkout
       const resolvedFromLinked = resolveWorkspaceConfig({ repoDir: linkedDir });
       expect(resolvedFromLinked.repo_checkout).toBe(repoDir);
       expect(resolvedFromLinked.worktree_container_resolved).toBe(
@@ -223,7 +223,6 @@ describe('workspace-config unit and CLI tests', () => {
         worktree_container: '../custom-worktrees',
       });
 
-      // Relative configPath resolved against repoDir
       const resolvedRel = resolveWorkspaceConfig({
         repoDir,
         configPath: 'custom-configs/workspaces.json',
@@ -231,7 +230,6 @@ describe('workspace-config unit and CLI tests', () => {
       expect(resolvedRel.delivery_target).toBe('explicit/target');
       expect(resolvedRel.worktree_container).toBe('../custom-worktrees');
 
-      // Absolute configPath
       const resolvedAbs = resolveWorkspaceConfig({
         repoDir,
         configPath: customConfigPath,
@@ -254,7 +252,6 @@ describe('workspace-config unit and CLI tests', () => {
     it('handles default config missing according to requireFile flag', () => {
       const { repoDir } = setupStandardRepo('no-config-repo');
 
-      // requireFile: true throws
       expect(() =>
         resolveWorkspaceConfig({
           repoDir,
@@ -262,7 +259,6 @@ describe('workspace-config unit and CLI tests', () => {
         }),
       ).toThrow(/Workspace configuration missing at/);
 
-      // requireFile: false succeeds using Git facts and default container
       const resolved = resolveWorkspaceConfig({
         repoDir,
         requireFile: false,
@@ -311,7 +307,6 @@ describe('workspace-config unit and CLI tests', () => {
       const { repoDir } = setupStandardRepo('load-explicit');
       const customRelPath = 'custom/nested/config.json';
       const customAbsPath = path.join(repoDir, customRelPath);
-      // Only write partial fields; verify no defaults are injected
       const partialData = {
         delivery_target: 'acme/partial-target',
         custom_key: 12345,
@@ -342,15 +337,12 @@ describe('workspace-config unit and CLI tests', () => {
       const configPath = getConfigFilePath(repoDir);
       fs.mkdirSync(path.dirname(configPath), { recursive: true });
 
-      // Malformed JSON
       fs.writeFileSync(configPath, '{not valid json');
       expect(() => loadWorkspaceConfig({ repoDir })).toThrow(/Malformed JSON in workspace configuration/);
 
-      // Non-object root (JSON array)
       fs.writeFileSync(configPath, JSON.stringify([1, 2, 3]));
       expect(() => loadWorkspaceConfig({ repoDir })).toThrow(/must be a JSON object/);
 
-      // Non-object root (primitive string)
       fs.writeFileSync(configPath, JSON.stringify('just a string'));
       expect(() => loadWorkspaceConfig({ repoDir })).toThrow(/must be a JSON object/);
     });
@@ -397,7 +389,6 @@ describe('workspace-config unit and CLI tests', () => {
       const configPath = getConfigFilePath(repoDir);
       atomicWriteJson(configPath, {
         schema_version: SCHEMA_VERSION,
-        // missing required fields
       });
 
       expect(() =>
@@ -476,8 +467,6 @@ describe('workspace-config unit and CLI tests', () => {
       git(localRepo, 'config', 'user.email', 'tester@example.com');
       git(localRepo, 'commit', '-m', 'init');
 
-      // delivery_target undetectable if remote is empty name without slash/stem
-      // When explicitly specified, it succeeds:
       const resolved = resolveWorkspaceConfig({
         repoDir: localRepo,
         overrides: {
@@ -488,7 +477,7 @@ describe('workspace-config unit and CLI tests', () => {
     });
   });
 
-  describe('CLI Subcommands: init, show, validate', () => {
+  describe('CLI Subcommands: init, show, validate, artifact-policy', () => {
     it('init --defaults initializes standard repo and writes config to primary checkout', () => {
       const { repoDir } = setupStandardRepo('cli-init-standard');
       writeSnakemakeLayout(repoDir, 'custom-results');
@@ -512,7 +501,7 @@ describe('workspace-config unit and CLI tests', () => {
       expect(parsedStdout).not.toHaveProperty('cleanable_ignored');
     });
 
-    it('migrates legacy output deletion rules without dropping unrelated project settings', () => {
+    it('strips blanket output deletion rules from cleanable_ignored and emits artifact-policy from output_paths', () => {
       const { repoDir } = setupStandardRepo('cli-init-snakemake');
       writeSnakemakeLayout(repoDir, './results/');
 
@@ -520,58 +509,82 @@ describe('workspace-config unit and CLI tests', () => {
       expect(draft.cleanable_ignored).toBeUndefined();
       expect(fs.existsSync(configPath)).toBe(false);
 
-      const saved: Record<string, unknown> = {
+      const validSaved: Record<string, unknown> = {
         ...draft,
         worktree_container: '../existing-worktrees',
-        default_workflow: 'existing-workflow',
+        workflow: 'existing-workflow',
         delivery_attempts_max: 7,
         replans_max: 4,
         shared_paths: ['.venv'],
-        preserve_paths: ['reports'],
-        cleanable_ignored: ['local/smoke', './processed/*'],
-        protected_ignored: ['results/published/figure.svg'],
-        project_note: 'keep',
+        output_paths: ['reports', 'results'],
+        cleanable_ignored: ['local/smoke', './processed/*', 'reports/*', 'scratch/*', '_ignore/tmp', '.venv'],
       };
-      delete saved.workflow;
-      atomicWriteJson(configPath, saved);
+      atomicWriteJson(configPath, validSaved);
 
       const snapshot = runCli(['artifact-policy', '--repo-dir', repoDir]);
       expect(snapshot.status).toBe(0);
       const policy = JSON.parse(snapshot.stdout);
       expect(policy).toEqual({
-        outputs: ['processed', 'results', 'logs', 'research-state', 'reports'],
+        outputs: ['reports', 'results'],
         required: [],
-        disposable: [...DEFAULT_CLEANABLE_IGNORED, 'local/smoke', 'processed/*'],
+        disposable: [
+          ...DEFAULT_CLEANABLE_IGNORED,
+          'local/smoke',
+          'processed/*',
+          'reports/*',
+          'scratch/*',
+          '_ignore/tmp',
+          '.venv',
+        ],
       });
       expect(new Set(policy.disposable).size).toBe(policy.disposable.length);
-      const review = prepareSnakemakeCleanup(repoDir, saved);
-      expect(review.removedCleanupRules).toEqual(['./processed/*']);
-      expect(prepareSnakemakeCleanup(repoDir, review.draft).removedCleanupRules).toEqual([]);
-      expect(loadWorkspaceConfig({ repoDir })?.data).toEqual(saved);
 
-      const result = runCli(['init', '--repo-dir', repoDir, '--defaults', '--replans-max', '6']);
+      const review = prepareSnakemakeCleanup(repoDir, validSaved);
+      expect(review.removedCleanupRules).toEqual([
+        './processed/*',
+        'reports/*',
+        'scratch/*',
+        '_ignore/tmp',
+        '.venv',
+      ]);
+      expect(prepareSnakemakeCleanup(repoDir, review.draft).removedCleanupRules).toEqual([]);
+      expect(prepareSnakemakeCleanup(repoDir, { cleanable_ignored: ['results/*'] }).removedCleanupRules).toEqual(['results/*']);
+      expect(loadWorkspaceConfig({ repoDir })?.data).toEqual(validSaved);
+
+      // Add legacy unknown keys and verify --prune-unknown cleans them up during init --defaults
+      atomicWriteJson(configPath, {
+        ...validSaved,
+        default_workflow: 'existing-workflow',
+        preserve_paths: ['legacy-out'],
+        protected_ignored: ['results/keep'],
+      });
+      const result = runCli([
+        'init', '--repo-dir', repoDir, '--defaults', '--prune-unknown', '--replans-max', '6',
+      ]);
       expect(result.status).toBe(0);
       expect(loadWorkspaceConfig({ repoDir })?.data).toEqual({
-        ...saved,
-        workflow: 'existing-workflow',
+        ...validSaved,
         replans_max: 6,
         cleanable_ignored: ['local/smoke'],
       });
     });
 
-    it('init with explicit arguments records custom configuration', () => {
+    it('init with explicit arguments records custom configuration and routes via main workspace CLI', async () => {
       const { repoDir } = setupStandardRepo('cli-init-custom');
 
-      const res = runCli([
-        'init',
-        '--repo-dir', repoDir,
-        '--delivery-target', 'custom-org/custom-repo',
-        '--worktree-container', '../custom-worktrees',
-        '--workflow', 'custom-workflow',
-        '--delivery-attempts-max', '5',
-        '--replans-max', '4',
-        '--defaults',
-      ]);
+      const res = await executeInProcessCliAsync(
+        () => workspaceCliMain([
+          'init',
+          '--repo-dir', repoDir,
+          '--delivery-target', 'custom-org/custom-repo',
+          '--worktree-container', '../custom-worktrees',
+          '--workflow', 'custom-workflow',
+          '--delivery-attempts-max', '5',
+          '--replans-max', '4',
+          '--defaults',
+        ]),
+        { cwd: repoDir },
+      );
       expect(res.status).toBe(0);
 
       const config = JSON.parse(fs.readFileSync(getConfigFilePath(repoDir), 'utf8'));
@@ -610,15 +623,12 @@ describe('workspace-config unit and CLI tests', () => {
     it('show displays config in JSON format and fails when missing', () => {
       const { repoDir } = setupStandardRepo('cli-show-repo');
 
-      // Unconfigured
       const resUnconfigured = runCli(['show', '--repo-dir', repoDir]);
       expect(resUnconfigured.status).toBe(1);
       expect(resUnconfigured.stderr).toContain('Workspace configuration missing');
 
-      // Initialize
       runCli(['init', '--repo-dir', repoDir, '--defaults']);
 
-      // Show configured
       const resConfigured = runCli(['show', '--repo-dir', repoDir]);
       expect(resConfigured.status).toBe(0);
       const data = JSON.parse(resConfigured.stdout);
@@ -629,20 +639,16 @@ describe('workspace-config unit and CLI tests', () => {
     it('validate passes on valid config and fails on missing or invalid config', () => {
       const { repoDir } = setupStandardRepo('cli-validate-repo');
 
-      // Missing
       const resMissing = runCli(['validate', '--repo-dir', repoDir]);
       expect(resMissing.status).toBe(1);
       expect(resMissing.stderr).toContain('Workspace configuration is missing');
 
-      // Initialize
       runCli(['init', '--repo-dir', repoDir, '--defaults']);
 
-      // Valid
       const resValid = runCli(['validate', '--repo-dir', repoDir]);
       expect(resValid.status).toBe(0);
       expect(resValid.stdout).toContain('Workspace configuration is valid');
 
-      // Corrupt file
       const configPath = getConfigFilePath(repoDir);
       fs.writeFileSync(configPath, '{corrupted-json');
       const resCorrupt = runCli(['validate', '--repo-dir', repoDir]);
@@ -653,15 +659,12 @@ describe('workspace-config unit and CLI tests', () => {
     it('invocation without subcommand runs show if configured or exits 1 if missing', () => {
       const { repoDir } = setupStandardRepo('cli-no-subcommand-repo');
 
-      // Missing
       const resMissing = runCli(['--repo-dir', repoDir]);
       expect(resMissing.status).toBe(1);
       expect(resMissing.stderr).toContain('Workspace configuration is missing');
 
-      // Initialize
       runCli(['init', '--repo-dir', repoDir, '--defaults']);
 
-      // Present
       const resPresent = runCli(['--repo-dir', repoDir]);
       expect(resPresent.status).toBe(0);
       const parsed = JSON.parse(resPresent.stdout);
@@ -697,7 +700,6 @@ describe('workspace-config unit and CLI tests', () => {
       expect(JSON.parse(content)).toEqual(testData);
       expect(content.endsWith('\n')).toBe(true);
 
-      // Verify no temporary files remain
       const files = fs.readdirSync(path.dirname(targetFile));
       expect(files).toEqual(['data.json']);
     });
@@ -722,7 +724,6 @@ describe('workspace-config unit and CLI tests', () => {
       expect(prep.draft.workflow).toBe(DEFAULT_WORKFLOW);
       expect(prep.draft.delivery_attempts_max).toBe(DEFAULT_DELIVERY_ATTEMPTS_MAX);
       expect(prep.draft.replans_max).toBe(DEFAULT_REPLANS_MAX);
-      // Confirm no file was written to disk during preparation
       expect(fs.existsSync(getConfigFilePath(repoDir))).toBe(false);
     });
 
@@ -769,7 +770,6 @@ describe('workspace-config unit and CLI tests', () => {
       expect(result.resolved.repo_checkout).toBe(prep.primaryCheckout);
       expect(result.resolved.schema_version).toBe(SCHEMA_VERSION);
 
-      // Verify content on disk matches
       const onDisk = JSON.parse(fs.readFileSync(prep.configPath, 'utf8'));
       expect(onDisk).toEqual(prep.draft);
     });
@@ -778,13 +778,11 @@ describe('workspace-config unit and CLI tests', () => {
       const { repoDir } = setupStandardRepo('save-api-overwrite');
       const prep = prepareWorkspaceConfigInitialization(repoDir);
 
-      // First save
       saveWorkspaceConfigInitialization({
         primaryCheckout: prep.primaryCheckout,
         config: prep.draft,
       });
 
-      // Second save without force should throw
       expect(() =>
         saveWorkspaceConfigInitialization({
           primaryCheckout: prep.primaryCheckout,
@@ -793,7 +791,6 @@ describe('workspace-config unit and CLI tests', () => {
         }),
       ).toThrow(/Configuration already exists at .* Use force to overwrite\./);
 
-      // Save with force: true succeeds
       const updatedDraft = { ...prep.draft, workflow: 'forced-workflow' };
       const resForced = saveWorkspaceConfigInitialization({
         primaryCheckout: prep.primaryCheckout,
@@ -826,8 +823,8 @@ describe('workspace-config unit and CLI tests', () => {
     });
   });
 
-  describe('Shared paths & cleanup ignore policy fields', () => {
-    it('normalizes valid shared_paths, cleanable_ignored, and protected_ignored and rejects unsafe patterns', () => {
+  describe('Shared paths, output paths, strict unknown keys, & cleanup ignore policy fields', () => {
+    it('normalizes valid shared_paths, output_paths, and cleanable_ignored and rejects unsafe patterns, unknowns, and overlaps', () => {
       const { repoDir } = setupStandardRepo('shared-policy');
       const prep = prepareWorkspaceConfigInitialization(repoDir);
 
@@ -836,28 +833,30 @@ describe('workspace-config unit and CLI tests', () => {
         config: {
           ...prep.draft,
           shared_paths: ['./.venv/', '.venv', 'tools/env/'],
-          preserve_paths: ['./reports/', 'results'],
+          output_paths: ['./reports/', 'results'],
           cleanable_ignored: ['./.cache/', '*.tmp'],
-          protected_ignored: ['results/', '.cache/keep.json'],
         },
       });
 
       const resolved = resolveWorkspaceConfig({ repoDir, requireFile: true });
       expect(resolved.shared_paths).toEqual(['.venv', 'tools/env']);
-      expect(resolved.preserve_paths).toEqual(['processed', 'results', 'logs', 'research-state', 'reports']);
+      expect(resolved.output_paths).toEqual(['reports', 'results']);
       expect(resolved.cleanable_ignored).toEqual(['.cache', '*.tmp']);
-      expect(resolved.protected_ignored).toEqual(['results', '.cache/keep.json']);
 
       const badErrors = validateWorkspaceConfig({
         ...prep.draft,
-        shared_paths: ['../outside', '/abs/path', '.git/hooks', '*.venv'],
+        shared_paths: ['../outside', '/abs/path', '.git/hooks', '*.venv', 'data'],
+        output_paths: ['data/out', './.'],
         cleanable_ignored: ['../escape'],
-        protected_ignored: ['.'],
+        preserve_paths: ['legacy'],
+        default_workflow: 'legacy',
       });
-      expect(badErrors.length).toBeGreaterThanOrEqual(6);
       expect(badErrors.join('\n')).toContain('shared_paths');
+      expect(badErrors.join('\n')).toContain('output_paths');
       expect(badErrors.join('\n')).toContain('cleanable_ignored');
-      expect(badErrors.join('\n')).toContain('protected_ignored');
+      expect(badErrors.join('\n')).toContain("Unknown or unsupported field 'preserve_paths'");
+      expect(badErrors.join('\n')).toContain("Unknown or unsupported field 'default_workflow'");
+      expect(badErrors.join('\n')).toContain("overlaps with shared_paths entry 'data'");
     });
 
     it('validateSharedPathGitHygiene rejects trailing-slash-only ignores, tracked files under dirs, and repo escapes', () => {
@@ -936,26 +935,25 @@ describe('workspace-config unit and CLI tests', () => {
       }
     });
 
-    it('auditWorkspaceProject and cli audit report .paper-craft entries, git hygiene, and rootEntries accurately', () => {
+    it('auditWorkspaceProject and cli audit report .paper-craft entries, sharedPaths, outputPaths, and rootEntries accurately', () => {
       const { repoDir } = setupStandardRepo('cli-audit');
       const prep = prepareWorkspaceConfigInitialization(repoDir);
-      saveWorkspaceConfigInitialization({
-        primaryCheckout: repoDir,
-        config: {
-          ...prep.draft,
-          shared_paths: ['.venv'],
-          legacy_field: 'remove-me',
-        },
+      atomicWriteJson(getConfigFilePath(repoDir), {
+        ...prep.draft,
+        shared_paths: ['.venv'],
+        output_paths: ['results', 'bad-output-file'],
+        legacy_field: 'remove-me',
       });
 
-      // Ignore workspace-config.json and compute.md ONLY via .git/info/exclude
       fs.writeFileSync(
         path.join(repoDir, '.git', 'info', 'exclude'),
         '.paper-craft/\n',
         'utf-8',
       );
-      fs.writeFileSync(path.join(repoDir, '.gitignore'), '.venv/\n', 'utf-8');
+      fs.writeFileSync(path.join(repoDir, '.gitignore'), '.venv/\nresults\nbad-output-file\n', 'utf-8');
       fs.mkdirSync(path.join(repoDir, '.venv'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'results'), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, 'bad-output-file'), 'not-a-dir\n', 'utf-8');
       fs.writeFileSync(path.join(repoDir, '.paper-craft', 'compute.md'), '# Compute\n', 'utf-8');
       fs.writeFileSync(
         path.join(repoDir, '.paper-craft', 'knowledge.json'),
@@ -1015,6 +1013,16 @@ describe('workspace-config unit and CLI tests', () => {
       if (!audit.gitHygiene.sharedPaths[0].ok) {
         expect(audit.gitHygiene.sharedPaths[0].code).toBe('TRAILING_SLASH_ONLY');
       }
+
+      expect(audit.gitHygiene.outputPaths).toEqual([
+        { ok: true, relPath: 'results', targetExists: true, targetIsDirectory: true },
+        {
+          ok: false,
+          relPath: 'bad-output-file',
+          code: 'NOT_A_DIRECTORY',
+          message: "Output path 'bad-output-file' already exists in primary checkout as a non-directory entry.",
+        },
+      ]);
 
       const rootNames = audit.rootEntries.map((e) => e.name);
       expect(rootNames).not.toContain('.git');

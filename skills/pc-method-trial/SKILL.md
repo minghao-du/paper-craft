@@ -1,7 +1,7 @@
 ---
 name: pc-method-trial
 description: Run a quick scientific feasibility check, compare candidate methods for an analysis step, or adopt an evaluated method into the official analysis.
-allowed-tools: Bash, Read, Edit, Write, Glob, Grep
+allowed-tools: Bash, Read, Edit, Write, Glob, Grep, Task
 ---
 
 # /pc-method-trial

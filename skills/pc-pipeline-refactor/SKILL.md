@@ -2,7 +2,7 @@
 name: pc-pipeline-refactor
 description: Refactor existing workflow pipeline layouts into 6-plane isomorphic <stage>[/<substage>] modules, consolidate configs, profiles, and contracts, and execute atomic dual-environment clean-cutover path migrations across local and remote HPC without backward compatibility
 disable-model-invocation: true
-allowed-tools: Bash, Read, Edit, Write, Glob, Grep
+allowed-tools: Bash, Read, Edit, Write, Glob, Grep, Task
 ---
 
 # /pc-pipeline-refactor
@@ -27,7 +27,7 @@ For the supplied target and scope, apply these constraints.
 - **Clean cutover:** Apply `cutover` to everything in scope. Record consumers outside the repository that depend on legacy paths or interfaces in the ledger's Breaking Changes and leave their follow-up to the caller.
 - **Out-of-scope guardrail:** If computational logic changes or scientific parameter alterations are required, do NOT alter them or expand the task. Report `out_of_scope` with the rationale.
 - **Professional conclusions:**
-  - `completed`: Pipeline files reorganized and paths synced with verification evidence (`changedFiles`, `verificationEvidence`).
+  - `completed`: Pipeline files reorganized and paths synced with verification evidence (`changedFiles`, `verificationEvidence`). For Git delivery include the full verified HEAD SHA in `result.commit`.
   - `plan_ready`: Audit completed and migration ledger generated for caller/human review (`ledgerPath` defaulting to `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md`, `proposedChanges`, `summary`). No files moved or modified.
   - `no_change`: The supplied scope contains no pipeline work or its layout already conforms. Record the evidence for that finding in `verificationEvidence`.
   - `out_of_scope`: Computational or scientific logic changes required. Identify affected objectives, rationale, changes already made, current consistency, and remaining recovery work.
@@ -41,7 +41,7 @@ When the scope contains pipeline work, ensure the following inputs are available
 1. **Target pipeline & repository path:** Directory root of the target workflow (e.g. `workflow/`, `Snakefile`, `config/`).
 2. **Refactoring brief & scope:** Specific stages, rules, scripts, or structural debt targeted for migration.
 3. **Approved migration ledger (optional for execution pass):** Pre-approved migration ledger path (defaults to `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md`) or predecessor receipt when executing a previously confirmed plan.
-4. **Compute environment:** Local workstation environment and remote HPC connection details specified in `.paper-craft/compute.md` or configuration.
+4. **Compute environment:** Local workstation environment and remote HPC backend/connection details resolved from `.paper-craft/workspace-config.json` (`packages/workspace/src/config-cli.ts compute resolve`) and policy in `.paper-craft/compute.md`.
 5. **Migration ledger template:** Template located at [templates/migration-ledger.md](templates/migration-ledger.md).
 
 ## Core Principles
@@ -160,14 +160,14 @@ No orphan files, dangling directories, or broken symlinks remain.
 
 ### Phase 5: Verification & Commit
 
-Verify the changed paths and dependencies through the execution environment and platform procedures defined in `.paper-craft/compute.md`.
+Verify the changed paths and dependencies through the execution environment resolved via `packages/workspace/src/config-cli.ts compute resolve`, the policy in `.paper-craft/compute.md`, and the selected platform skill's procedures.
 
 Verification steps:
 1. **Tiered Layout & Smoke Verification (L1 / L2 / L3):**
    - Apply the **L1 / L2 / L3 Change-Surface Verification Tiers** in [Snakemake smoke validation](../pc-pipeline-snakemake/references/smoke.md#change-surface-verification-tiers-l1--l2--l3) (escalate upward whenever uncertain and record the tier + rationale in `verificationEvidence`):
      - Run `python3 <skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py --repo-dir <repo-root>` and confirm zero structural violations.
      - Run `uv run snakefmt --check workflow/`, `uv run snakemake --lint`, and `uv run snakemake -n --configfile config/test.yaml` (L2 for pure rule/config/path rewiring; add `isolated_stage` smoke if rule CLI/shell wiring changed; escalate to L3 full/subgraph `config/test.yaml` smoke + artifact checks if `_contracts.smk` schema or `workflow/envs/*.yaml` changed).
-     - Run relevant `pytest` unit tests for moved/rewired `src/<pkg>/` or script modules.
+     - Run the project’s applicable unit tests for moved or rewired modules in every affected language.
      - Verify cluster DAG resolution via `uv run snakemake --profile config/profiles/slurm -n` and confirm zero standalone step `.sbatch` scripts remain.
 2. **Production Path & Cutover Checks**:
    - Verify the ledger's actual local and remote path mappings and input locations; confirm legacy paths are absent on both local and remote filesystems and active code/config contain only canonical targets with zero stale references or `cutover` shims.
@@ -175,11 +175,13 @@ Verification steps:
    - Expand DAG checks only for a specific migration risk the fixtures and path checks cannot cover, such as production-only sample discovery or a changed production configuration branch. Record the risk, target, and result in `verificationEvidence`.
    - Check the affected target or a supported batch first; expand to the full production DAG when that risk requires it, rather than checking every stage by default.
    - If a check stops making progress, identify the bottleneck and remaining question, then narrow it where coverage permits. Continue necessary checks and report unfinished checks as incomplete.
-4. **Git Tree Inspection & Commit**:
+4. **Project quality and independent review**:
+   - Apply the [project quality assessment](../lib/project-quality.md) to the full migration before committing. Credit matching smoke and test results above. Resolve findings within the approved ledger, repeat affected checks and reviews, and include their evidence in `verificationEvidence`. Report unresolved requirements as `blocked` with the ledger intact.
+5. **Git Tree Inspection & Commit**:
    - Inspect `git status` and `git diff --stat` to verify that only expected path migrations and rewiring changes are staged.
    - Commit changes with a descriptive message summarizing structural changes, unnumbered 6-plane `<stage>[/<substage>]` modules, `_contracts.smk`, `src/<pkg>/` extraction, and profile/config consolidation. When the ledger's Breaking Changes section lists external consumers (`!= None`), include those Breaking Changes in the commit message body so they remain in Git history.
    - Push changes to remote repository tracking branch.
-5. **Ledger Cleanup (`completed` only)**:
+6. **Ledger Cleanup (`completed` only)**:
    - Once all verification gates pass, changes are pushed, and the outcome is `completed`, delete the temporary migration ledger generated by this run at `ledgerPath`. Preserve caller-supplied ledgers unless their cleanup was authorized.
    - Keep the ledger intact when returning `plan_ready`, `out_of_scope`, or `blocked`, or when any check remains incomplete.
 

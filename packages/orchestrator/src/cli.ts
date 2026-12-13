@@ -1,4 +1,4 @@
-/** Skill-internal command entry point; workflow routing remains the agent's responsibility. */
+/** Skill-internal command entry point; workflow policy selects deterministic transitions. */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -38,7 +38,7 @@ import type {
   SkippedStageRecord,
 } from "../workflow-policy/types.js";
 import { toDeliveryState, applyNextDeliveryState } from "./domain-state.js";
-import { assertNotPaused, isFinished } from "./control.js";
+import { applyControlDecision, assertNotPaused, isFinished } from "./control.js";
 import { parseResolveOptions } from "./requests.js";
 import type {
   Completion,
@@ -983,7 +983,6 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
   }
 
   const now = new Date().toISOString();
-  const decisionIndex = (state.decisions ?? []).length;
   const record: DecisionRecord = {
     decision: options.decision,
     action: options.decision,
@@ -1008,40 +1007,11 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     record.skip_stages = newSkipRecords.map((s) => s.stage);
   }
 
-  const activeRunning = ["handed_off", "running"].includes(
-    state.active_dispatch?.status ?? "",
-  );
-  let stageStatus = state.stage_status;
-  let currentStage = state.current_stage;
-
-  if (options.decision === "halt") {
-    if (!activeRunning) stageStatus = "halted";
-  } else if (options.decision === "wait_user") {
-    if (!activeRunning) stageStatus = "blocked";
-  } else {
-    stageStatus = activeRunning ? "in_progress" : "pending";
-  }
-
-  let nextPendingSelection = state.pending_stage_selection ?? null;
-  if (canonicalNextStage) {
-    currentStage = canonicalNextStage;
-    stageStatus = "pending";
-    nextPendingSelection = {
-      stage: canonicalNextStage,
-      decision_index: decisionIndex,
-    };
-  }
-
   const nextState: RuntimeState = {
     ...state,
     ...applyNextDeliveryState(state, nextDeliveryState),
     ...(newSkipRecords.length > 0 ? { skipped_stages: accumulatedSkips } : {}),
-    current_stage: currentStage,
-    stage_status: stageStatus,
-    pending_stage_selection: nextPendingSelection,
-    decisions: [...(state.decisions ?? []), record],
-    orchestrator_decision: options.decision,
-    last_updated: now,
+    ...applyControlDecision(state, record),
   };
 
   commitRun(root, {

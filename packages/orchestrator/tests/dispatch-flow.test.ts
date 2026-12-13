@@ -13,6 +13,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createTestDir,
+  writeManualWorkflow,
   runLifecycleKernelCli,
   runDispatchTaskCli,
   type TaskInputEnvelope,
@@ -72,6 +73,7 @@ describe('Dispatch Flow & Combinations (C3.1-C3.4)', () => {
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '888',
+      '--workflow', writeManualWorkflow(testEnv.dir),
     ]);
 
     // 2. Complete stage 1 with receipt

@@ -17,6 +17,7 @@ export interface TaskInputEnvelope {
   };
   environment: {
     working_directory: string;
+    primary_checkout?: string;
     repository: string;
     base_branch: string;
     branch?: string | null;

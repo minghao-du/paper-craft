@@ -6,7 +6,7 @@ import path from "node:path";
 import {
   findPrimaryCheckout,
   resolveWorkspaceConfig,
-} from "../../../workspace-config/src/index.js";
+} from "../../../workspace/src/index.js";
 import {
   commitRun,
   inspectRunStorage,

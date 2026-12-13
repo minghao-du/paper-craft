@@ -19,7 +19,7 @@ import type {
   LandingEvidence,
   NoChangeEvidence,
 } from "../workflow-policy/types.js";
-import type { CleanupRequest, CleanupResult } from "../../../workspace/src/index.js";
+import type { CleanupRequest, CleanupResult, HandoffResult } from "../../../workspace/src/index.js";
 
 export type { SkillProvider, LandingEvidence };
 
@@ -85,7 +85,9 @@ export interface Completion {
   envelope_path?: string;
   request_identity_version?: number;
   observed_changed_paths?: string[];
+  workspace_handoff?: HandoffResult;
   decision_record?: DecisionRecord;
+  next_action?: NextAction;
   [key: string]: unknown;
 }
 
@@ -134,6 +136,7 @@ export interface RuntimeState {
   pending_stage_selection?: null | {
     stage: string;
     decision_index: number;
+    source_dispatch_id?: string;
   };
   root_landing_evidence?: LandingEvidence;
   root_no_change_evidence?: NoChangeEvidence;
@@ -168,7 +171,7 @@ export interface InitOptions {
 export interface DispatchOptions {
   receipt_root: string;
   request_id: string;
-  stage: string;
+  stage?: string;
   objective: string;
   provider?: {
     type: "skill";
@@ -248,7 +251,12 @@ export type FinishCheck =
   | { status: "unavailable"; reasons: string[] }
   | { status: "finished"; reasons: [] };
 
+export type NextAction =
+  | { action: "dispatch"; stage: string }
+  | { action: "await_worker" | "wait_user" | "blocked" | "decide" | "finished" };
+
 export interface RunInspection {
+  next_action?: NextAction;
   schema_version: string;
   workflow: string;
   root_issue_id: string;

@@ -63,7 +63,7 @@ Run the **4-Axis Future-Perturbation Pre-Check** before creating any stage or mo
 
 ## Environments, Shared Package, and 3-Track Script Execution
 
-- **Minimal controller `.venv`**: root `pyproject.toml` and `uv.lock` hold only orchestration and shared light tooling (`snakemake`, `snakefmt`, `ruff`, `pytest`, `polars`, `pyarrow`, and editable `src/<pkg>`). Heavy or conflicting stage dependencies (PyTorch, R, bioinformatics binaries) stay isolated in `workflow/envs/<stage>[_<substage>].yaml` or PEP 723 script headers.
+- **Minimal controller `.venv`**: root `pyproject.toml` and `uv.lock` hold only orchestration and shared light tooling (controller dependencies and [project quality tools](../../pc-config/SKILL.md)). Resolve project sources from the current checkout via CWD or `PYTHONPATH`. Heavy or conflicting stage dependencies (PyTorch, R, bioinformatics binaries) stay isolated in `workflow/envs/<stage>[_<substage>].yaml` or PEP 723 script headers.
 - **Shared domain package (`src/<pkg>/`)**: extract pure domain logic shared across stages into an editable package under `src/<pkg>/` with zero Snakemake imports or `config/*.yaml` parsing.
 - **Pure explicit CLI scripts**: every script in `workflow/scripts/` receives 100% of its inputs, outputs, and parameters through CLI flags (`argparse`). Scripts never load `config/*.yaml` directly and never guess the repo root via `Path(__file__).parents`.
 - **3-Track script invocation** (select one per rule):

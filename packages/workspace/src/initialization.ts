@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import {
   ALLOWED_WORKSPACE_CONFIG_KEYS,
   DEFAULT_DELIVERY_ATTEMPTS_MAX,
@@ -7,17 +6,16 @@ import {
   DEFAULT_WORKFLOW,
   DEFAULT_WORKTREE_CONTAINER,
   SCHEMA_VERSION,
-  atomicWriteJson,
   findPrimaryCheckout,
   getConfigFilePath,
   loadWorkspaceConfig,
   parseRepoFromUrl,
   probeDefaultBranch,
   probeGitRemotes,
-  resolveWorkspaceConfig,
   runGit,
-  validateWorkspaceConfig,
-  type ResolvedWorkspaceConfig,
+  saveWorkspaceConfig,
+  type SaveWorkspaceConfigOptions,
+  type SaveWorkspaceConfigResult,
 } from './config.js';
 import { migrateOutputDeletionRules } from './snakemake-cleanup.js';
 
@@ -82,19 +80,12 @@ export interface WorkspaceConfigInitPreparation {
   savedConfig: Record<string, unknown> | null;
 }
 
-export interface SaveWorkspaceConfigInitializationOptions {
-  primaryCheckout: string;
-  config: unknown;
-  force?: boolean;
-  configPath?: string;
-  pruneUnknownKeys?: boolean;
-}
+export type SaveWorkspaceConfigInitializationOptions = Omit<
+  SaveWorkspaceConfigOptions,
+  'validationErrorHeading'
+>;
 
-export interface SaveWorkspaceConfigResult {
-  configPath: string;
-  config: WorkspaceConfigDraft;
-  resolved: ResolvedWorkspaceConfig;
-}
+export type { SaveWorkspaceConfigResult };
 
 function getOverride<T = unknown>(overrides: Record<string, unknown>, ...keys: string[]): T | undefined {
   for (const key of keys) {
@@ -282,58 +273,12 @@ export function prepareWorkspaceConfigInitialization(
  */
 export function saveWorkspaceConfigInitialization(
   options: SaveWorkspaceConfigInitializationOptions,
-): SaveWorkspaceConfigResult {
+): SaveWorkspaceConfigResult<WorkspaceConfigDraft> {
   if (!options || typeof options !== 'object') {
     throw new Error('saveWorkspaceConfigInitialization requires an options object');
   }
-  const { primaryCheckout, config, force = false, configPath, pruneUnknownKeys = false } = options;
-  if (!primaryCheckout || typeof primaryCheckout !== 'string') {
-    throw new Error('primaryCheckout is required and must be a string');
-  }
-
-  const targetPath =
-    configPath !== undefined
-      ? path.isAbsolute(configPath)
-        ? configPath
-        : path.resolve(primaryCheckout, configPath)
-      : getConfigFilePath(primaryCheckout);
-
-  if (!force && fs.existsSync(targetPath)) {
-    throw new Error(`Configuration already exists at ${targetPath}. Use force to overwrite.`);
-  }
-
-  let configToSave: unknown = config;
-  if (
-    pruneUnknownKeys &&
-    config !== null &&
-    typeof config === 'object' &&
-    !Array.isArray(config)
-  ) {
-    const pruned: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(config as Record<string, unknown>)) {
-      if (ALLOWED_KEY_SET.has(key)) {
-        pruned[key] = value;
-      }
-    }
-    configToSave = pruned;
-  }
-
-  const errors = validateWorkspaceConfig(configToSave, primaryCheckout);
-  if (errors.length) {
-    throw new Error(`Validation failed during initialization:\n  - ${errors.join('\n  - ')}`);
-  }
-
-  atomicWriteJson(targetPath, configToSave);
-
-  const resolved = resolveWorkspaceConfig({
-    repoDir: primaryCheckout,
-    configPath: targetPath,
-    requireFile: true,
+  return saveWorkspaceConfig<WorkspaceConfigDraft>({
+    ...options,
+    validationErrorHeading: 'Validation failed during initialization',
   });
-
-  return {
-    configPath: targetPath,
-    config: configToSave as WorkspaceConfigDraft,
-    resolved,
-  };
 }

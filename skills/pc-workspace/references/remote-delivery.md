@@ -1,49 +1,125 @@
-# Remote artifact delivery
+# Remote run workspaces and artifact delivery
 
-This document is the canonical specification for remote scratch isolation, artifact handoff, and the
-`ArtifactDeliveryReceipt` contract.
+I/O paths for a remote run come from two places. The `remote_workspace` configured in
+`.paper-craft/workspace-config.json` (`compute.backends.<name>.remote_workspace`, resolved via
+`packages/workspace/src/config-cli.ts compute resolve`) is the durable project root for inputs and
+accepted results. Each dispatch that executes project code gets a fresh run directory with its own
+code, controls, and output scratch on each execution backend. For standalone work, use the same
+lifecycle for each execution attempt.
 
-Use the compute policy's configured Remote workspace as the durable project root, including
-on hosts without Git. Use the selected platform skill for transport, scheduling, and host access.
-Keep each task's output scratch distinct from the project root and from other tasks' scratch.
-Place the declaration, [deliver-artifacts.py](../scripts/deliver-artifacts.py), and job control
-scripts (such as `*.slurm` or launcher wrappers) outside the output scratch—or, if any job control
-script must reside inside scratch, declare it (for example, `"*.slurm"`) in `disposable`.
+## Prepare and bind the run
+
+1. **Plan the run:** From the assigned local checkout, run `remote-plan` for the target route
+   (`cpu` or `gpu`):
+
+   ```sh
+   node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/config-cli.ts remote-plan --route <cpu|gpu> --checkout "$checkout" --repo-dir "$checkout"
+   ```
+
+   This returns a bound JSON plan containing `backend`, `run_root`, `allocate_script`,
+   `staging_manifest_path`, `artifact_declaration`, `transfer_hint`, and `deliver_command`.
+   (`remote-plan` targets `transport: "ssh"` backends; for `transport: "platform"` backends,
+   delegate allocation, staging, and execution directly to the configured `platform_skill`.)
+   Keep project Git operations local and stage Git-free files to HPC.
+2. **Allocate on the execution host:** Execute the plan's `allocate_script` on the execution host
+   via the platform skill. `allocate_script` verifies the durable `remote_workspace` directory exists
+   and is free of `.git` metadata (reporting any legacy checkout conflict before proceeding), then
+   exclusively creates the bound `run_root` with `code`, `output`, `control`, and `control/logs`
+   subdirectories. If the platform requires another parent, use a permitted task-owned location
+   outside the durable root and outside other runs, with the same exclusive allocation. Record the
+   returned `run_root` path and its dispatch or standalone attempt in the existing work log or
+   receipt. Keep the artifact declaration, delivery helper, and launchers in `control`, and keep
+   `output` empty until execution. Bind explicit paths for inputs, environments, and output
+   scratch using the project's existing entry points.
+3. **Stage code and controls:** Transfer the complete code and configuration needed by the run from
+   the assigned local checkout into the `code` directory under `run_root`, using the platform's
+   verified transfer procedure according to `staging_manifest_path` (for example, following
+   `transfer_hint` with `rsync --files-from`). The manifest selects tracked and non-ignored project
+   files while excluding `.git`, `_ignore/`, `disposable` patterns, `shared_paths`, and `outputs`.
+   Stage any required submodule content and materialize any code links pointing outside the run
+   copy. Use explicit paths for durable inputs and compatible shared environments. Keep shared
+   dependencies stable while the run uses them. For a run spanning backends, stage the required
+   code on each backend from the same stable checkout contents before launching. Record source
+   revision, any task-local changes included, and transfer verification in the existing log.
+4. Use the `control` subdirectory under the planned `run_root` as the submission or wrapper working
+   directory for launchers that generate relative `logs/` paths. Submit Slurm scripts from there and
+   switch to the `code` directory inside the script after Slurm sets up its logs. For
+   `exec_gpu.py --bg`, pass the `control` directory as `--workdir` so its PID file and log land in
+   `control/logs`, and set the payload's working directory inside its command. Use literal run paths
+   in queued scripts and child jobs, including log paths when a child launcher uses another working
+   directory.
+
+   Verify the actual command, launcher, working directory, code and configuration paths,
+   log locations, and output scratch before submission. Check that project modules resolve
+   within the staged `code` directory, including through editable installs, import paths, and shared
+   environment launchers. Keep staged source and launch files unchanged until all jobs and
+   consumers are done. Fixes that require changing code use a fresh allocation.
+5. Record each backend job ID or process identifier as soon as the platform returns it.
+   Add terminal state, payload exit status, and artifact evidence to the same log or receipt.
+   If the platform only reports process liveness, have the launcher record the payload's
+   final exit status in `control`. A stopped PID alone leaves success unverified.
+   After an interrupted submission or lost response, recover the recorded allocation and
+   reconcile job status with the platform before retrying. Unknown status can include a queued
+   job, so retain that allocation and pause further work that depends on its result.
+
+The workspace lifecycle owns these path and release rules. Use the selected platform skill
+for host access, transfer, environment preparation, submission, monitoring, and confirmation
+of job or process state. Default to sequential tasks. Advance to a dependent task after its
+predecessor meets acceptance criteria and delivers every required artifact. Cleanup may
+remain pending after accepted delivery.
 
 ## Artifact declaration
 
-Before execution, generate the repository-level baseline declaration on the local checkout from the
-project's effective preservation and cleanable-cache policy:
+Start from the baseline `artifact_declaration` emitted by `remote-plan` (or export it standalone on
+the local checkout from the project's effective preservation and cleanable-cache policy):
 
 ```sh
-node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace-config/src/cli.ts artifact-policy --repo-dir "$checkout" > "$declaration"
+node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/config-cli.ts artifact-policy --repo-dir "$checkout" > "$declaration"
 ```
 
 This exports `{ "outputs": [...], "required": [], "disposable": [...] }`, where `outputs` comes
-from `preserve_paths` and `disposable` combines the standard regenerable cache/ignore defaults
+from `output_paths` and `disposable` combines the standard regenerable cache/ignore defaults
 (`DEFAULT_CLEANABLE_IGNORED`, such as `__pycache__`, `*.pyc`, `.snakemake`) with
 `cleanable_ignored`. Keep the user-private `_ignore/` outside artifact delivery. A job scratch directory containing it blocks delivery without traversing it.
 
 Keep its `outputs` and `disposable`, add any task-specific output roots or disposable patterns
 (for example, `"tmp"`, `"*.slurm"`), and set `required` from the task's acceptance criteria (for
-example, `["results/table.tsv"]`). `outputs` and `required` must be safe relative paths;
-`disposable` supports both relative paths and `ignored-policy` glob patterns (segment match when
-no `/`, full-path prefix or glob match when `/` is present).
+example, `["results/table.tsv"]`). `required` must list at least one file evidencing this run;
+the exported `"required": []` is a template placeholder, and `deliver-artifacts.py` blocks an empty
+`required`. `outputs` and `required` must be safe relative paths; `disposable` supports both
+relative paths and `ignored-policy` glob patterns (segment match when no `/`, full-path prefix or
+glob match when `/` is present).
 
 Start with an empty output scratch. If the task authorizes reuse, record why the earlier result
 applies to this revision, inputs, and parameters, and declare its previously verified digest in
 `"reuse": {"results/table.tsv": "<sha256>"}`. Take the digest from that accepted evidence.
+Stage the finished declaration as `control/artifacts.json` alongside
+[deliver-artifacts.py](../scripts/deliver-artifacts.py) in `control` on the execution host.
+
+## Verification-only runs
+
+Every `external_compute` job object requires a `delivered` receipt with non-empty
+`checked_artifacts` (which equals `required`).
+
+- Remote tasks that only run tests, audits, or checks (no result files) still allocate a run via
+  `remote-plan` and `allocate_script`, execute from the staged `code` directory, and treat the
+  durable `remote_workspace` (including audited files) as read-only input; do not run them directly
+  in the durable root.
+- Primary pattern: the launcher writes the test/audit log or report into scratch under a declared
+  output root (adding a task-specific output root to `outputs` if `output_paths` has none) and
+  lists it in `required`.
+- `reuse` + `required` only applies when the task verifies files accepted earlier, with digests
+  taken from that accepted evidence; never compute fresh digests of files this task produced or
+  modified in place.
+- Changes a task makes still go through scratch and delivery, never written directly to the durable
+  root.
 
 ## Physical delivery (`deliver-artifacts.py`)
 
-After all writers exit, run on the execution host (passing either a file path or `-` to read the
-declaration JSON from `stdin`):
-
-```sh
-python3 deliver-artifacts.py --scratch "$job_outputs" --project "$remote_project" --declaration "$declaration"
-# or pipe without staging a declaration file:
-python3 deliver-artifacts.py --scratch "$job_outputs" --project "$remote_project" --declaration - < "$declaration"
-```
+After all writers exit, stage any launcher logs selected for delivery into their declared paths
+under scratch. Run the bound `deliver_command` returned by `remote-plan` on the execution host
+where the payload ran, through the platform skill's execution route (passing `--declaration -` if
+reading the declaration from standard input).
 
 The helper inspects the entire scratch directory, skips entries matching `disposable`, checks
 `required` outputs and `reuse` digests, and atomically publishes regular files at their original
@@ -90,7 +166,17 @@ remote files. Run `deliver-artifacts.py` against the local primary checkout with
 `required` outputs. Keep the full remote result, and exclude local and remote environments from
 transfers between hosts.
 
-A delivery result establishes the destination copy. Release **only the named task-owned scratch**
-after the final consumer finishes and a final inventory/verification succeeds against the original
-disposition. Leave scratch in place on conflict, incomplete verification, unknown ownership, or
-remote failure. The persistent project root and its contents are outside scratch cleanup authority.
+## Release run resources
+
+Use the original allocation record and the platform skill's live job facts to establish ownership
+and confirm that every workload referencing the code, controls, or scratch has exited, including
+queued and child jobs. Also confirm that validation and transfer consumers are finished. Before
+release, inventory every candidate path, including staged code, control files, launcher logs and
+PID files, and scratch. Verify the disposition of each against the original run record and any
+delivery receipts. Preserve failed-run logs and partial outputs. Retain the affected paths on
+conflict, incomplete verification, unknown ownership, unknown job status, or remote failure.
+
+Release only verified, named run-owned paths with the platform's path and ownership guards.
+Remove the run root only when each of its contents is eligible. Keep the durable project root and
+shared paths outside release operations. Record released or retained paths and reasons in the
+existing receipt or work log. Retry cleanup against current facts independently of acceptance.

@@ -1,20 +1,23 @@
 ---
 name: pc-workspace
-description: Prepare, validate, reuse, or clean up Git workspaces when a task needs an assigned checkout or isolated worktree.
+description: Prepare, validate, reuse, or clean up local Git workspaces and isolated remote run directories. Suspend and resume interrupted issue work.
 allowed-tools: Bash, Read, Write, Glob, Grep
 ---
 
 # /pc-workspace
 
 Manage Git working directories for implementation, review, integrated verification, and manual use.
-`pc-workspace` follows the **Kernel-Wrapper Pattern**: deterministic workspace operations are implemented in `packages/workspace` (`packages/workspace/src/cli.ts`, requiring Node.js >= 22), while this document serves as the cognitive wrapper for manual/standalone CLI invocations, constrained-environment fallbacks, and recovery.
+`pc-workspace` follows the **Kernel-Wrapper Pattern**: deterministic workspace operations are implemented in `packages/workspace` (`packages/workspace/src/cli.ts` for workspace lifecycle and `packages/workspace/src/config-cli.ts` for configuration, compute resolution, and remote planning, requiring Node.js >= 22), while this document serves as the cognitive wrapper for manual/standalone CLI invocations, constrained-environment fallbacks, and recovery.
 
 **Orchestrated vs Manual Boundary:**
 - **Orchestrated workflow runs (`pc-orchestrator` v2.0.0):** The lifecycle kernel automatically resolves each cognitive stage's `EnvironmentIntent` inside `dispatch` (calling `packages/workspace` preparation/validation directly before launch) and executes checkpointed `cleanup` inside `resolve --decision finish`. Separate `workspace_prepare` and `workspace_cleanup` LLM stages are not dispatched, and specialists launched from a kernel-prepared Task Input Envelope skip redundant `verify` calls.
-- **Manual / standalone / fallback use:** Invoke `pc-workspace` (`prepare`, `verify`, `cleanup`) directly when working outside an orchestrated workflow, debugging/recovering retained resources, or running in a constrained environment.
+- **Manual / standalone / fallback use:** Invoke `packages/workspace/src/cli.ts` (`prepare`, `verify`, `handoff`, `cleanup`) and `packages/workspace/src/config-cli.ts` (`init`, `show`, `validate`, `audit`, `artifact-policy`, `compute resolve`, `compute local-check`, `compute set`, `remote-plan`) directly when working outside an orchestrated workflow, debugging/recovering retained resources, running configuration/hygiene audits, resolving compute routes, planning remote runs, or running in a constrained environment.
 
 Prepared means that Git repository identity, absolute path, branch, revision, and required cleanliness are verified. Project dependency installation, compute connections, and data checks belong to the consuming task.
 To check an existing assignment, use [read-only verification](references/environment.md).
+For interrupted implementation, use the [issue work handoff](references/environment.md#issue-work-handoff) on the assigned feature worktree. It returns workspace status separately from the task receipt.
+For remote execution, follow [remote run workspaces and artifact delivery](references/remote-delivery.md)
+from allocation through release. Use the configured platform skill for remote operations and job facts.
 
 ---
 
@@ -32,13 +35,13 @@ node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-r
 ### Automated Kernel Actions
 Cleanup envelopes (`cleanup --input-envelope`) route to §5 before preparation.
 
-When invoked with `--input-envelope`, the CLI automatically:
+When invoked with `prepare --input-envelope`, the CLI automatically:
 1. Loads and parses the input envelope (`schema_version: "1.0"`).
 2. Extracts source checkout (`environment.working_directory`, falling back to `environment.primary_checkout` when resolving detached/branch worktrees), base branch (`environment.base_branch`), issue identity (`task.current_issue_id` or `task.root_issue_id`), branch (`environment.branch`), integrated revision (`environment.commit`), explicit worktree target (`inputs.parameters.worktree` if specified), and receipt path (`contract.receipt_path`).
 3. Validates source repository cleanliness, resolves default base branch from GitHub facts, and checks branch ref formats.
-4. Prepares or reuses the target worktree and symlinks any configured git-ignored `shared_paths` from the primary checkout:
-   - When `environment.branch` is `null` (or omitted) and `environment.commit` is present, prepares a detached worktree pinned to `environment.commit` and preserves `task.current_issue_id` / `task.root_issue_id` as receipt audit metadata rather than treating them as a feature-branch target.
-   - Otherwise prepares or reuses `<resolved-container>/issue-<number>` (or explicit `inputs.parameters.worktree`), treating co-present `environment.branch` + `environment.commit` as `expected_head`.
+4. Prepares or reuses the target worktree, enforces primary-only runtime environment hygiene (rejecting local `.venv`/`.conda`/`.pixi`/`renv` in worktrees and cross-worktree editable `.pth` leakage in primary environments), and materializes configured git-ignored `shared_paths` and `output_paths`:
+   - When `environment.branch` is `null` (or omitted) and `environment.commit` is present, prepares a detached verification worktree pinned to `environment.commit`, preserving `task.current_issue_id` / `task.root_issue_id` as receipt audit metadata rather than treating them as a feature-branch target. Detached worktrees symlink runtime-environment `shared_paths`, materialize `output_paths` and non-env `shared_paths` as instance-scoped read-only projections (without locking `primary_checkout`), and reserve `./scratch/` for disposable temporary outputs and logs.
+   - Otherwise prepares or reuses `<resolved-container>/issue-<number>` (or explicit `inputs.parameters.worktree`), treating co-present `environment.branch` + `environment.commit` as `expected_head`. Feature worktrees create live symlinks for `output_paths` (auto-creating missing primary-checkout directories) and symlink pre-existing `shared_paths` from the primary checkout.
 5. Writes the standard Markdown receipt file to `contract.receipt_path` adhering to the unified receipt contract.
 6. Emits the compact JSON report to stdout.
 
@@ -104,6 +107,18 @@ $PC_WORKSPACE prepare --repo-dir "<checkout>" --issue <number> --expected-head "
 # Integrated verification (detached HEAD pinned to full commit SHA)
 git -C "<checkout>" fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"
 $PC_WORKSPACE prepare --repo-dir "<checkout>" --base "<base>" --worktree "<absolute-path>" --commit "<full-sha>" [--receipt-path "<path>"]
+
+# Configuration, audit, compute, remote-plan, and artifact policy subcommands
+PC_CONFIG="node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/config-cli.ts"
+$PC_CONFIG init --repo-dir "<checkout>" [--defaults | --config-json '<json>' --force --prune-unknown]
+$PC_CONFIG show --repo-dir "<checkout>"
+$PC_CONFIG validate --repo-dir "<checkout>"
+$PC_CONFIG audit --repo-dir "<checkout>"
+$PC_CONFIG artifact-policy --repo-dir "<checkout>"
+$PC_CONFIG compute resolve [--route cpu|gpu] --repo-dir "<checkout>"
+$PC_CONFIG compute local-check --command "<cmd>" --repo-dir "<checkout>"
+$PC_CONFIG compute set --file "<json>" --repo-dir "<checkout>"
+$PC_CONFIG remote-plan --route <cpu|gpu> --checkout "<checkout>" [--repo-dir "<checkout>"]
 ```
 
 When `--receipt-path` is provided, a Markdown receipt is generated and a standard compact report is emitted.
@@ -154,7 +169,7 @@ node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-r
 
 Return the CLI's stdout compact JSON verbatim once it emits a report referencing `receipt_path`; preserve the CLI-written Markdown receipt and JSON `summary` verbatim without translating, enriching, or running extra Git/filesystem verification commands.
 
-Reconcile creation, delivery, and verification receipts with live registrations and durable artifact locations. Supply the evidenced issue-tree inventory in `inputs.parameters.candidates`. Set `consumers_finished: true` only after all consumers of that resource have finished. Put resources specifically linked to the issue tree with missing or conflicting ownership in `inputs.parameters.unresolved`, with the source and reason. Preserve default/base branches and active resources. Keep receipts and preserved artifacts outside disposable candidates.
+Reconcile creation, delivery, and verification receipts with live registrations and durable artifact locations. Supply the evidenced issue-tree inventory in `inputs.parameters.candidates`. Set `consumers_finished: true` only after all consumers of that resource have finished. Put resources specifically linked to the issue tree with missing or conflicting ownership in `inputs.parameters.unresolved`, with the source and reason. Preserve default/base branches and active resources. Keep receipts and primary `output_paths`/`shared_paths` targets outside disposable candidates.
 
 For task branches, use the final delivered HEAD and PR identity for merged work. For accepted zero-diff work, supply the recorded full `no_change_base` SHA and `ownership_evidence` linking the issue to its accepted work receipt. Omit `pr` for this path. Omit `worktree` for a branch without a worktree. For a historical task branch, supply `ownership_evidence: { root_issue_id, issue, source }` with an in-scope issue and the matching PR or durable delivery receipt as its source.
 
@@ -191,17 +206,8 @@ For every detached verification worktree, including one created in the current r
 }
 ```
 
-After verifying ownership, completed consumers and Git delivery, the kernel preserves local
-`processed/`, `results/`, `logs/`, `research-state/`, and any additional literal `preserve_paths`
-under the primary checkout at the original relative paths. Existing identical files permit retry.
-A content or type conflict retains the worktree and both copies for the user. Managed shared links
-already refer to primary resources. A real `.venv` needs whole-environment disposition and a usable
-primary environment before release. Only explicitly disposable entries and recognized caches are
-eligible for deletion. When a real environment is awaiting verification, use the authorized
-compute policy to verify the reported primary environment works independently of its source worktree. For a retry set the candidate's
-`venv_confirmation` to its verified `destination`, the exact reported `fingerprint`, and the
-verification receipt reference in `source`. Review retained reasons before retrying. For HPC task directories follow
-[remote artifact delivery](references/remote-delivery.md).
+After verifying ownership, completed consumers, and Git delivery, `cleanup` operates **zero-copy and fail-closed**: it never copies files out of a worktree into the primary checkout. In feature worktrees, configured `output_paths` (`processed`, `results`, `logs`, `research-state`, etc.) and `shared_paths` are already live symlinks targeting primary-checkout assets and are safely unlinked without touching their primary targets. In detached verification worktrees, runtime-environment `shared_paths` symlinks are unlinked and disposable `./scratch/` entries plus instance-scoped read-only projection directories and manifests are removed after verifying projection integrity. Recognized `cleanable_ignored` caches are deleted. Before removal, `cleanup` also enforces primary-only runtime environment hygiene (rejecting local `.venv`/`.conda`/`.pixi`/`renv` directories in worktrees and cross-worktree editable `.pth` / `__editable__*.py` leakage into primary environments). Any tracked modification, unexpected untracked or non-cleanable ignored file, `_ignore/` presence, tampered read-only projection, or environment hygiene violation retains the worktree and reports the exact blocker reason for user resolution. For remote run directories follow
+[release run resources](references/remote-delivery.md#release-run-resources).
 
 For an accepted zero-diff task, cleanup verifies an empty PR diff against the recorded base and confirms that base is reachable from the fetched delivery branch. If the cited receipt also establishes that this task pushed the branch, include its `owner/repo` in `ownership_evidence.pushed_repository`. Cleanup retains an existing remote branch until its repository and exact SHA match the evidenced push.
 

@@ -49,6 +49,7 @@ it.each([
     let workflowPath: string | undefined;
     if (initialStage === "stage_3_verify") {
       const workflow = loadAndValidateWorkflow();
+      delete workflow.transition_policy;
       delete workflow.delivery_complete_stage;
       workflow.version = "1.0.0";
       workflow.stages.push(

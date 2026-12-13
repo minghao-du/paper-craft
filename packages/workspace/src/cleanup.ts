@@ -1,12 +1,14 @@
 /**
  * Workspace cleanup core implementation.
  *
- * Implements Section 6.2 and Phase 11 C of WORKSPACE_TYPESCRIPT_REFACTOR_PLAN.md.
+ * Implements Section 6.2 and zero-copy fail-closed cleanup.
  */
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { parseRepoFromUrl, resolveCleanableIgnored } from './config.js';
+import { assertEnvironmentHygiene } from './env-hygiene.js';
 import {
   checkRefFormat,
   fetchRef,
@@ -27,30 +29,32 @@ import {
   updateRefDelete,
   type WorktreeEntry,
 } from './git.js';
-import { parseRepoFromUrl } from '../../workspace-config/src/index.js';
-import { loadIgnoredCleanupPolicy } from './ignored-policy.js';
 import {
   boundedCleanupReason,
-  findRetainedCleanupStage,
-  planPreservation,
-  publishPreservation,
-  recheckPreservation,
-  RetainedVenv,
-  stageCleanup,
-  verifyPreservationDestination,
-} from './preservation.js';
+  expandCollapsedStatusEntries,
+  isManagedSharedSymlink,
+  listWorktreeStatus,
+  loadIgnoredCleanupPolicy,
+  matchesAnyPattern,
+  syncWorktreePaths,
+  type IgnoredCleanupPolicy,
+} from './ignored-policy.js';
 import { reconcilePrimaryCheckout } from './primary.js';
+import {
+  clearReadOnlyView,
+  getReadOnlyViewManifestPath,
+  type ReadOnlyViewManifest,
+  unlockDirectoryTree,
+  verifyReadOnlyViewManifest,
+} from './readonly-view.js';
 import {
   type CandidateCleanupResult,
   type CleanupCandidate,
-  type CleanupPreservation,
   type CleanupRequest,
   type CleanupResult,
   type DetachedCleanupCandidate,
   type OwnershipEvidence,
-  type ResourceDisposition,
   type TaskBranchCleanupCandidate,
-  type VenvConfirmation,
   type VerifiedMergeEvidence,
   WorkspaceError,
 } from './types.js';
@@ -251,19 +255,6 @@ function branchDeliveryProof(
   return { integratedCommit: mergeCommitSha, headRepository: expectedRepo };
 }
 
-export function validateVenvConfirmation(value: unknown, idx: number): VenvConfirmation | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-    const { destination, fingerprint, source } = value as Record<string, unknown>;
-    if (typeof destination === 'string' && path.isAbsolute(destination)
-      && typeof fingerprint === 'string' && /^[a-f0-9]{64}$/.test(fingerprint)
-      && typeof source === 'string' && source.trim()) {
-      return { destination, fingerprint, source };
-    }
-  }
-  throw new WorkspaceError('INVALID_INPUT', `Candidate at index ${idx} venv confirmation requires an absolute destination, SHA-256 fingerprint and verification evidence source.`);
-}
-
 /**
  * Validate explicit kind and strict boolean/structural types for a cleanup candidate.
  */
@@ -322,7 +313,6 @@ export function validateCleanupCandidate(
   checkOptionalString(c.base_remote, 'base_remote');
   checkOptionalString(c.pushRemote, 'pushRemote');
   checkOptionalString(c.push_remote, 'push_remote');
-  validateVenvConfirmation(c.venvConfirmation, idx);
 
   // Ownership evidence validation (non-object is malformed; missing/empty object is retained later)
   const ev = c.ownershipEvidence ?? c.ownership_evidence;
@@ -631,12 +621,185 @@ function verifyOwnershipAndCompletion(
   return { valid: true };
 }
 
-function rollbackCleanup(staged: ReturnType<typeof stageCleanup> | undefined, error: unknown): string {
+interface InspectedWorktreeTarget {
+  ok: true;
+  manifest: ReadOnlyViewManifest | null;
+  managedSymlinks: string[];
+  scratchPaths: string[];
+  disposableCaches: string[];
+}
+
+interface BlockedWorktreeTarget {
+  ok: false;
+  reasonCode: 'WORKTREE_CHANGED';
+  reason: string;
+}
+
+function formatBlockerDiagnostic(blockers: readonly string[], incomplete: boolean): string {
+  const examples = blockers.slice(0, 6).map((entry) => boundedCleanupReason(entry, 230));
+  const remaining = blockers.length - examples.length;
+  if (remaining > 0) examples.push(`${remaining} more`);
+  const prefix = incomplete
+    ? 'Git status inventory is incomplete. Run git status in the worktree and resolve the inventory error before retrying.'
+    : 'Candidate contains material that blocks cleanup.';
+  return boundedCleanupReason(examples.length ? `${prefix} ${examples.join(', ')}.` : prefix);
+}
+
+function isUserPrivatePath(relPath: string): boolean {
+  return relPath.split('/').some((seg) => seg.toLowerCase() === '_ignore');
+}
+
+function inspectWorktreeForCleanup(
+  target: string,
+  primary: string,
+  commonDir: string,
+  policy: IgnoredCleanupPolicy,
+): InspectedWorktreeTarget | BlockedWorktreeTarget {
+  if (fs.lstatSync(path.join(target, '_ignore'), { throwIfNoEntry: false })) {
+    return {
+      ok: false,
+      reasonCode: 'WORKTREE_CHANGED',
+      reason: 'Worktree contains the user-private _ignore path',
+    };
+  }
+
   try {
-    staged?.restore();
-    return (error as Error).message;
-  } catch (rollbackError) {
-    return `${(rollbackError as Error).message}. ${(error as Error).message}`;
+    assertEnvironmentHygiene(target, primary, policy.worktreeContainerResolved, policy.sharedPaths);
+  } catch (err) {
+    return {
+      ok: false,
+      reasonCode: 'WORKTREE_CHANGED',
+      reason: boundedCleanupReason(err instanceof Error ? err.message : String(err)),
+    };
+  }
+
+  let manifest: ReadOnlyViewManifest | null;
+  try {
+    manifest = verifyReadOnlyViewManifest(commonDir, target);
+  } catch (err) {
+    return {
+      ok: false,
+      reasonCode: 'WORKTREE_CHANGED',
+      reason: boundedCleanupReason(err instanceof Error ? err.message : String(err)),
+    };
+  }
+
+  const status = listWorktreeStatus(target);
+  if (status.incomplete) {
+    return {
+      ok: false,
+      reasonCode: 'WORKTREE_CHANGED',
+      reason: formatBlockerDiagnostic([], true),
+    };
+  }
+
+  const managedLinkTargets = [...policy.sharedPaths, ...policy.outputPaths];
+  const managedPrefixes = [
+    ...managedLinkTargets,
+    ...(manifest ? manifest.projectedRoots : []),
+    ...(manifest ? ['scratch'] : []),
+  ];
+  const cleanableRules = resolveCleanableIgnored(policy.cleanableIgnored);
+
+  const untracked = expandCollapsedStatusEntries(target, status.untracked, managedPrefixes);
+  const ignored = expandCollapsedStatusEntries(target, status.ignored, managedPrefixes);
+
+  if ([...untracked, ...ignored].some(isUserPrivatePath)) {
+    return {
+      ok: false,
+      reasonCode: 'WORKTREE_CHANGED',
+      reason: 'Worktree contains the user-private _ignore path',
+    };
+  }
+
+  const managedSymlinks = new Set<string>();
+  const scratchPaths = new Set<string>();
+  const disposableCaches = new Set<string>();
+  const blockers: string[] = [...status.trackedChanges];
+
+  for (const name of [...untracked, ...ignored]) {
+    if (isManagedSharedSymlink(target, primary, name, managedLinkTargets)) {
+      managedSymlinks.add(name);
+      continue;
+    }
+    if (manifest) {
+      if (manifest.projectedRoots.some((root) => name === root || name.startsWith(`${root}/`))) {
+        continue;
+      }
+      if (name === 'scratch' || name.startsWith('scratch/')) {
+        scratchPaths.add(name);
+        continue;
+      }
+    }
+    if (matchesAnyPattern(name, cleanableRules) !== null) {
+      disposableCaches.add(name);
+      continue;
+    }
+    blockers.push(name);
+  }
+
+  if (blockers.length > 0) {
+    return {
+      ok: false,
+      reasonCode: 'WORKTREE_CHANGED',
+      reason: formatBlockerDiagnostic(blockers, false),
+    };
+  }
+
+  return {
+    ok: true,
+    manifest,
+    managedSymlinks: [...managedSymlinks],
+    scratchPaths: [...scratchPaths],
+    disposableCaches: [...disposableCaches],
+  };
+}
+
+function safeRemoveRelativeEntry(worktreeDir: string, relPath: string): void {
+  const segments = relPath.split('/').filter(Boolean);
+  let current = worktreeDir;
+  for (const seg of segments.slice(0, -1)) {
+    current = path.join(current, seg);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) return;
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(`Unsafe parent path during disposable cleanup: ${relPath}`);
+    }
+  }
+  const abs = path.join(worktreeDir, ...segments);
+  const stat = fs.lstatSync(abs, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    fs.unlinkSync(abs);
+    return;
+  }
+  unlockDirectoryTree(abs);
+  fs.rmSync(abs, { recursive: true, force: true });
+}
+
+function clearWorktreeDisposableState(
+  target: string,
+  commonDir: string,
+  inspection: InspectedWorktreeTarget,
+): void {
+  for (const rel of inspection.managedSymlinks) {
+    const absLink = path.join(target, ...rel.split('/'));
+    const stat = fs.lstatSync(absLink, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+      fs.unlinkSync(absLink);
+    }
+  }
+  for (const rel of inspection.disposableCaches) {
+    safeRemoveRelativeEntry(target, rel);
+  }
+  for (const rel of inspection.scratchPaths) {
+    safeRemoveRelativeEntry(target, rel);
+  }
+  if (inspection.manifest) {
+    clearReadOnlyView(commonDir, target);
+  } else {
+    const manifestPath = getReadOnlyViewManifestPath(commonDir, target);
+    fs.rmSync(manifestPath, { force: true });
   }
 }
 
@@ -653,7 +816,7 @@ export function cleanup(
     fs.mkdirSync(lock);
   } catch (error) {
     const reason = (error as NodeJS.ErrnoException).code === 'EEXIST'
-      ? `Repository cleanup lock exists at ${lock}. Wait for the active cleanup or remove the empty lock directory once you confirm it is stale. Check for sibling .pc-cleanup-* directories holding worktree data first.`
+      ? `Repository cleanup lock exists at ${lock}. Wait for the active cleanup or remove the empty lock directory once you confirm it is stale.`
       : (error as Error).message;
     throw new WorkspaceError('WORKTREE_CONFLICT', boundedCleanupReason(reason));
   }
@@ -776,29 +939,7 @@ function executeCleanup(
       }
     }
 
-    if (target) {
-      let reason: string | undefined;
-      try {
-        const staged = findRetainedCleanupStage(target);
-        if (staged) reason = `Recover retained staged data at ${staged} before retrying cleanup.`;
-      } catch (error) {
-        reason = (error as Error).message;
-      }
-      if (reason) {
-        const blocked: ResourceDisposition = {
-          status: 'retained', reasonCode: 'STAGED_SOURCE_RETAINED', reason: boundedCleanupReason(reason),
-        };
-        candidateResult.worktree = blocked;
-        if (branch) {
-          candidateResult.remoteBranch = blocked;
-          candidateResult.localBranch = blocked;
-        }
-        results.push(candidateResult);
-        continue;
-      }
-    }
-
-    // 4. Query registered worktrees
+    // 4. Query registered worktrees and preflight inspect target
     const initialRegistrations = listWorktrees(source);
     let worktreeEntry: WorktreeEntry | undefined;
 
@@ -926,25 +1067,23 @@ function executeCleanup(
           continue;
         }
 
-        const preflightClean = planPreservation(target, primary, ignoredPolicy);
-        if (!preflightClean.plan) {
-          const reason =
-            preflightClean.reason ?? 'Candidate contains tracked, untracked, or ignored material.';
+        const preflight = inspectWorktreeForCleanup(target, primary, commonDir, ignoredPolicy);
+        if (!preflight.ok) {
           candidateResult.worktree = {
             status: 'retained',
-            reasonCode: 'DIRTY_WORKTREE',
-            reason,
+            reasonCode: preflight.reasonCode,
+            reason: preflight.reason,
           };
           if (branch) {
             candidateResult.remoteBranch = {
               status: 'retained',
-              reasonCode: 'DIRTY_WORKTREE',
-              reason,
+              reasonCode: preflight.reasonCode,
+              reason: preflight.reason,
             };
             candidateResult.localBranch = {
               status: 'retained',
-              reasonCode: 'DIRTY_WORKTREE',
-              reason,
+              reasonCode: preflight.reasonCode,
+              reason: preflight.reason,
             };
           }
           results.push(candidateResult);
@@ -1194,7 +1333,6 @@ function executeCleanup(
     // 6. Worktree removal
     if (target) {
       if (worktreeEntry) {
-        // Re-confirm HEAD and clean status immediately before removal
         let headMatches: boolean;
         try {
           headMatches = getHeadCommit(target) === commit;
@@ -1202,28 +1340,27 @@ function executeCleanup(
           headMatches = false;
         }
 
-        let staged: ReturnType<typeof stageCleanup> | undefined;
-        let preservation: CleanupPreservation | undefined;
-        let verified: ReturnType<typeof recheckPreservation>;
-        try {
-          if (!headMatches) throw new Error('Worktree HEAD changed');
-          const removalCheck = planPreservation(target, primary, ignoredPolicy);
-          if (!removalCheck.plan) throw new Error(removalCheck.reason);
-          publishPreservation(removalCheck.plan);
-          const { entries, venv } = removalCheck.plan;
-          const preservedCount = entries.length + (venv.length ? 1 : 0);
-          if (preservedCount) preservation = { destination: primary, count: preservedCount };
-          verified = recheckPreservation(removalCheck.plan, ignoredPolicy, candidate.venvConfirmation);
-          if (getHeadCommit(target) !== commit) throw new Error('Worktree HEAD changed');
-          staged = stageCleanup(verified);
-          if (!isClean(target, { includeIgnored: true })) throw new Error('Worktree status changed');
-          verifyPreservationDestination(verified);
-        } catch (error) {
-          const reason = boundedCleanupReason(`Worktree cleanup blocked: ${rollbackCleanup(staged, error)}`);
-          const reasonCode = error instanceof RetainedVenv ? error.reasonCode : 'WORKTREE_CHANGED';
-          if (error instanceof RetainedVenv && preservation) candidateResult.preservation = preservation;
-          candidateResult.worktree = { status: 'retained', reasonCode, reason };
-          if (deleteRemoteBranch) candidateResult.remoteBranch = { status: 'retained', reasonCode, reason };
+        const finalCheck = headMatches
+          ? inspectWorktreeForCleanup(target, primary, commonDir, ignoredPolicy)
+          : {
+              ok: false as const,
+              reasonCode: 'WORKTREE_CHANGED' as const,
+              reason: 'Worktree cleanup blocked: Worktree HEAD changed',
+            };
+
+        if (!finalCheck.ok) {
+          candidateResult.worktree = {
+            status: 'retained',
+            reasonCode: finalCheck.reasonCode,
+            reason: finalCheck.reason,
+          };
+          if (deleteRemoteBranch) {
+            candidateResult.remoteBranch = {
+              status: 'retained',
+              reasonCode: finalCheck.reasonCode,
+              reason: finalCheck.reason,
+            };
+          }
           if (branch) {
             candidateResult.localBranch = {
               status: 'retained',
@@ -1235,44 +1372,61 @@ function executeCleanup(
           continue;
         }
 
-        try {
-          if (deleteRemoteBranch) {
+        // Execute remote branch deletion BEFORE mutating local worktree
+        if (deleteRemoteBranch) {
+          try {
             deleteRemoteBranch();
             deleteRemoteBranch = undefined;
-            verifyPreservationDestination(verified);
+          } catch {
+            const remoteReason = candidateResult.remoteBranch?.reason ?? 'Failed to remove remote branch.';
+            candidateResult.worktree = {
+              status: 'retained',
+              reasonCode: 'PR_VERIFICATION_FAILED',
+              reason: remoteReason,
+            };
+            if (branch) {
+              candidateResult.localBranch = {
+                status: 'retained',
+                reasonCode: 'PR_VERIFICATION_FAILED',
+                reason: remoteReason,
+              };
+            }
+            results.push(candidateResult);
+            continue;
+          }
+        }
+
+        try {
+          clearWorktreeDisposableState(target, commonDir, finalCheck);
+          if (!isClean(target, { includeIgnored: true })) {
+            throw new Error('Worktree still contains untracked or ignored material after disposable cleanup.');
           }
           removeWorktree(source, target);
+          candidateResult.worktree = { status: 'removed' };
         } catch (err: unknown) {
+          try {
+            syncWorktreePaths({
+              primaryCheckout: primary,
+              targetPath: target,
+              commonDir,
+              commit,
+              sharedPaths: ignoredPolicy.sharedPaths,
+              outputPaths: ignoredPolicy.outputPaths,
+              readOnlyProjection: Boolean(finalCheck.manifest),
+            });
+          } catch {
+            // Best-effort symlink/view recovery
+          }
           candidateResult.worktree = {
             status: 'retained',
             reasonCode: 'COMMAND_FAILED',
-            reason: boundedCleanupReason(rollbackCleanup(staged, err)),
+            reason: boundedCleanupReason(err instanceof Error ? err.message : String(err)),
           };
           if (branch) {
             candidateResult.localBranch = {
               status: 'retained',
               reasonCode: 'WORKTREE_STILL_EXISTS',
               reason: 'Worktree removal was blocked.',
-            };
-          }
-          results.push(candidateResult);
-          continue;
-        }
-        try {
-          staged.discard();
-          candidateResult.worktree = { status: 'removed' };
-          if (preservation) candidateResult.preservation = preservation;
-        } catch (error) {
-          candidateResult.worktree = {
-            status: 'retained',
-            reasonCode: 'STAGED_SOURCE_RETAINED',
-            reason: boundedCleanupReason(`Worktree removed. Recover its retained staged data at ${staged.path}. ${(error as Error).message}`),
-          };
-          if (branch) {
-            candidateResult.localBranch = {
-              status: 'retained',
-              reasonCode: 'STAGED_SOURCE_RETAINED',
-              reason: 'Worktree recovery is still pending.',
             };
           }
           results.push(candidateResult);

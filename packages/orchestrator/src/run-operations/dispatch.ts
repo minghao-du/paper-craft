@@ -2,12 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  inspectWork,
+  issueWorkScope,
   prepare,
   reconcilePrimaryCheckout,
   type WorkspaceOverrides,
 } from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
-import { evaluateDispatch } from "../workflow-policy/index.js";
+import { evaluateDispatch, requiredPredecessors } from "../workflow-policy/index.js";
 import type {
   EnvironmentIntent,
   PreparedWorkspaceRecord,
@@ -18,6 +20,7 @@ import {
   assertNotPaused,
   assertMatchesPendingStageDecision,
   isFinished,
+  nextAction,
 } from "./control.js";
 import {
   parseDispatchRequest,
@@ -257,6 +260,13 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
         );
   const replay = activeReplay ? active : completed;
 
+  // Replay uses the original selection even after the workflow has advanced.
+  if (requestInput.stage === undefined && state.workflow_snapshot.transition_policy) {
+    const action = nextAction(state);
+    const selected = replay?.request?.stage ?? (action.action === "dispatch" ? action.stage : undefined);
+    if (selected) requestInput.stage = selected;
+  }
+
   let request: NormalizedDispatchRequest;
 
   if (replay) {
@@ -340,35 +350,6 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
   const context = state.context ?? {};
   const config = state.config_snapshot ?? {};
 
-  for (const item of request.predecessor_receipts) {
-    if (typeof item !== "string" || !item.trim()) {
-      throw new Error("Predecessor receipt path must be a non-empty string.");
-    }
-    const receipt = path.resolve(item);
-    if (!fs.existsSync(receipt)) {
-      throw new Error(`Predecessor receipt does not exist on disk: ${receipt}`);
-    }
-    if (fs.statSync(receipt).size === 0) {
-      throw new Error(`Predecessor receipt at ${receipt} is empty.`);
-    }
-    const relative = path.relative(root, receipt);
-    const internal =
-      relative === "" ||
-      (!relative.startsWith(`..${path.sep}`) &&
-        relative !== ".." &&
-        !path.isAbsolute(relative));
-    if (
-      internal &&
-      !(state.completed_stages ?? []).some(
-        (entry) => path.resolve(entry.receipt_path ?? "") === receipt,
-      )
-    ) {
-      throw new Error(
-        `Predecessor receipt '${receipt}' does not match any completed stage in this workflow run.`,
-      );
-    }
-  }
-
   const evaluation = evaluateDispatch({
     workflow: state.workflow_snapshot,
     deliveryState: toDeliveryState(state),
@@ -415,6 +396,49 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
   const task = evaluation.task;
 
   assertMatchesPendingStageDecision(state, task.stage, task.auxiliary);
+
+  const supplied = request.predecessor_receipts.map((item) => {
+    if (!item.trim()) {
+      throw new Error("Predecessor receipt path must be a non-empty string.");
+    }
+    return state.workflow_snapshot.transition_policy ? path.resolve(item) : item;
+  });
+  const predecessors = requiredPredecessors({
+    workflow: state.workflow_snapshot,
+    delivery: evaluation.nextDeliveryState,
+    history: state.completed_stages,
+    planId: state.decisions.find((decision) => decision.plan_dispatch_id)?.plan_dispatch_id,
+    sourceId: state.pending_stage_selection?.source_dispatch_id,
+    task,
+    commit: request.commit,
+    supplied,
+  });
+
+  for (const item of predecessors) {
+    const receipt = path.resolve(item);
+    if (!fs.existsSync(receipt)) {
+      throw new Error(`Predecessor receipt does not exist on disk: ${receipt}`);
+    }
+    if (fs.statSync(receipt).size === 0) {
+      throw new Error(`Predecessor receipt at ${receipt} is empty.`);
+    }
+    const relative = path.relative(root, receipt);
+    const internal =
+      relative === "" ||
+      (!relative.startsWith(`..${path.sep}`) &&
+        relative !== ".." &&
+        !path.isAbsolute(relative));
+    if (
+      internal &&
+      !(state.completed_stages ?? []).some(
+        (entry) => path.resolve(entry.receipt_path ?? "") === receipt,
+      )
+    ) {
+      throw new Error(
+        `Predecessor receipt '${receipt}' does not match any completed stage in this workflow run.`,
+      );
+    }
+  }
 
   const step = state.next_step_index ?? 1;
   const prefix = String(step).padStart(2, "0");
@@ -484,6 +508,21 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     resolvedCommit = env.resolvedCommit;
   }
 
+  // Only the assigned workspace can advertise pending work. Caller parameters
+  // are also used for request replay and must stay untouched.
+  const parameters = { ...task.parameters };
+  if (task.logicalTask === "issue_work") {
+    delete parameters.workspace_handoff;
+    if (preparedRecord?.kind === "reuse_unmerged_feature" && resolvedBranch && resolvedCommit) {
+      const pending = inspectWork({
+        workingDirectory, branch: resolvedBranch, commit: resolvedCommit,
+        scope: issueWorkScope(receiptPath, task.issueId),
+      });
+      if (pending.status === "preserved") throw new Error(pending.reason);
+      if (pending.status === "saved") parameters.workspace_handoff = pending;
+    }
+  }
+
   const envelope = createEnvelope({
     schema_version: "1.0",
     task: {
@@ -496,7 +535,9 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     provider: task.provider,
     environment: {
       working_directory: workingDirectory,
-      ...(primaryCheckout ? { primary_checkout: primaryCheckout } : {}),
+      ...(primaryCheckout && task.environmentIntent.kind !== "detached_commit"
+        ? { primary_checkout: primaryCheckout }
+        : {}),
       repository,
       base_branch: baseBranch,
       branch: resolvedBranch,
@@ -506,8 +547,8 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
       objective: request.objective,
       scope: task.scope,
       acceptance_criteria: request.acceptance_criteria,
-      predecessor_receipts: request.predecessor_receipts,
-      parameters: task.parameters,
+      predecessor_receipts: predecessors,
+      parameters,
     },
     contract: {
       receipt_path: receiptPath,

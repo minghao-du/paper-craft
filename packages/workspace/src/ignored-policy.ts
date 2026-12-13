@@ -4,20 +4,40 @@ import path from 'node:path';
 import {
   DEFAULT_CLEANABLE_IGNORED,
   loadWorkspaceConfig,
-  normalizeRelativePathList,
-  resolvePreservePaths,
+  resolveWorkspaceConfig,
   validateSharedPathGitHygiene,
-} from '../../workspace-config/src/index.js';
+} from './config.js';
 import { isParentDir, resolvePath } from './git.js';
+import {
+  clearReadOnlyView,
+  isRuntimeEnvironmentPath,
+  materializeReadOnlyProjection,
+  type ProjectionSourceItem,
+} from './readonly-view.js';
 import { type SharedPathStatus, WorkspaceError } from './types.js';
 
 export { DEFAULT_CLEANABLE_IGNORED };
 
+const MAX_DIAGNOSTIC_BYTES = 2_000;
+
+export function boundedCleanupReason(reason: string, maxBytes = MAX_DIAGNOSTIC_BYTES): string {
+  const escaped = Array.from(reason, (character) => {
+    const code = character.charCodeAt(0);
+    return code < 32 || code === 127
+      ? JSON.stringify(character).slice(1, -1)
+      : character;
+  }).join('');
+  const raw = Buffer.from(escaped);
+  return raw.length <= maxBytes
+    ? escaped
+    : `${raw.subarray(0, maxBytes - 5).toString('utf8')}…`;
+}
+
 export interface IgnoredCleanupPolicy {
   sharedPaths: string[];
+  outputPaths: string[];
   cleanableIgnored: string[];
-  protectedIgnored: string[];
-  preservePaths: string[];
+  worktreeContainerResolved?: string;
 }
 
 export interface WorktreeStatusEntries {
@@ -106,8 +126,8 @@ function resolveSymlinkTarget(absLink: string): string | null {
 }
 
 /**
- * Check if `relPath` in `worktreeDir` is a managed `shared_paths` symlink
- * pointing to its exact counterpart inside `primaryCheckout`.
+ * Check if `relPath` in `worktreeDir` is a managed `shared_paths` / `output_paths` symlink
+ * pointing to its exact counterpart inside `primaryCheckout` (including dangling symlinks).
  */
 export function isManagedSharedSymlink(
   worktreeDir: string,
@@ -127,37 +147,28 @@ export function isManagedSharedSymlink(
 }
 
 /**
- * Load optional `shared_paths`, `cleanable_ignored`, and `protected_ignored`
- * policy from `.paper-craft/workspace-config.json` when present.
+ * Load workspace path policy solely through `loadWorkspaceConfig` / `resolveWorkspaceConfig`.
  */
 export function loadIgnoredCleanupPolicy(repoDir: string): IgnoredCleanupPolicy {
   const loaded = loadWorkspaceConfig({ repoDir });
   if (!loaded) {
     return {
       sharedPaths: [],
+      outputPaths: [],
       cleanableIgnored: [],
-      protectedIgnored: [],
-      preservePaths: resolvePreservePaths([]),
     };
   }
-  const parseField = (
-    key: 'shared_paths' | 'preserve_paths' | 'cleanable_ignored' | 'protected_ignored',
-    allowGlobs: boolean,
-  ): string[] => {
-    const raw = loaded.data[key];
-    if (raw === undefined) return [];
-    const { items, errors } = normalizeRelativePathList(raw, key, { allowGlobs });
-    if (errors.length) {
-      throw new WorkspaceError('CONFIG_INVALID', errors.join('; '));
-    }
-    return items;
-  };
-  return {
-    sharedPaths: parseField('shared_paths', false),
-    cleanableIgnored: parseField('cleanable_ignored', true),
-    protectedIgnored: parseField('protected_ignored', true),
-    preservePaths: resolvePreservePaths(parseField('preserve_paths', false)),
-  };
+  try {
+    const resolved = resolveWorkspaceConfig({ repoDir, requireFile: true });
+    return {
+      sharedPaths: resolved.shared_paths,
+      outputPaths: resolved.output_paths,
+      cleanableIgnored: resolved.cleanable_ignored,
+      worktreeContainerResolved: resolved.worktree_container_resolved,
+    };
+  } catch (err) {
+    throw new WorkspaceError('CONFIG_INVALID', err instanceof Error ? err.message : String(err));
+  }
 }
 
 /**
@@ -193,63 +204,180 @@ export function listWorktreeStatus(worktreeDir: string, pathspecs: string[] = []
 }
 
 /**
- * Ensure configured `shared_paths` symlinks exist in `targetPath`, verifying
- * each entry is git-ignored and not tracked before linking to `primaryCheckout`.
+ * Expand directory entries reported by `git status` when they are strict ancestors of managed paths
+ * (e.g. `.paper-craft` when `.paper-craft/` is ignored and `.paper-craft/compute.md` is managed),
+ * so nested managed files are recognized while stray siblings inside that directory are caught.
  */
-export function syncSharedPathsInWorktree(
+export function expandCollapsedStatusEntries(
+  worktreeDir: string,
+  entries: readonly string[],
+  managedPaths: readonly string[],
+): string[] {
+  const expanded: string[] = [];
+  const visit = (relPath: string): void => {
+    const norm = toPosix(relPath);
+    const isStrictAncestor = managedPaths.some((managed) => managed.startsWith(`${norm}/`));
+    if (!isStrictAncestor) {
+      expanded.push(norm);
+      return;
+    }
+    const abs = path.join(worktreeDir, ...norm.split('/'));
+    const stat = fs.lstatSync(abs, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) {
+      expanded.push(norm);
+      return;
+    }
+    const children = fs.readdirSync(abs);
+    if (children.length === 0) {
+      expanded.push(norm);
+      return;
+    }
+    for (const child of children) {
+      if (child === '.git') continue;
+      visit(`${norm}/${child}`);
+    }
+  };
+
+  for (const entry of entries) {
+    visit(entry);
+  }
+  return expanded;
+}
+
+function assertPrimaryOutputDirectory(primaryCheckout: string, relPath: string): void {
+  const primaryTarget = path.join(primaryCheckout, ...relPath.split('/'));
+  const lstat = fs.lstatSync(primaryTarget, { throwIfNoEntry: false });
+  if (!lstat) return;
+  let validDir = lstat.isDirectory();
+  if (lstat.isSymbolicLink()) {
+    try {
+      const realTarget = fs.realpathSync(primaryTarget);
+      validDir = fs.statSync(realTarget).isDirectory() && isParentDir(primaryCheckout, realTarget);
+    } catch {
+      validDir = false;
+    }
+  }
+  if (!validDir) {
+    throw new WorkspaceError(
+      'CONFIG_INVALID',
+      `Output path '${relPath}' exists in primary checkout '${primaryCheckout}' as a non-directory entry.`,
+    );
+  }
+}
+
+function linkOrReuseSymlink(
   primaryCheckout: string,
   targetPath: string,
-  sharedPaths: readonly string[],
-): SharedPathStatus[] {
+  relPath: string,
+  role: 'shared' | 'output',
+): SharedPathStatus {
+  const segments = relPath.split('/');
+  const primaryTarget = path.join(primaryCheckout, ...segments);
+  const worktreeLink = path.join(targetPath, ...segments);
+
+  const existingStat = fs.lstatSync(worktreeLink, { throwIfNoEntry: false });
+  if (existingStat) {
+    if (!existingStat.isSymbolicLink()) {
+      throw new WorkspaceError(
+        'WORKTREE_CONFLICT',
+        `Cannot link ${role} path '${relPath}': a non-symlink already exists at ${worktreeLink}.`,
+      );
+    }
+    const actualTarget = resolveSymlinkTarget(worktreeLink);
+    const expectedTarget = resolvePath(primaryTarget);
+    if (actualTarget !== expectedTarget) {
+      throw new WorkspaceError(
+        'WORKTREE_CONFLICT',
+        `Existing symlink at '${relPath}' points to '${actualTarget ?? 'invalid'}', expected '${expectedTarget}'.`,
+      );
+    }
+    return { path: relPath, role, status: 'reused' };
+  }
+
+  fs.mkdirSync(path.dirname(worktreeLink), { recursive: true });
+  fs.symlinkSync(primaryTarget, worktreeLink);
+  return { path: relPath, role, status: 'linked' };
+}
+
+/**
+ * Synchronize `shared_paths` and `output_paths` in a prepared worktree:
+ * - Feature worktrees (or `readOnly: false`): symlink both `output_paths` (creating primary dirs) and `shared_paths` (without creating primary targets).
+ * - Detached verification worktrees (`readOnly !== false`): symlink runtime environments in `shared_paths`, and materialize `output_paths` + non-env `shared_paths` as an instance-scoped read-only projection.
+ */
+export function syncWorktreePaths(options: {
+  primaryCheckout: string;
+  targetPath: string;
+  commonDir: string;
+  commit: string;
+  sharedPaths: readonly string[];
+  outputPaths: readonly string[];
+  readOnlyProjection: boolean;
+}): SharedPathStatus[] {
+  const {
+    primaryCheckout,
+    targetPath,
+    commonDir,
+    commit,
+    sharedPaths,
+    outputPaths,
+    readOnlyProjection,
+  } = options;
+
+  clearReadOnlyView(commonDir, targetPath);
+
   const statuses: SharedPathStatus[] = [];
+  const projectionQueue: ProjectionSourceItem[] = [];
+
+  for (const relPath of outputPaths) {
+    const hygiene = validateSharedPathGitHygiene(targetPath, primaryCheckout, relPath);
+    if (!hygiene.ok) {
+      throw new WorkspaceError(
+        hygiene.code === 'TRACKED' ? 'WORKTREE_CONFLICT' : 'CONFIG_INVALID',
+        hygiene.message,
+      );
+    }
+    assertPrimaryOutputDirectory(primaryCheckout, hygiene.relPath);
+    if (readOnlyProjection) {
+      projectionQueue.push({
+        relPath: hygiene.relPath,
+        role: 'output',
+        primaryTargetExists: hygiene.targetExists,
+        targetIsDirectory: hygiene.targetIsDirectory,
+      });
+      statuses.push({ path: hygiene.relPath, role: 'output', status: 'readonly_projected' });
+    } else {
+      const primaryTarget = path.join(primaryCheckout, ...hygiene.relPath.split('/'));
+      if (!fs.lstatSync(primaryTarget, { throwIfNoEntry: false })) {
+        fs.mkdirSync(primaryTarget, { recursive: true });
+      }
+      statuses.push(linkOrReuseSymlink(primaryCheckout, targetPath, hygiene.relPath, 'output'));
+    }
+  }
 
   for (const relPath of sharedPaths) {
     const hygiene = validateSharedPathGitHygiene(targetPath, primaryCheckout, relPath);
     if (!hygiene.ok) {
-      if (hygiene.code === 'TRACKED') {
-        throw new WorkspaceError('WORKTREE_CONFLICT', hygiene.message);
-      }
-      throw new WorkspaceError('CONFIG_INVALID', hygiene.message);
+      throw new WorkspaceError(
+        hygiene.code === 'TRACKED' ? 'WORKTREE_CONFLICT' : 'CONFIG_INVALID',
+        hygiene.message,
+      );
     }
-
-    const segments = hygiene.relPath.split('/');
-    const primaryTarget = path.join(primaryCheckout, ...segments);
-    const worktreeLink = path.join(targetPath, ...segments);
-
-    if (!hygiene.targetExists) {
-      statuses.push({ path: hygiene.relPath, status: 'skipped_absent' });
-      continue;
+    const primaryTarget = path.join(primaryCheckout, ...hygiene.relPath.split('/'));
+    if (readOnlyProjection && !isRuntimeEnvironmentPath(primaryTarget)) {
+      projectionQueue.push({
+        relPath: hygiene.relPath,
+        role: 'shared',
+        primaryTargetExists: hygiene.targetExists,
+        targetIsDirectory: hygiene.targetIsDirectory,
+      });
+      statuses.push({ path: hygiene.relPath, role: 'shared', status: 'readonly_projected' });
+    } else {
+      statuses.push(linkOrReuseSymlink(primaryCheckout, targetPath, hygiene.relPath, 'shared'));
     }
+  }
 
-    let existingStat: fs.Stats | null;
-    try {
-      existingStat = fs.lstatSync(worktreeLink);
-    } catch {
-      existingStat = null;
-    }
-
-    if (existingStat) {
-      if (!existingStat.isSymbolicLink()) {
-        throw new WorkspaceError(
-          'WORKTREE_CONFLICT',
-          `Cannot link shared path '${relPath}': a non-symlink already exists at ${worktreeLink}.`,
-        );
-      }
-      const actualTarget = resolveSymlinkTarget(worktreeLink);
-      const expectedTarget = resolvePath(primaryTarget);
-      if (actualTarget !== expectedTarget) {
-        throw new WorkspaceError(
-          'WORKTREE_CONFLICT',
-          `Existing symlink at '${relPath}' points to '${actualTarget ?? 'invalid'}', expected '${expectedTarget}'.`,
-        );
-      }
-      statuses.push({ path: hygiene.relPath, status: 'reused' });
-      continue;
-    }
-
-    fs.mkdirSync(path.dirname(worktreeLink), { recursive: true });
-    fs.symlinkSync(primaryTarget, worktreeLink);
-    statuses.push({ path: hygiene.relPath, status: 'linked' });
+  if (readOnlyProjection) {
+    materializeReadOnlyProjection(commonDir, primaryCheckout, targetPath, commit, projectionQueue);
   }
 
   return statuses;

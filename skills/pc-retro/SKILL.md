@@ -53,7 +53,7 @@ Assign each supported cause to its authoritative home:
 | Reusable paper-craft behavior | `skills/pc-*/SKILL.md` or its references | Clarify an ambiguous step, remove conflicting guidance, or sharpen completion criteria. |
 | Deterministic paper-craft behavior | Relevant implementation in `packages/` or `scripts/` | Correct validation, state handling, errors, or excessive output at its source. |
 | Managed-project convention | The applicable project `AGENTS.md` or referenced policy | Record a necessary project-specific rule in one authoritative location. |
-| Managed-project settings | The configuration actually consumed, such as `.paper-craft/workspace-config.json`, `.paper-craft/compute.md`, or an environment/scheduler profile | Correct the setting or its source/precedence rather than copying it into instructions. |
+| Managed-project settings | The configuration actually consumed, such as `.paper-craft/workspace-config.json` (including `compute`), `.paper-craft/compute.md` (policy), or an environment/scheduler profile | Correct the setting or its source/precedence rather than copying it into instructions. |
 | Execution or external environment | Existing instruction, invocation, or environment | Identify the operational correction; change repository files only if evidence establishes a preventable gap. |
 
 Deduplicate findings by cause. Keep project-specific paths and resources in the managed project. An existing clear rule that an agent ignored is not automatically a reason to add another rule. Prefer deletion, simplification, or correction over accumulating warnings. Propose a new skill or script only when observed repetition or a concrete deterministic failure justifies it.
