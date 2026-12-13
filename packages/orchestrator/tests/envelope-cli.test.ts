@@ -35,6 +35,7 @@ describe('Task Input Envelope Core Features', () => {
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '42',
+      '--workflow', writeManualWorkflow(testEnv.dir),
       '--delivery-attempts-max', '3',
       '--replans-max', '2',
     ]);
@@ -150,6 +151,7 @@ describe('Task Input Envelope Core Features', () => {
     initWorkflow({
       receipt_root: testEnv.dir,
       root_issue: 99,
+      workflow: writeManualWorkflow(testEnv.dir),
     });
 
     const prepData = dispatchTask({
@@ -209,6 +211,7 @@ describe('Task Input Envelope Core Features', () => {
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '200',
+      '--workflow', writeManualWorkflow(testEnv.dir),
       '--delivery-attempts-max', '5',
       '--replans-max', '3',
     ]);
@@ -327,6 +330,7 @@ describe('Stage-Provider Decoupling Core Features', () => {
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '50',
+      '--workflow', writeManualWorkflow(testEnv.dir),
     ]);
     const result = runDispatchTaskCli(testEnv.dir, {
       stage: 'stage_2_work',
@@ -392,6 +396,7 @@ describe('Stage-Provider Decoupling Core Features', () => {
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '70',
+      '--workflow', writeManualWorkflow(testEnv.dir),
     ]);
     const result = runDispatchTaskCli(testEnv.dir, {
       stage: 'issue_work',
@@ -431,7 +436,10 @@ describe('Stage-Provider Decoupling Core Features', () => {
     const skill1EnvPath = JSON.parse(prepSkill1.stdout).envelope_path;
 
     const rootSkill2 = path.join(testEnv.dir, 'skill-run-2');
-    runLifecycleKernelCli(['init', '--receipt-root', rootSkill2, '--root-issue', '80']);
+    runLifecycleKernelCli([
+      'init', '--receipt-root', rootSkill2, '--root-issue', '80',
+      '--workflow', writeManualWorkflow(testEnv.dir),
+    ]);
     const prepSkill2 = runDispatchTaskCli(rootSkill2, {
       stage: 'issue_work',
       objective: 'Working stage with skill',
@@ -620,7 +628,10 @@ describe('Envelope Boundary & Corner Cases (B2.1-B2.8)', () => {
 
   it('B2.7: creates parent directories automatically when output path is deeply nested', () => {
     const deepReceiptRoot = path.join(testEnv.dir, 'a/b/c/d');
-    runLifecycleKernelCli(['init', '--receipt-root', deepReceiptRoot, '--root-issue', '404']);
+    runLifecycleKernelCli([
+      'init', '--receipt-root', deepReceiptRoot, '--root-issue', '404',
+      '--workflow', writeManualWorkflow(testEnv.dir),
+    ]);
     const result = runDispatchTaskCli(deepReceiptRoot, {
       stage: 'issue_work',
       objective: 'Deep nested creation',

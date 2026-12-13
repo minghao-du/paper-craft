@@ -16,6 +16,7 @@ import {
   decideTransition,
   evaluateWorkEvidence,
   missingFinalizationEvidence,
+  planningReportDefect,
   resolveCanonicalStage,
 } from "../workflow-policy/index.js";
 import { compareCompleteReports, parseResolveOptions } from "./requests.js";
@@ -364,6 +365,16 @@ export function completeDispatch(
       "receipt_empty",
       `Receipt file at ${assignedReceipt} is empty (0 bytes).`,
     );
+  }
+
+  const defect = planningReportDefect(state.workflow_snapshot, stage, report, state.root_issue_id);
+  if (defect) {
+    return {
+      action: "continue_same_dispatch",
+      dispatch_id: dispatchId,
+      missing_evidence: [defect.field],
+      diagnostics: [defect.diagnostic],
+    };
   }
 
   const missingFinalization = missingFinalizationEvidence({

@@ -6,13 +6,16 @@ import {
   replaceRun,
   StorageError,
 } from '../src/run-store/index.js';
-import { createTestDir, runLifecycleKernelCli, runDispatchTaskCli } from './helpers.js';
+import { createTestDir, writeManualWorkflow, runLifecycleKernelCli, runDispatchTaskCli } from './helpers.js';
 
 // A crash between envelope and state writes must preserve the launch decision and allocation.
 test('dispatch recovery retains the original authorization, step and budget', () => {
   const env = createTestDir('pc-recovery-');
   try {
-    const initialized = runLifecycleKernelCli(['init', '--receipt-root', env.dir, '--root-issue', '79']);
+    const initialized = runLifecycleKernelCli([
+      'init', '--receipt-root', env.dir, '--root-issue', '79',
+      '--workflow', writeManualWorkflow(env.dir),
+    ]);
     expect(initialized.status, initialized.stderr).toBe(0);
     const statePath = path.join(env.dir, 'state.json');
     const pendingPath = path.join(env.dir, 'pending-commit.json');

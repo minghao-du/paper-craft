@@ -122,6 +122,7 @@ if __name__ == "__main__":
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '15',
+      '--workflow', writeManualWorkflow(testEnv.dir),
     ]);
     const prepRes = runDispatchTaskCli(testEnv.dir, {
       stage: 'issue_work',
@@ -152,6 +153,7 @@ if __name__ == "__main__":
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '25',
+      '--workflow', writeManualWorkflow(testEnv.dir),
     ]);
     const prepRes = runDispatchTaskCli(testEnv.dir, {
       stage: 'stage_4_refactor_audit',
@@ -294,10 +296,12 @@ describe('Unified Receipt Contract Core Features (F4.1-F4.5)', () => {
       '--dispatch-id', step1Data.dispatch_id,
       '--report', JSON.stringify({
         execution_status: 'succeeded',
-        result: { outcome: 'planned' },
+        result: { outcome: 'direct' },
         receipt_path: step1Data.receipt_path,
         summary: 'Step 1 plan completed',
       }),
+      '--decision', 'continue', '--reason', 'Accept direct plan',
+      '--plan-dispatch-id', step1Data.dispatch_id, '--next-stage', 'stage_2_work',
     ]);
 
     const prepRes = runDispatchTaskCli(testEnv.dir, {

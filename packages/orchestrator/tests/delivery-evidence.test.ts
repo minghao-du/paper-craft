@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyDeliveryDecision,
   assertCanFinish,
+  assertPlanningAllowsStage,
   calculateDeliveryDispatch,
   evaluateDeliveryFacts,
   evaluateWorkEvidence,
@@ -355,6 +356,45 @@ describe("planning source acceptance in applyDeliveryDecision", () => {
     };
   }
 
+  it("preserves the pending proposal across auxiliary work, even without explicit initial_stage", () => {
+    const snapshot: WorkflowDefinition = {
+      ...workflow, transition_policy: "issue_delivery_v1",
+      stages: workflow.stages.toSorted((a, b) => Number(b.logical_task === "issue_plan") - Number(a.logical_task === "issue_plan")),
+    };
+    const deliveryState = basePlanningState();
+    const completedStages = [
+      makePlanningRecord({ outcome: "direct" }),
+      { stage: "workspace_prepare", dispatch_id: "aux", step_index: 2 },
+    ];
+    expect(() => assertPlanningAllowsStage(snapshot, deliveryState, [], "issue_work", "dispatch"))
+      .toThrow(/requires an accepted plan/);
+    expect(() => assertPlanningAllowsStage(snapshot, deliveryState, completedStages, "issue_work", "resolve"))
+      .toThrow(/--plan-dispatch-id p1/);
+    const accepted = applyDeliveryDecision({
+      workflow: snapshot, deliveryState, completedStages,
+      decision: { kind: "accept_plan", planDispatchId: "p1", nextStage: "issue_work" },
+    });
+    expect(accepted.nextDeliveryState.currentIssueId).toBe("100");
+  });
+
+  it.each([
+    [{ issue_id: "999" }, /expected root issue/],
+    [{ stage: undefined, result: undefined }, /Planning outcome/],
+    [{ result: { outcome: "decomposed" } }, /must contain a 'plan' object/],
+  ] as const)("never recommends an ineligible historical plan for acceptance: %j", (overrides, reason) => {
+    const deliveryState = basePlanningState();
+    const completedStages = [makePlanningRecord({ outcome: "direct" }, overrides)];
+    const snapshot: WorkflowDefinition = {
+      ...workflow, transition_policy: "issue_delivery_v1", initial_stage: "stage_1_plan",
+    };
+    expect(() => assertPlanningAllowsStage(snapshot, deliveryState, completedStages, "issue_work", "resolve"))
+      .toThrow(/requires an accepted plan/);
+    expect(() => applyDeliveryDecision({
+      workflow: snapshot, deliveryState, completedStages,
+      decision: { kind: "accept_plan", planDispatchId: "p1", nextStage: "issue_work" },
+    })).toThrow(reason);
+  });
+
   it("accepts direct planning outcome: creates 1-item sequence and migrates root replan budgets", () => {
     const pRecord = makePlanningRecord({
       outcome: "direct",
@@ -406,11 +446,12 @@ describe("planning source acceptance in applyDeliveryDecision", () => {
     ).toThrow(/requires an explicit non-empty 'nextStage'/);
   });
 
-  it("rejects direct planning outcome if non-empty tasks are present", () => {
-    const pRecord = makePlanningRecord({
-      outcome: "direct",
-      plan: { tasks: [{ number: 101 }] },
-    });
+  it.each([
+    { plan: { tasks: [{ number: 101 }] } },
+    { plan: [{ number: 101 }] },
+    { plan: { tasks: [] }, tasks: [{ number: 101 }] },
+  ])("rejects direct planning outcome if non-empty tasks are present: %j", (fields) => {
+    const pRecord = makePlanningRecord({ outcome: "direct", ...fields });
     expect(() =>
       applyDeliveryDecision({
         workflow,
@@ -448,9 +489,9 @@ describe("planning source acceptance in applyDeliveryDecision", () => {
       outcome: "decomposed",
       plan: {
         tasks: [
-          { number: 101, blockedBy: [] },
-          { number: "102", blockedBy: [101] },
-          { issue_id: 103, blocked_by: ["101", 102] },
+          { number: 101, issue_id: "101", id: 999, blockedBy: [] },
+          { id: "102", blockedBy: [101] },
+          { issue_id: 103, blocked_by: ["101", 102], blockedBy: ["102", 101] },
         ],
       },
     });
@@ -487,6 +528,33 @@ describe("planning source acceptance in applyDeliveryDecision", () => {
   });
 
   it.each([
+    ["unnumbered child", { tasks: [{ title: "Pending" }, { number: 102 }] }, /missing issue ID/],
+    ["non-object task", { tasks: [null, { number: 102 }] }, /must be an object/],
+    [
+      "unsafe string issue number",
+      { tasks: [{ number: "9007199254740992" }, { number: 102 }] },
+      /safe range/,
+    ],
+    [
+      "conflicting issue numbers",
+      { tasks: [{ number: 101, issue_id: 102 }, { number: 103 }] },
+      /conflicting number and issue_id/,
+    ],
+    [
+      "masked dependency",
+      { tasks: [{ number: 101, blockedBy: [], blocked_by: [102] }, { number: 102 }] },
+      /conflicting blockedBy and blocked_by/,
+    ],
+    [
+      "different dependencies with equal counts",
+      { tasks: [{ number: 101 }, { number: 102, blockedBy: [101], blocked_by: [999] }] },
+      /conflicting blockedBy and blocked_by/,
+    ],
+    [
+      "unsafe dependency number",
+      { tasks: [{ number: 101 }, { number: 102, blockedBy: ["9007199254740992"] }] },
+      /dependency at index 0 must be a positive integer/,
+    ],
     ["less than 2 tasks", { tasks: [{ number: 101 }] }, /at least 2 tasks/],
     ["missing plan object", undefined, /must contain a 'plan' object/],
     [
@@ -568,8 +636,8 @@ describe("planning source acceptance in applyDeliveryDecision", () => {
     },
   );
 
-  it("rejects unsupported planning outcome", () => {
-    const pRecord = makePlanningRecord({ outcome: "unknown" });
+  it.each(["unknown", "out_of_scope"])("rejects acceptance of outcome %s", (outcome) => {
+    const pRecord = makePlanningRecord({ outcome });
     expect(() =>
       applyDeliveryDecision({
         workflow,

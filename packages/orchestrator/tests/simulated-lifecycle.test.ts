@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   type CompactReceiptReport,
   createTestDir,
+  writeManualWorkflow,
   runEnvelopeCli,
   runLifecycleKernelCli,
   runDispatchTaskCli,
@@ -311,6 +312,7 @@ sys.exit(1)
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '99',
+      '--workflow', writeManualWorkflow(testEnv.dir),
     ]);
 
     const prepRes = runDispatchTaskCli(testEnv.dir, {

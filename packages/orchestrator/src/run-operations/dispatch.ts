@@ -9,7 +9,7 @@ import {
   type WorkspaceOverrides,
 } from "../../../workspace/src/index.js";
 import { commitRun, loadRun } from "../run-store/index.js";
-import { evaluateDispatch, requiredPredecessors } from "../workflow-policy/index.js";
+import { assertPlanningAllowsStage, evaluateDispatch, requiredPredecessors } from "../workflow-policy/index.js";
 import type {
   EnvironmentIntent,
   PreparedWorkspaceRecord,
@@ -350,9 +350,10 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
   const context = state.context ?? {};
   const config = state.config_snapshot ?? {};
 
+  const deliveryState = toDeliveryState(state);
   const evaluation = evaluateDispatch({
     workflow: state.workflow_snapshot,
-    deliveryState: toDeliveryState(state),
+    deliveryState,
     request: {
       stage: request.stage,
       objective: request.objective,
@@ -396,6 +397,9 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
   const task = evaluation.task;
 
   assertMatchesPendingStageDecision(state, task.stage, task.auxiliary);
+  assertPlanningAllowsStage(
+    state.workflow_snapshot, deliveryState, state.completed_stages, task.stage, "dispatch",
+  );
 
   const supplied = request.predecessor_receipts.map((item) => {
     if (!item.trim()) {

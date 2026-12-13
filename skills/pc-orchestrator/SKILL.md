@@ -147,7 +147,8 @@ Check routing fields and reported execution environment against the dispatched t
    that worker's corrected report with the same dispatch ID and assigned receipt path. Do NOT
    inspect Paper-Craft source code or guess internal validation rules to diagnose the error
    yourself.
-2. For `issue_work`, follow the [delivery evidence contract](../pc-issue-work/SKILL.md#task-outputs).
+2. For initial `issue_plan`, preserve the verified issue identities and dependencies in `result.plan.tasks` for a decomposed plan. Correct the compact report without repeating verified filing. Only accept a current `direct` or `decomposed` proposal after checking its evidence. An `out_of_scope` report calls for reassessment.
+3. For `issue_work`, follow the [delivery evidence contract](../pc-issue-work/SKILL.md#task-outputs).
    For in-flight compute, have the original worker resume [monitoring the recorded job](../pc-issue-work/SKILL.md#step-3-in-flight-execution-and-passive-first-waiting),
    verify terminal completion, pass quality gates, and record self-review of the verified HEAD.
 

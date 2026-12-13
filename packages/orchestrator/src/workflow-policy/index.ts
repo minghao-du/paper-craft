@@ -1,4 +1,5 @@
 export * from "./types.js";
+export { assertPlanningAllowsStage, planningReportDefect } from "./planning-policy.js";
 export { decideTransition } from "./transition.js";
 export {
   loadAndValidateWorkflow,
