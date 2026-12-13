@@ -111,6 +111,7 @@ Incorporate strategic review discipline before finalizing children:
 - **Falsifiable gates:** Every child task must have an observable, automated acceptance gate (tests, CLI assertions, pipeline dry-run, or benchmark scripts). Assign local behavioral checks to implementation children and integrated scientific thresholds to the final evaluation child. Preserve every parent threshold in the coverage map.
 - **Cost & complexity check:** Verify any algorithmic complexity or resource claims with back-of-the-envelope calculations. Flag scaling cliffs or unrealistic performance assumptions.
 - **Dependency & collision graph:** Distinguish strict prerequisites (`blockedBy`) from resource/file collision constraints.
+- **Launch feasibility:** When a probe must establish how to launch a downstream run, plan a smaller workload using the production launcher, profile, deployment method, environment and argument construction wherever possible. Require the probe to deliver the verified invocation and its coverage. Assign checks for remaining differences to the downstream child before launch.
 
 #### Sub-issue drafting and filing
 1. For each planned child, draft a stage-specific issue following the [issue brief](../lib/issue-brief.md), with the stage's artifacts or state evidence and its own falsifiable success criteria.

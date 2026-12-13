@@ -24,7 +24,7 @@ Write an imperative H1 title, an opening paragraph starting with `🤖 **Goal.**
 6. **Proposed implementation** (required) — Numbered phases with explicit gates when complex. Name exact file paths and function names. Add a **File structure** subsection when the work changes a Snakemake workflow.
 7. **Files to modify** (required) — Bullets with the intended change to each file.
 8. **Test plan** (required) — Tests that catch implementation mistakes, with expected outcomes. Include a fast config (< 1 minute) when the project expects one.
-9. **Experiment** (when applicable) — Question, Hypothesis, Conditions table, Dataset, Running instructions (exact CLI), Diagnostics.
+9. **Experiment** (when applicable) — Question, Hypothesis, Conditions table, Dataset, Running instructions, Diagnostics. Give the exact CLI unless an upstream probe must determine how to launch. In that case, specify the target, inputs, outputs, settled parameters and constraints. Defer only the unresolved launch details, naming the probe and the evidence required before launch.
 10. **Success criteria** (required) — Numbered, falsifiable criteria with concrete thresholds and the command that checks each.
 11. **Scope boundaries** (required) — **In scope** and **Out of scope** lists.
 12. **Implementer latitude** (required) — Choices specific to this issue that the implementer may make freely, and the points where it must stop and report. General deviation rules live in `/pc-issue-work`.
