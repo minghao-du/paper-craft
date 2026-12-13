@@ -39,6 +39,7 @@ Verify that all external prerequisite dependencies and requirements are satisfie
 Inspect the issue requirements for required external inputs — trained models, weights, data tables, or external files.
 - When `.paper-craft/compute.md` or configured `compute` settings exist (resolve via `packages/workspace/src/config-cli.ts compute resolve`), use the resolved backend (`remote_workspace`, `environment_paths`), `.paper-craft/compute.md` policy, and project guidance to determine where each input is consumed and its expected path. Otherwise, use the environment and paths specified in the issue.
 - Follow the [artifact handoff](../pc-workspace/references/environment.md#artifact-handoff) for prior outputs.
+- When a launch depends on an upstream probe, compare its evidence with current compute policy and issue constraints. Identify verified conditions, known incompatibilities and gaps. Treat missing required probe deliverables as blocked prerequisites. For incomplete historical receipts, recover details from project entry points, configuration or durable logs and flag remaining gaps for preflight.
 - Verify each prerequisite file exists and is readable in that environment.
 - Resolve [worker delivery](../pc-workspace/references/environment.md#worker-delivery) destinations and prepare for the [workspace check](../pc-workspace/references/environment.md#workspace-check) before running commands that write files.
 - For tasks requiring HPC or remote computation, follow [remote run workspaces and artifact delivery](../pc-workspace/references/remote-delivery.md). Before submission, stage the complete run-owned code, bind the job to that allocation, and prepare the artifact declaration.
@@ -77,6 +78,8 @@ Record a user's mid-implementation clarification in the receipt (for the PR body
 - Apply the [project quality policy](../lib/project-quality.md) to the intended delivery. Run the applicable engineering checks, retaining results for review. For a failed pipeline, follow incremental recovery before rerunning a DAG.
 
 ### Step 3: In-flight execution and passive-first waiting
+
+Before a production launch or retry, bind paths and environments for the current run. Use the same launcher and argument construction for preflight and execution wherever possible. Check the final invocation, effective profile and worker environment against current policy, binding issue decisions and [applicable evidence](../lib/project-quality.md#reuse-evidence-and-report-gaps). Correct stale examples within implementer latitude. Use the smallest authorized checks that cover remaining differences and gaps. Return `blocked` before launch if any required condition remains unresolved.
 
 Apply these universal principles to all local and remote computation, training, experiments, test suites, background tasks, and interactive commands:
 
@@ -151,3 +154,4 @@ A task is complete only when all criteria are met:
 3. **Summary:** Concise report of implementation details and verification evidence.
 4. **Environment:** `repository` (`owner/repo`), absolute `working_directory` / `worktree`, `branch`, `baseBranch`, and final verified `commit` SHA. Refresh `commit` after implementation so the next worker can validate the delivered HEAD. Include this context in any assigned result file, including blocked or rework results when available.
 5. **Deliverable locations:** Complete [worker delivery](../pc-workspace/references/environment.md#worker-delivery) for required non-Git deliverables and report `artifact_locations` with verification evidence.
+6. **Launch handoff (only when validating a launch for downstream use):** Record the exact invocation of the tested project entry point or durable launcher in the receipt. If neither exists, provide the complete parameterized command. Preserve argument order, route, working directory, profile, overrides and environment bindings. Show how to resolve run-specific values and omit secrets. Distinguish verified coverage from untested differences and carry forward still-applicable findings from prior attempts, including incompatible options and why they failed. Flag lasting project constraints for [compute policy review](../pc-config/SKILL.md) before treating them as policy.

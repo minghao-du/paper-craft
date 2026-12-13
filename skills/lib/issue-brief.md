@@ -24,7 +24,7 @@ Write an imperative H1 title, an opening paragraph starting with `🤖 **Goal.**
 6. **Proposed implementation** (required) — Numbered phases with explicit gates when complex. Name exact file paths and function names. Add a **File structure** subsection when the work changes a Snakemake workflow.
 7. **Files to modify** (required) — Bullets with the intended change to each file.
 8. **Test plan** (required) — Tests that catch implementation mistakes, with expected outcomes. Include a fast config (< 1 minute) when the project expects one.
-9. **Experiment** (when applicable) — Question, Hypothesis, Conditions table, Dataset, Running instructions (exact CLI), Diagnostics.
+9. **Experiment** (when applicable) — Question, Hypothesis, Conditions table, Dataset, Running instructions, Diagnostics. Give the exact CLI unless an upstream probe must determine how to launch. In that case, specify the target, inputs, outputs, settled parameters and constraints. Defer only the unresolved launch details, naming the probe and the evidence required before launch.
 10. **Success criteria** (required) — Numbered, falsifiable criteria with concrete thresholds and the command that checks each.
 11. **Scope boundaries** (required) — **In scope** and **Out of scope** lists.
 12. **Implementer latitude** (required) — Choices specific to this issue that the implementer may make freely, and the points where it must stop and report. General deviation rules live in `/pc-issue-work`.
@@ -38,6 +38,7 @@ Write an imperative H1 title, an opening paragraph starting with `🤖 **Goal.**
 - **Completeness over brevity.** The cold-start test sets the length.
 - **Lead with the deliverable.** After the Goal, the technical body's first sentence says what will exist afterwards, then why, for a reader who knows the project but not this thread.
 - **State each fact once within the body.** A value that can change (host state, SHAs, line numbers, counts, flags) appears exactly once, preferably inside the runnable command the prose points to.
+- **Check compute commands before drafting.** Reconcile experiment, test and acceptance commands with the project compute policy, resolved backend and platform procedure. Show how to obtain run-specific paths and environment settings. Check nested commands and scheduler requirements even for dry-runs and audits. Flag unresolved prerequisites instead of copying historical launch flags.
 - **Pin every adjective.** "Fast", "scalable", "robust", and "clean" each carry a threshold or a binary observable.
 - **Bullets for enumerations, prose for arguments.**
 - **Show the change site.** Quote the exact line or signature being changed, not its enclosing function.

@@ -70,7 +70,7 @@ For a feasibility trial, candidate comparison, or authorized method adoption, us
 2. **Fail-Fast Schema & Pure Config**: Validate merged config at `Snakefile` startup via `snakemake.utils.validate(config, schema="../config/schema.json")`. Store only top-level roots (`raw_data_dir`, `processed_dir`, `results_dir`, `logs_dir`), `data/` anchors, and scientific parameters in `config/config.yaml`; use YAML lists (`traits`, `active_models`) instead of dict-key iteration.
 3. **Contracts & Pure CLI Scripts**: Resolve cross-stage inputs solely via `workflow/rules/_contracts.smk` (supporting `--config isolated_stage=<stage>`); keep stage-private helpers inside `<stage>[/<substage>].smk` (zero `common.smk`). Scripts under `workflow/scripts/` accept 100% of inputs, outputs, and parameters via CLI flags and execute via Track A (`uv run python`), Track B (`uv run [--with-editable .]`), or Track C (`conda:` + `PYTHONPATH=src`).
 4. **Environments, Layout & Smoke Validation**: Keep root `pyproject.toml` lean; isolate heavy/binary tools in `workflow/envs/*.yaml` (pinned versions) or PEP 723 script headers. Enforce `wildcard_constraints:`, `threads:`, and `resources:` per rule, format with `uv run snakefmt`, lint with `uv run snakemake --lint`, validate structure with `check_pipeline_layout.py`, and select verification gates using the **L1 / L2 / L3 Change-Surface Verification Tiers** in [smoke validation](references/smoke.md#change-surface-verification-tiers-l1--l2--l3) (escalating upward whenever uncertain and recording tier + rationale).
-5. **Independent Cluster Jobs (HPC)**: Dispatch all compute steps via native Snakemake executor plugins (`config/profiles/slurm/config.yaml` with `set-resources:` overrides). Keep `threads: 1` as default (justifying multi-core exceptions beside the rule), dispatch each wildcard unit as an independent Slurm job, and use `config/profiles/slurm/controller.sbatch` (1 CPU, `<= 4096M`) only when login nodes forbid long-lived processes. Read [Slurm profiles](references/slurm.md) when authoring or auditing cluster execution.
+5. **Independent Cluster Jobs (HPC)**: Dispatch all compute steps via native Snakemake executor plugins (`config/profiles/slurm/config.yaml` with `set-resources:` overrides). Keep `threads: 1` as default (justifying multi-core exceptions beside the rule), dispatch each wildcard unit as an independent Slurm job, and follow the platform procedure for controller placement and resource limits. Read [Slurm profiles](references/slurm.md) when authoring or auditing cluster execution.
 
 ## Workflows
 
@@ -86,6 +86,13 @@ Use for greenfield pipeline design or `/pc-issue-next` `planning-only` invocatio
    - Environment track (`A`/`B`/`C`) per module and list-driven `config.yaml` / `schema.json` keys.
 
 **Completion Criterion**: Every proposed module passes the 4-Axis Pre-Check with explicit `<stage>[/<substage>]` assignments, global axis order, `_contracts.smk` exports, execution tracks, and standardized targets documented; in `planning-only` mode, zero code or scaffold files are modified.
+
+### Remote execution and verification
+
+Apply the [deployment selection](references/architecture.md#deployment-selection) to planning, smoke tests, production and recovery. Adapt the command examples to the configured launcher and platform. Check the actual client tools needed by dry-runs and audits before selecting the execution node.
+
+- **Before delivery**, check idempotence by repeating the completed target with `-n` in the original run with the same launcher, profile, configuration, paths and intact `.snakemake/` metadata. Investigate unexpected jobs before accepting the run.
+- **After delivery or in a fresh checkout**, follow [durable input and result verification](../pc-workspace/references/remote-delivery.md#durable-inputs-and-verification). Check inputs passed via parameters or manifests even when the DAG omits them. If a dry-run targets durable outputs, keep them read-only and inspect all rebuild reasons. A fresh DAG can lack prior metadata. A no-op alone cannot establish provenance. Never force a match by retiming inputs, deleting metadata, restricting triggers to `mtime` or marking all inputs ancient.
 
 ### Incremental recovery
 
