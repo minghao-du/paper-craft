@@ -9,7 +9,7 @@ Select the verification tier matching the change surface. **Escalate upward when
 | Tier | Change Surface | Required Verification Gates |
 | --- | --- | --- |
 | **L1** | Script-internal changes under `workflow/scripts/` or `src/` (including Python and R) with zero changes to rule CLI flags, `_contracts.smk`, rules, config schema, or Conda/container environments. | Relevant unit tests and static checks for each affected language using the project checklist. |
-| **L2** | Rule, config, or path rewiring (`workflow/rules/**/*.smk`, `Snakefile`, `config/*.yaml`) without `_contracts.smk` schema changes or Conda/container environment changes. | `check_pipeline_layout.py`, `uv run snakefmt --check workflow/`, `uv run snakemake --lint`, and `uv run snakemake -n --configfile config/test.yaml <target>`. Add `isolated_stage` smoke execution only if rule CLI/shell wiring changed. |
+| **L2** | Rule, config, or path rewiring (`workflow/rules/**/*.smk`, `Snakefile`, `config/*.yaml`) without `_contracts.smk` schema changes or Conda/container environment changes. | `check_pipeline_layout.py`, `uv run snakefmt --check workflow/`, `uv run snakemake --lint`, and `uv run snakemake -n <target> --configfile config/test.yaml`. Add `isolated_stage` smoke execution only if rule CLI/shell wiring changed. |
 | **L3** | New pipeline or stage/substage, `_contracts.smk` contract schema change, `config/schema.json` change, or Conda/container environment change (`workflow/envs/*.yaml`). | All L1/L2 checks plus full-chain or affected-subgraph `config/test.yaml` smoke execution and output artifact schema/content checks below. |
 
 ## Fixture Layout and Size Limits
@@ -30,24 +30,24 @@ Use the single smoke config `config/test.yaml` (no `test-*.yaml` variants):
 - Override active experimental sets (`traits`, `active_models`, `modalities`) as **YAML lists** so Snakemake replaces production lists cleanly rather than deep-merging dictionary keys.
 - Cover relevant workflow branches with reduced sample counts, replicates, and iterations using production rules, scripts, environments, and launchers.
 
-Two execution modes share the same production DAG:
+Use the project's production launcher and [deployment selection](architecture.md#deployment-selection) for both modes. Adapt the examples to the resolved environment, tool overrides and profile. For remote runs place the smoke roots under output scratch.
 
 1. **Full-chain smoke** (raw fixtures -> final deliverables):
    ```bash
-   uv run snakemake --configfile config/test.yaml <target>
+   uv run snakemake <target> --configfile config/test.yaml
    ```
 2. **Isolated stage smoke** (upstream contracts from `tests/data/smoke/contracts/<upstream>/`):
    ```bash
-   uv run snakemake --configfile config/test.yaml --config isolated_stage=<stage> <stage>
+   uv run snakemake <stage> --configfile config/test.yaml --config isolated_stage=<stage>
    ```
-   Use isolated stage mode when testing a single stage or substage (`isolated_stage=g2p__linear g2p__linear`) on a single-environment node (for example, a CPU workstation lacking upstream GPU PyTorch dependencies).
+   Use isolated stage mode when testing a single stage or substage (`g2p__linear --config isolated_stage=g2p__linear`) on a single-environment node (for example, a CPU workstation lacking upstream GPU PyTorch dependencies).
 
 ## Execute and Inspect
 
 1. Check `.paper-craft/compute.md` (when present), resolve routes/backends via `packages/workspace/src/config-cli.ts compute resolve`, and read the selected platform skill before execution; the compute boundary applies to smoke tests.
-2. Dry-run the target with `-n` (adding `--software-deployment-method conda` when Conda rules exist) and verify every planned output and log stays isolated under the smoke roots:
+2. Dry-run the target with `-n` using the selected deployment and verify every planned output and log stays isolated under the smoke roots:
    ```bash
-   uv run snakemake -n --configfile config/test.yaml <target>
+   uv run snakemake -n <target> --configfile config/test.yaml
    ```
 3. Execute the same target without `-n` from clean smoke output roots before production batches or when validating changes across an execution chain.
 4. Inspect exit status, logs, and every required output artifact: verify expected schema, columns, row counts, and non-empty identifiers (file existence alone is insufficient). Account for `temp()` intermediates through downstream artifacts and logs.

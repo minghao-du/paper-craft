@@ -56,7 +56,7 @@ Run the **4-Axis Future-Perturbation Pre-Check** before creating any stage or mo
 - **Single contract registry (`workflow/rules/_contracts.smk`)**: abolish `common.smk` and redundant `get_<stage>_cfg()` wrappers. Stage-private input helpers live inside `<stage>[/<substage>].smk`. Cross-stage public outputs live solely in `_contracts.smk` as a thin path-resolution table with zero business logic. See [contracts.smk](../templates/contracts.smk).
 - **Dual-mode resolution**:
   - **Default mode**: `contract_input(producer, relpath)` resolves to `{PROCESSED}/{producer}/{relpath}` (or `{RESULTS}` for terminal inputs). Apply `protected()` on expensive frozen upstream outputs, and use `--omit-from` or `--allowed-rules` when executing downstream stages independently without upstream recomputation.
-  - **Isolated stage mode (`isolated_stage=<stage>`)**: running `uv run snakemake --configfile config/test.yaml --config isolated_stage=<stage> <stage>` resolves upstream cross-stage inputs from `tests/data/smoke/contracts/<upstream>/`. Any stage can therefore be smoke-tested on a single-environment node (e.g., a CPU workstation without GPU PyTorch).
+  - **Isolated stage mode (`isolated_stage=<stage>`)**: running `uv run snakemake <stage> --configfile config/test.yaml --config isolated_stage=<stage>` resolves upstream cross-stage inputs from `tests/data/smoke/contracts/<upstream>/`. Any stage can therefore be smoke-tested on a single-environment node (e.g., a CPU workstation without GPU PyTorch).
 - **Rule and target naming**:
   - Rule names bind 1:1 to their `.smk` path: `<stage>[_<substage>]_<action>` (e.g., `g2p_linear_fit_cv`).
   - Aggregate targets in `workflow/Snakefile`: `all`, `<stage>`, and `<stage>__<substage>`.
@@ -70,6 +70,14 @@ Run the **4-Axis Future-Perturbation Pre-Check** before creating any stage or mo
   - **Track A (root uv environment)**: `uv run python workflow/scripts/<stage>/...py` — inherits root `.venv` and editable `src/<pkg>`.
   - **Track B (PEP 723 isolated script)**: `uv run --with-editable . workflow/scripts/<stage>/...py` when importing `src/<pkg>`, or `uv run workflow/scripts/<stage>/...py` when standalone.
   - **Track C (`conda:` rule environment)**: `PYTHONPATH=src python workflow/scripts/<stage>/...py` when importing lightweight stdlib helpers from `src/<pkg>`, or `python workflow/scripts/<stage>/...py` when standalone.
+
+### Deployment selection
+
+A pinned `conda:` definition documents dependencies. Select deployment per backend and target after checking all active rules and the effective profile.
+
+- Enable `--software-deployment-method conda` only when using Snakemake-managed environments with a compatible Conda interface and an allowed preparation route.
+- When rules support explicit tool paths, bind verified preinstalled versions through the project options using resolved `environment_paths`. Preserve the pinned definitions. Omit Conda deployment flags only when every affected dependency is otherwise satisfied.
+- For other deployment methods, follow the project and platform contracts. Stop before submission if a dependency or deployment mode is unresolved.
 
 ## Configuration Purity and List-Driven Sets
 

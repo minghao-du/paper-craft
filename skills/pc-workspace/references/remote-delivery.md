@@ -49,6 +49,14 @@ lifecycle for each execution attempt.
    in queued scripts and child jobs, including log paths when a child launcher uses another working
    directory.
 
+   Bind shared environments explicitly in the staged working directory using the platform
+   procedure. For uv project commands using a prebuilt environment, set
+   `UV_PROJECT_ENVIRONMENT` to its resolved absolute path and use `uv run --no-sync`
+   after confirming the environment exists. Setting `PATH` or `VIRTUAL_ENV` alone does
+   not select uv's project environment. Keep shared environments unchanged during execution.
+   Check the actual interpreter and tool versions in the controller and a representative
+   child job before scaling out, including commands nested inside workflow rules.
+
    Verify the actual command, launcher, working directory, code and configuration paths,
    log locations, and output scratch before submission. Check that project modules resolve
    within the staged `code` directory, including through editable installs, import paths, and shared
@@ -67,6 +75,21 @@ for host access, transfer, environment preparation, submission, monitoring, and 
 of job or process state. Default to sequential tasks. Advance to a dependent task after its
 predecessor meets acceptance criteria and delivers every required artifact. Cleanup may
 remain pending after accepted delivery.
+
+## Durable inputs and verification
+
+When consuming an existing input snapshot, verify the selected files against the assigned
+checkout or accepted digests before launch. Bind matching files at stable read-only paths
+for execution and rechecks. Keep producer destinations in scratch even when consuming
+previous outputs. Stop affected reuse on missing or mismatched inputs. Leave source
+timestamps intact.
+
+When checking delivered results, read the delivered copies from the declared durable root
+while running code from the staged checkout. Resolve artifact references against the
+intended destination and reject accidental reads from scratch or the current directory.
+Compare the recorded input identities, parameters and relevant source and tool versions
+with the intended run, then apply the project's content checks. Report missing evidence
+separately from verified matches.
 
 ## Artifact declaration
 

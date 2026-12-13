@@ -40,7 +40,8 @@ Resolve pending settings in `.paper-craft/workspace-config.json` via `/pc-config
 
 Local source files are authoritative. Stage the complete source needed by each run in its own directory using `remote-plan` (for SSH backends) and the platform skill's transfer procedure. Keep HPC run directories and their durable project root (`remote_workspace`) Git-free.
 Transfer only required code and inputs, keeping credentials and local environments out of uploads.
-Use the configured `remote_workspace`, `environment_paths`, and existing project dependency, environment, and data conventions; report missing mappings before transferring data.
+Use the platform procedure to bind resolved `environment_paths` to the project's launchers and tool options. Verify interpreter, source and tool selection in the actual execution context, including workers. Report missing mappings before launch.
+For runs that reuse durable inputs, verify their content against the assigned revision and accepted evidence. Keep those paths read-only and separate from producer outputs. Recheck delivered results against their input records from the durable root.
 Produce outputs in task-owned scratch. Deliver all retained outputs under their original relative paths in the persistent remote workspace. Retrieve only the key results selected by the task. Keep both copies and report conflicts or unclassified scratch entries before cleanup.
 
 ## Mixed workloads

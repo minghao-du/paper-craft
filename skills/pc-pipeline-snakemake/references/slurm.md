@@ -22,7 +22,7 @@ default-resources:
   slurm_partition: "SITE_PARTITION"
   slurm_account: "SITE_ACCOUNT"
   tasks: 1
-  mem_mb: 4096
+  # mem_mb: 4096  # Only where site policy permits explicit memory requests.
   runtime: 30
 # set-resources:
 #   g2p_linear_fit_cv:
@@ -30,37 +30,19 @@ default-resources:
 #     runtime: 120
 ```
 
-Launch from the repository root (adding `--software-deployment-method conda` when Conda rules exist):
+## Controller placement
+
+Apply [deployment selection](architecture.md#deployment-selection) and the platform's node requirements. Run the controller from the staged project root with the resolved environment, profile and tool overrides. For example, with a prepared uv project environment and no extra deployment flags:
 
 ```bash
-uv run snakemake --profile config/profiles/slurm <target>
+uv run --no-sync snakemake --profile config/profiles/slurm <target>
 ```
 
-## Controlled Exception: Controller Daemon
-
-When site policy strictly forbids long-lived processes on login nodes, launch only the Snakemake controller as a minimal 1-CPU Slurm job at `config/profiles/slurm/controller.sbatch`:
-
-```bash
-#!/usr/bin/env bash
-#SBATCH --job-name=snakemake-controller
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=1
-#SBATCH --mem=4096M
-#SBATCH --time=7-00:00:00
-#SBATCH --output=logs/slurm_controller_%j.log
-
-# Minimal controller daemon: orchestrates DAG and dispatches rule jobs via profile.
-uv run snakemake --profile config/profiles/slurm "$@"
-```
-
-Guardrails for `controller.sbatch`:
-- Keep strict single-CPU (`--cpus-per-task=1`) and minimal memory (`<= 4096M`) for DAG orchestration only.
-- Dispatch all analytical rules to Slurm via `--profile config/profiles/slurm`; execute zero analytical computation inside the controller allocation.
-- Keep `submit.sh` or `run.sbatch` wrappers out of the repository root and `workflow/`.
+If site policy requires a controller job, request one CPU for orchestration and follow site memory and walltime rules. A tracked controller template may live at `config/profiles/slurm/controller.sbatch`. For isolated runs, prepare and submit the actual launcher from the run's `control/` directory with logs there, then enter `code/` inside the job. Follow the [run lifecycle](../../pc-workspace/references/remote-delivery.md) for child environment checks. Keep analytical steps in their own executor jobs.
 
 ## Resource Inspection
 
-Review effective rule values together with profile and CLI overrides:
+Check the effective submission options for both controller and workers against site policy. Include executor defaults, rule resources, profile and CLI overrides. Where explicit memory requests are prohibited, verify that the executor emits no memory flags. Stop affected submissions on a conflict.
 
 | Setting | Slurm meaning |
 | --- | --- |

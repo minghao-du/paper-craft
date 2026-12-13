@@ -38,6 +38,7 @@ Write an imperative H1 title, an opening paragraph starting with `🤖 **Goal.**
 - **Completeness over brevity.** The cold-start test sets the length.
 - **Lead with the deliverable.** After the Goal, the technical body's first sentence says what will exist afterwards, then why, for a reader who knows the project but not this thread.
 - **State each fact once within the body.** A value that can change (host state, SHAs, line numbers, counts, flags) appears exactly once, preferably inside the runnable command the prose points to.
+- **Check compute commands before drafting.** Reconcile experiment, test and acceptance commands with the project compute policy, resolved backend and platform procedure. Show how to obtain run-specific paths and environment settings. Check nested commands and scheduler requirements even for dry-runs and audits. Flag unresolved prerequisites instead of copying historical launch flags.
 - **Pin every adjective.** "Fast", "scalable", "robust", and "clean" each carry a threshold or a binary observable.
 - **Bullets for enumerations, prose for arguments.**
 - **Show the change site.** Quote the exact line or signature being changed, not its enclosing function.
