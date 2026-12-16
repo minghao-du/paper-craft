@@ -63,7 +63,6 @@ export default defineConfig({
         'packages/papers/src/jsonl-repo.ts',
         'packages/papers/src/markdown.ts',
         'packages/papers/src/search-index.ts',
-        'packages/papers/src/store.ts',
         'packages/papers/src/zotero.ts',
         'packages/pr-evidence/src/cli.ts',
         'packages/pr-evidence/src/evidence.ts',

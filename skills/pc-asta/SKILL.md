@@ -5,7 +5,7 @@ description: Search the ASTA external literature corpus, look up external paper 
 
 # ASTA external literature adapter
 
-Use the read-only papers CLI from this skill's real checkout (resolve installed symlinks). Set `ASTA_API_KEY` in the calling environment. Local libraries, project checkouts, and Zotero sync remain optional.
+Use the read-only papers CLI from this skill's real checkout (resolve installed symlinks). Set `ASTA_API_KEY` in the calling environment. External discovery requires no local library or project checkout.
 
 ```sh
 node --import "<installation-root>/node_modules/tsx/dist/loader.mjs" \

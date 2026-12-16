@@ -1,16 +1,10 @@
-import {
-  copyFileSync,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdtempSync, realpathSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join, posix, resolve, win32 } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { MetadataSource, PublicationDate, ReferenceAuthor, ZoteroSnapshot, ZoteroSourceItem } from './types.js'
+import { cleanDoi, containsPath } from './fs-utils.js'
+import type { PaperInput, PublicationDate, ReferenceAuthor } from './types.js'
 
 const MONTH_MAP: Record<string, number> = {
   jan: 1,
@@ -76,14 +70,6 @@ function asNumber(value: unknown): number | undefined {
   return undefined
 }
 
-export function cleanDoi(raw?: string | null): string {
-  if (!raw) return ''
-  let cleaned = raw.trim()
-  cleaned = cleaned.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
-  cleaned = cleaned.replace(/^doi:\s*/i, '')
-  return cleaned.trim()
-}
-
 function buildPublicationDate(year: number, month?: number, day?: number): PublicationDate {
   if (!Number.isSafeInteger(year) || year <= 0) {
     return { year: 0 }
@@ -147,9 +133,7 @@ function unquotePrefString(literal: string): string {
       return literal.slice(1, -1)
     }
   }
-  return literal
-    .slice(1, -1)
-    .replace(/\\(['"\\])/g, '$1')
+  return literal.slice(1, -1).replace(/\\(['"\\])/g, '$1')
 }
 
 function parseBaseAttachmentPathFromPrefs(prefsPath: string): string | undefined {
@@ -160,45 +144,14 @@ function parseBaseAttachmentPathFromPrefs(prefsPath: string): string | undefined
   } catch {
     return undefined
   }
-  const match = /user_pref\(\s*["']extensions\.zotero\.baseAttachmentPath["']\s*,\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)/.exec(content)
+  const match =
+    /user_pref\(\s*["']extensions\.zotero\.baseAttachmentPath["']\s*,\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)/.exec(
+      content,
+    )
   if (!match) return undefined
   const raw = nonEmpty(unquotePrefString(match[1]))
   if (!raw) return undefined
   return expandTilde(raw)
-}
-
-function listPrefsCandidates(zoteroDir: string): string[] {
-  const candidates: string[] = [join(zoteroDir, 'prefs.js')]
-  const profileRoots = [
-    join(homedir(), 'Library', 'Application Support', 'Zotero', 'Profiles'),
-    join(homedir(), '.zotero', 'zotero'),
-  ]
-  if (process.env.APPDATA) {
-    profileRoots.push(join(process.env.APPDATA, 'Zotero', 'Zotero', 'Profiles'))
-  }
-  for (const root of profileRoots) {
-    try {
-      if (!existsSync(root) || !statSync(root).isDirectory()) continue
-      const entries = readdirSync(root, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)
-        .sort()
-      for (const name of entries) {
-        candidates.push(join(root, name, 'prefs.js'))
-      }
-    } catch {
-      // Ignore unreadable profile directories.
-    }
-  }
-  return candidates
-}
-
-function discoverPdfBaseDir(zoteroDir: string): string | undefined {
-  for (const prefsPath of listPrefsCandidates(zoteroDir)) {
-    const found = parseBaseAttachmentPathFromPrefs(prefsPath)
-    if (found) return found
-  }
-  return undefined
 }
 
 function copySqliteSnapshot(sourceDir: string, fileName: string, snapDir: string): string | undefined {
@@ -244,22 +197,14 @@ function loadBbtCitekeys(
 
       const columns = bbtDb.prepare('PRAGMA table_info(citekeys)').all()
       const colNames = new Set(columns.map((row) => asString(row.name)?.toLowerCase()).filter(Boolean))
-      const keyCol = colNames.has('citationkey')
-        ? 'citationKey'
-        : colNames.has('citekey')
-          ? 'citekey'
-          : undefined
+      const keyCol = colNames.has('citationkey') ? 'citationKey' : colNames.has('citekey') ? 'citekey' : undefined
       if (!keyCol) continue
 
       const hasItemKey = colNames.has('itemkey')
       const hasItemId = colNames.has('itemid')
       if (!hasItemKey && !hasItemId) continue
 
-      const selectCols = [
-        keyCol,
-        ...(hasItemKey ? ['itemKey'] : []),
-        ...(hasItemId ? ['itemID'] : []),
-      ]
+      const selectCols = [keyCol, ...(hasItemKey ? ['itemKey'] : []), ...(hasItemId ? ['itemID'] : [])]
       const rows = bbtDb.prepare(`SELECT ${selectCols.join(', ')} FROM citekeys`).all()
       for (const row of rows) {
         const citationKey = nonEmpty(asString(row[keyCol]))
@@ -320,259 +265,205 @@ function extractArxivId(extraArxiv: string | undefined, doi: string, url: string
   return undefined
 }
 
-function normalizePosixSlashes(p: string): string {
-  return p.replace(/\\/g, '/')
+function resolvePdf(raw: string, key: string, storageDir: string, baseDir?: string): string | undefined {
+  if (!/\.pdf$/i.test(raw)) return
+  if (isAbsolute(raw)) return existsSync(raw) ? raw : undefined
+  const stored = raw.startsWith('storage:')
+  const root = stored ? storageDir : baseDir
+  if (!root || !isAbsolute(root) || !(stored || raw.startsWith('attachments:'))) return
+  const relative = raw.slice(raw.indexOf(':') + 1).replace(/\\/g, '/')
+  if (!/^[a-zA-Z0-9_]+$/.test(key) || relative.split('/').some((part) => !part || part === '.' || part === '..')) return
+  const path = stored ? join(root, key, relative) : join(root, relative)
+  return existsSync(path) && containsPath(realpathSync(root), realpathSync(path)) ? path : undefined
 }
 
-function isAnyAbsolute(p: string): boolean {
-  return isAbsolute(p) || p.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(p)
-}
-
-function relativeInsideBase(baseDir: string, targetPath: string): string | undefined {
-  const isWin = /^[a-zA-Z]:[\\/]/.test(baseDir) || /^[a-zA-Z]:[\\/]/.test(targetPath)
-  const rel = isWin
-    ? win32.relative(baseDir, targetPath).replace(/\\/g, '/')
-    : posix.relative(normalizePosixSlashes(baseDir), normalizePosixSlashes(targetPath))
-  if (!rel || rel === '.' || rel === '..' || rel.startsWith('../') || isAnyAbsolute(rel)) {
-    return undefined
+export function zoteroInputs(dir: string): PaperInput[] {
+  const zoteroDir = resolve(expandTilde(dir))
+  const dbPath = join(zoteroDir, 'zotero.sqlite')
+  let isRegularDb: boolean
+  try {
+    isRegularDb = statSync(dbPath).isFile()
+  } catch {
+    isRegularDb = false
   }
-  return rel
-}
-
-function resolveAttachment(
-  rawPath: string,
-  attKey: string,
-  pdfBaseDir: string | undefined,
-): { filename: string; pdfPath?: string } {
-  if (rawPath.startsWith('attachments:')) {
-    const rel = normalizePosixSlashes(rawPath.slice('attachments:'.length)).replace(/^\/+/, '')
-    const filename = posix.basename(rel)
-    const safeRel =
-      rel.length > 0 && rel.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..')
-        ? rel
-        : undefined
-    return { filename, ...(safeRel ? { pdfPath: safeRel } : {}) }
-  }
-  if (rawPath.startsWith('storage:')) {
-    const file = normalizePosixSlashes(rawPath.slice('storage:'.length)).replace(/^\/+/, '')
-    const filename = posix.basename(file)
-    const safeStorage =
-      file.length > 0 && file.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..')
-        ? `storage:${attKey}/${file}`
-        : undefined
-    return { filename, ...(safeStorage ? { pdfPath: safeStorage } : {}) }
-  }
-  const normalized = normalizePosixSlashes(rawPath)
-  const filename = posix.basename(normalized)
-  if (isAnyAbsolute(rawPath) && pdfBaseDir) {
-    const rel = relativeInsideBase(pdfBaseDir, rawPath)
-    return { filename, ...(rel ? { pdfPath: rel } : {}) }
-  }
-  return { filename }
-}
-
-export class ZoteroSqliteSource implements MetadataSource {
-  readonly zoteroDir: string
-
-  constructor(zoteroDir: string) {
-    this.zoteroDir = resolve(expandTilde(zoteroDir))
+  if (!isRegularDb) {
+    throw new Error(
+      `Zotero database not found at ${dbPath}. Pass --zotero <dir> to a directory containing zotero.sqlite.`,
+    )
   }
 
-  load(): ZoteroSnapshot {
-    const dbPath = join(this.zoteroDir, 'zotero.sqlite')
-    let isRegularDb: boolean
-    try {
-      isRegularDb = statSync(dbPath).isFile()
-    } catch {
-      isRegularDb = false
+  const pdfBaseDir = parseBaseAttachmentPathFromPrefs(join(zoteroDir, 'prefs.js'))
+  const library = createHash('sha256').update(realpathSync(zoteroDir)).digest('hex')
+  const snapDir = mkdtempSync(join(tmpdir(), 'pc-zotero-snap-'))
+  let db: DatabaseSync | undefined
+
+  try {
+    const snapDbPath = copySqliteSnapshot(zoteroDir, 'zotero.sqlite', snapDir)
+    if (!snapDbPath) {
+      throw new Error(`Could not snapshot Zotero database at ${dbPath}`)
     }
-    if (!isRegularDb) {
-      throw new Error(
-        `Zotero database not found at ${dbPath}. Pass --zotero <dir> or set ZOTERO_PATH to a directory containing zotero.sqlite.`,
+    db = new DatabaseSync(snapDbPath)
+
+    const schemaNames = new Set(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
+        .all()
+        .map((row) => asString(row.name))
+        .filter((name): name is string => Boolean(name)),
+    )
+
+    const fieldsTable = schemaNames.has('fieldsCombined') ? 'fieldsCombined' : 'fields'
+    const itemTypesTable = schemaNames.has('itemTypesCombined') ? 'itemTypesCombined' : 'itemTypes'
+    const hasDeletedItems = schemaNames.has('deletedItems')
+    const deletedFilter = hasDeletedItems ? 'AND i.itemID NOT IN (SELECT itemID FROM deletedItems)' : ''
+
+    const itemRows = db
+      .prepare(
+        `SELECT i.*, i.key AS itemKey, it.typeName AS itemType
+         FROM items i
+         JOIN ${itemTypesTable} it ON it.itemTypeID = i.itemTypeID
+         WHERE it.typeName NOT IN ('attachment', 'note', 'annotation')
+           ${deletedFilter}
+         ORDER BY i.itemID ASC`,
       )
-    }
+      .all()
 
-    const pdfBaseDir = discoverPdfBaseDir(this.zoteroDir)
-    const snapDir = mkdtempSync(join(tmpdir(), 'pc-zotero-snap-'))
-    let db: DatabaseSync | undefined
-
-    try {
-      const snapDbPath = copySqliteSnapshot(this.zoteroDir, 'zotero.sqlite', snapDir)
-      if (!snapDbPath) {
-        throw new Error(`Could not snapshot Zotero database at ${dbPath}`)
-      }
-      db = new DatabaseSync(snapDbPath)
-
-      const schemaNames = new Set(
-        db
-          .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
-          .all()
-          .map((row) => asString(row.name))
-          .filter((name): name is string => Boolean(name)),
+    const fieldsByItemId = new Map<number, Map<string, string>>()
+    const fieldRows = db
+      .prepare(
+        `SELECT id.itemID, f.fieldName, idv.value
+         FROM itemData id
+         JOIN ${fieldsTable} f ON f.fieldID = id.fieldID
+         JOIN itemDataValues idv ON idv.valueID = id.valueID`,
       )
-
-      const fieldsTable = schemaNames.has('fieldsCombined') ? 'fieldsCombined' : 'fields'
-      const itemTypesTable = schemaNames.has('itemTypesCombined') ? 'itemTypesCombined' : 'itemTypes'
-      const hasDeletedItems = schemaNames.has('deletedItems')
-      const deletedFilter = hasDeletedItems
-        ? 'AND i.itemID NOT IN (SELECT itemID FROM deletedItems)'
-        : ''
-
-      const itemRows = db
-        .prepare(
-          `SELECT i.itemID, i.key AS itemKey, it.typeName AS itemType
-           FROM items i
-           JOIN ${itemTypesTable} it ON it.itemTypeID = i.itemTypeID
-           WHERE it.typeName NOT IN ('attachment', 'note', 'annotation')
-             ${deletedFilter}
-           ORDER BY i.itemID ASC`,
-        )
-        .all()
-
-      const fieldsByItemId = new Map<number, Map<string, string>>()
-      const fieldRows = db
-        .prepare(
-          `SELECT id.itemID, f.fieldName, idv.value
-           FROM itemData id
-           JOIN ${fieldsTable} f ON f.fieldID = id.fieldID
-           JOIN itemDataValues idv ON idv.valueID = id.valueID`,
-        )
-        .all()
-      for (const row of fieldRows) {
-        const itemId = asNumber(row.itemID)
-        const fieldName = asString(row.fieldName)
-        const value = asString(row.value)
-        if (itemId === undefined || !fieldName || value === undefined) continue
-        let itemFields = fieldsByItemId.get(itemId)
-        if (!itemFields) {
-          itemFields = new Map<string, string>()
-          fieldsByItemId.set(itemId, itemFields)
-        }
-        itemFields.set(fieldName, value)
+      .all()
+    for (const row of fieldRows) {
+      const itemId = asNumber(row.itemID)
+      const fieldName = asString(row.fieldName)
+      const value = asString(row.value)
+      if (itemId === undefined || !fieldName || value === undefined) continue
+      let itemFields = fieldsByItemId.get(itemId)
+      if (!itemFields) {
+        itemFields = new Map<string, string>()
+        fieldsByItemId.set(itemId, itemFields)
       }
-
-      const authorsByItemId = new Map<number, ReferenceAuthor[]>()
-      const creatorRows = db
-        .prepare(
-          `SELECT ic.itemID, c.firstName, c.lastName, ct.creatorType
-           FROM itemCreators ic
-           JOIN creators c ON c.creatorID = ic.creatorID
-           JOIN creatorTypes ct ON ct.creatorTypeID = ic.creatorTypeID
-           ORDER BY ic.itemID ASC, ic.orderIndex ASC`,
-        )
-        .all()
-      for (const row of creatorRows) {
-        const itemId = asNumber(row.itemID)
-        if (itemId === undefined) continue
-        let list = authorsByItemId.get(itemId)
-        if (!list) {
-          list = []
-          authorsByItemId.set(itemId, list)
-        }
-        list.push({
-          first: asString(row.firstName) ?? '',
-          last: asString(row.lastName) ?? '',
-          role: asString(row.creatorType) ?? 'author',
-        })
-      }
-
-      const attachmentsByItemId = new Map<number, Array<{ filename: string; pdfPath?: string }>>()
-      const attDeletedFilter = hasDeletedItems
-        ? 'AND att.itemID NOT IN (SELECT itemID FROM deletedItems)'
-        : ''
-      const attRows = db
-        .prepare(
-          `SELECT ia.parentItemID, att.key AS attKey, ia.path, ia.contentType
-           FROM itemAttachments ia
-           JOIN items att ON att.itemID = ia.itemID
-           WHERE ia.parentItemID IS NOT NULL
-             AND ia.path IS NOT NULL
-             ${attDeletedFilter}
-             AND (ia.contentType = 'application/pdf' OR LOWER(ia.path) LIKE '%.pdf')
-           ORDER BY ia.itemID ASC`,
-        )
-        .all()
-      for (const row of attRows) {
-        const parentId = asNumber(row.parentItemID)
-        const attKey = asString(row.attKey)
-        const rawPath = asString(row.path)
-        if (parentId === undefined || !attKey || !rawPath) continue
-        let list = attachmentsByItemId.get(parentId)
-        if (!list) {
-          list = []
-          attachmentsByItemId.set(parentId, list)
-        }
-        list.push(resolveAttachment(rawPath, attKey, pdfBaseDir))
-      }
-
-      const bbt = loadBbtCitekeys(this.zoteroDir, snapDir)
-
-      const items: ZoteroSourceItem[] = []
-      for (const row of itemRows) {
-        const itemId = asNumber(row.itemID)
-        const itemKey = asString(row.itemKey)
-        const itemType = asString(row.itemType)
-        if (itemId === undefined || !itemKey || !itemType) continue
-
-        const fields = fieldsByItemId.get(itemId) ?? new Map<string, string>()
-        const extraMeta = parseExtraField(fields.get('extra'))
-        const citationKey =
-          nonEmpty(fields.get('citationKey')) ??
-          extraMeta.citationKey ??
-          bbt.byItemKey.get(itemKey) ??
-          bbt.byItemId.get(itemId)
-
-        const doi = cleanDoi(fields.get('DOI') ?? extraMeta.doi)
-        const url = nonEmpty(fields.get('url'))
-        const venue =
-          nonEmpty(fields.get('publicationTitle')) ??
-          nonEmpty(fields.get('proceedingsTitle')) ??
-          nonEmpty(fields.get('conferenceName')) ??
-          nonEmpty(fields.get('bookTitle')) ??
-          ''
-
-        const item: ZoteroSourceItem = {
-          itemKey,
-          ...(citationKey ? { citationKey } : {}),
-          itemType,
-          title: fields.get('title') ?? '',
-          authors: authorsByItemId.get(itemId) ?? [],
-          published: parseZoteroDate(fields.get('date')),
-          venue,
-          ...(nonEmpty(fields.get('journalAbbreviation'))
-            ? { journalAbbreviation: nonEmpty(fields.get('journalAbbreviation')) }
-            : {}),
-          ...(nonEmpty(fields.get('publisher')) ? { publisher: nonEmpty(fields.get('publisher')) } : {}),
-          ...(nonEmpty(fields.get('place')) ? { place: nonEmpty(fields.get('place')) } : {}),
-          ...(nonEmpty(fields.get('volume')) ? { volume: nonEmpty(fields.get('volume')) } : {}),
-          ...(nonEmpty(fields.get('issue')) ? { issue: nonEmpty(fields.get('issue')) } : {}),
-          ...(nonEmpty(fields.get('pages')) ? { pages: nonEmpty(fields.get('pages')) } : {}),
-          ...(nonEmpty(fields.get('edition')) ? { edition: nonEmpty(fields.get('edition')) } : {}),
-          ...(nonEmpty(fields.get('series')) ? { series: nonEmpty(fields.get('series')) } : {}),
-          ...(nonEmpty(fields.get('language')) ? { language: nonEmpty(fields.get('language')) } : {}),
-          abstract: fields.get('abstractNote') ?? '',
-          doi,
-          ...(nonEmpty(fields.get('ISBN')) ? { isbn: nonEmpty(fields.get('ISBN')) } : {}),
-          ...(nonEmpty(fields.get('ISSN')) ? { issn: nonEmpty(fields.get('ISSN')) } : {}),
-          ...(extraMeta.pmid ? { pmid: extraMeta.pmid } : {}),
-          ...(extraMeta.pmcid ? { pmcid: extraMeta.pmcid } : {}),
-          ...(extractArxivId(extraMeta.arxivId, doi, url)
-            ? { arxivId: extractArxivId(extraMeta.arxivId, doi, url) }
-            : {}),
-          ...(url ? { url } : {}),
-          pdfAttachments: attachmentsByItemId.get(itemId) ?? [],
-        }
-        items.push(item)
-      }
-
-      return {
-        items,
-        ...(pdfBaseDir ? { pdfBaseDir } : {}),
-        zoteroDir: this.zoteroDir,
-      }
-    } finally {
-      db?.close()
-      rmSync(snapDir, { recursive: true, force: true })
+      itemFields.set(fieldName, value)
     }
+
+    const authorsByItemId = new Map<number, ReferenceAuthor[]>()
+    const creatorRows = db
+      .prepare(
+        `SELECT ic.itemID, c.firstName, c.lastName, ct.creatorType
+         FROM itemCreators ic
+         JOIN creators c ON c.creatorID = ic.creatorID
+         JOIN creatorTypes ct ON ct.creatorTypeID = ic.creatorTypeID
+         ORDER BY ic.itemID ASC, ic.orderIndex ASC`,
+      )
+      .all()
+    for (const row of creatorRows) {
+      const itemId = asNumber(row.itemID)
+      if (itemId === undefined) continue
+      let list = authorsByItemId.get(itemId)
+      if (!list) {
+        list = []
+        authorsByItemId.set(itemId, list)
+      }
+      list.push({
+        first: asString(row.firstName) ?? '',
+        last: asString(row.lastName) ?? '',
+        role: asString(row.creatorType) ?? 'author',
+      })
+    }
+
+    const attachmentsByItemId = new Map<number, string[]>()
+    const attDeletedFilter = hasDeletedItems ? 'AND att.itemID NOT IN (SELECT itemID FROM deletedItems)' : ''
+    const attRows = db
+      .prepare(
+        `SELECT ia.parentItemID, att.key AS attKey, ia.path, ia.contentType
+         FROM itemAttachments ia
+         JOIN items att ON att.itemID = ia.itemID
+         WHERE ia.parentItemID IS NOT NULL
+           AND ia.path IS NOT NULL
+           ${attDeletedFilter}
+           AND (ia.contentType = 'application/pdf' OR LOWER(ia.path) LIKE '%.pdf')
+         ORDER BY ia.itemID ASC`,
+      )
+      .all()
+    for (const row of attRows) {
+      const parentId = asNumber(row.parentItemID)
+      const attKey = asString(row.attKey)
+      const rawPath = asString(row.path)
+      if (parentId === undefined || !attKey || !rawPath) continue
+      let list = attachmentsByItemId.get(parentId)
+      if (!list) {
+        list = []
+        attachmentsByItemId.set(parentId, list)
+      }
+      const pdf = resolvePdf(rawPath, attKey, join(zoteroDir, 'storage'), pdfBaseDir)
+      if (pdf) list.push(pdf)
+    }
+
+    const bbt = loadBbtCitekeys(zoteroDir, snapDir)
+
+    const items: PaperInput[] = []
+    for (const row of itemRows) {
+      const itemId = asNumber(row.itemID)
+      const itemKey = asString(row.itemKey)
+      const itemType = asString(row.itemType)
+      if (itemId === undefined || !itemKey || !itemType) continue
+
+      const fields = fieldsByItemId.get(itemId) ?? new Map<string, string>()
+      const extraMeta = parseExtraField(fields.get('extra'))
+      const citationKey =
+        nonEmpty(fields.get('citationKey')) ??
+        extraMeta.citationKey ??
+        bbt.byItemKey.get(itemKey) ??
+        bbt.byItemId.get(itemId)
+
+      const doi = cleanDoi(fields.get('DOI') ?? extraMeta.doi)
+      const url = nonEmpty(fields.get('url'))
+      const venue =
+        nonEmpty(fields.get('publicationTitle')) ??
+        nonEmpty(fields.get('proceedingsTitle')) ??
+        nonEmpty(fields.get('conferenceName')) ??
+        nonEmpty(fields.get('bookTitle')) ??
+        ''
+
+      const paths = attachmentsByItemId.get(itemId) ?? []
+      const published = parseZoteroDate(fields.get('date'))
+      items.push({
+        source: { type: 'zotero', library: library + ':' + String(row.libraryID ?? 1), id: itemKey },
+        metadata: {
+          citationKey: citationKey ?? null,
+          item_type: itemType,
+          title: nonEmpty(fields.get('title')) ?? null,
+          authors: authorsByItemId.get(itemId) ?? null,
+          published: published.year ? published : null,
+          venue: venue || null,
+          journal_abbreviation: nonEmpty(fields.get('journalAbbreviation')) ?? null,
+          publisher: nonEmpty(fields.get('publisher')) ?? null,
+          place: nonEmpty(fields.get('place')) ?? null,
+          volume: nonEmpty(fields.get('volume')) ?? null,
+          issue: nonEmpty(fields.get('issue')) ?? null,
+          pages: nonEmpty(fields.get('pages')) ?? null,
+          edition: nonEmpty(fields.get('edition')) ?? null,
+          series: nonEmpty(fields.get('series')) ?? null,
+          language: nonEmpty(fields.get('language')) ?? null,
+          abstract: nonEmpty(fields.get('abstractNote')) ?? null,
+          doi: doi || null,
+          isbn: nonEmpty(fields.get('ISBN')) ?? null,
+          issn: nonEmpty(fields.get('ISSN')) ?? null,
+          pmid: extraMeta.pmid ?? null,
+          pmcid: extraMeta.pmcid ?? null,
+          arxiv_id: extractArxivId(extraMeta.arxivId, doi, url) ?? null,
+          url: url ?? null,
+        },
+        documents: paths.map((path, i) => ({ kind: i ? 'attachment' : 'pdf', path })),
+      })
+    }
+    return items
+  } finally {
+    db?.close()
+    rmSync(snapDir, { recursive: true, force: true })
   }
 }

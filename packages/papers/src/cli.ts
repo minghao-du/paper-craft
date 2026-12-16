@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { AstaClient, AstaError } from './asta.js'
-import { PaperStore } from './store.js'
-import type { ReferenceView, SearchResult, SearchScope, SearchSort } from './types.js'
+import { sourceInputs } from './sources.js'
+import { PaperLibrary } from './store.js'
+import type { PaperInput, PaperMetadata, ReferenceView, SearchResult, SearchScope, SearchSort } from './types.js'
 
 const RESPONSE_LIMIT = 128 * 1024
 
@@ -16,12 +17,16 @@ const HELP = `Usage:
   node --import tsx packages/papers/src/cli.ts <command> [options]
 
 Commands:
-  sync        Synchronize <library>/refs.jsonl with Zotero SQLite metadata and markdown files
-  check       Validate project .paper-craft/refs.jsonl and optionally repair legacy/stale entries
+  import      Copy local documents, BibTeX, identifiers, manual metadata or Zotero entries into the library
+  enrich      Fill missing data on one paper and report conflicts
+  update      Explicitly replace metadata fields (null clears a field)
+  merge       Merge duplicate papers into the first paper
+  cite        Pin and return a project citation key
+  check       Validate project .paper-craft/refs.jsonl
   list        List papers from global or project refs.jsonl
-  get         Fetch a single paper record by citation key id, DOI, or markdown path
+  get         Fetch a single paper record by stable ID, DOI, or markdown path
   read        Read bounded markdown line ranges for a paper
-  write-note  Write or overwrite a paper summary note in notes/<id>.md
+  write-note  Write or overwrite a paper summary note in files/<id>/notes.md
   search      Search papers by query and/or structured metadata filters
   asta        Discover papers and passages in the ASTA scientific corpus
   add         Add paper IDs from global refs.jsonl to the project refs.jsonl
@@ -29,15 +34,20 @@ Commands:
   export      Export records or BibTeX entries for global, project, or selected papers
 
 Global options:
-  --library <dir>           Paper markdown library directory (default: $PC_PAPERS_DIR or ~/papers)
-  --zotero <dir>            Zotero data directory (default: $ZOTERO_PATH or ~/Zotero)
+  --library <dir>           Paper library directory (default: $PC_PAPERS_DIR or ~/papers)
   --project <dir>           Project directory (resolves primary git checkout .paper-craft/refs.jsonl)
   --collection-file <path>  Explicit override path for project refs.jsonl
   -h, --help                Show this help message
 
 Command options:
-  sync        [--dry-run]
-  check       (--project <dir> | --collection-file <path>) [--repair] [--dry-run]
+  import      [source...] [--zotero <dir>] [--metadata <JSON>] [--attachment <path>...]
+  enrich      <id> [source] [--metadata <JSON>] [--attachment <path>...]
+              Sources: local .pdf, .md, .bib or directory, doi:..., arxiv:...
+              Metadata is a JSON object for a single input. Example: '{"title":"A study","published":{"year":2024}}'
+  update      <id> --metadata <JSON>
+  merge       <keep-id> <other-id>...
+  cite        <id> --project <dir>
+  check       (--project <dir> | --collection-file <path>)
   list        [--scope all|project] [--offset N] [--limit N]
   get         <idOrDoiOrMdPath> | --id <idOrDoiOrMdPath>
   read        <id> | --id <id> [--notes] [--start N] [--end N] [--start-line N] [--end-line N]
@@ -87,7 +97,12 @@ function nonblank(value: unknown, name: string): string {
   return value.trim()
 }
 
-function parseInteger(value: string | undefined, name: string, min: number, max = Number.MAX_SAFE_INTEGER): number | undefined {
+function parseInteger(
+  value: string | undefined,
+  name: string,
+  min: number,
+  max = Number.MAX_SAFE_INTEGER,
+): number | undefined {
   if (value === undefined) return undefined
   if (!/^\d+$/.test(value)) {
     invalid(`${name} must be an integer between ${min} and ${max}`)
@@ -122,7 +137,10 @@ function parseYearSpec(spec: string | undefined): { yearFrom?: number; yearTo?: 
   }
 }
 
-function resolveProjectRefsFile(projectDirArg: string | undefined, collectionFileArg: string | undefined): string | undefined {
+function resolveProjectRefsFile(
+  projectDirArg: string | undefined,
+  collectionFileArg: string | undefined,
+): string | undefined {
   if (collectionFileArg !== undefined) {
     return resolve(expandTilde(nonblank(collectionFileArg, '--collection-file')))
   }
@@ -175,8 +193,8 @@ function clipped(value: string, limit: number): string {
   return value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
 }
 
-function displayTitle<T extends { title: string }>(item: T): T {
-  return { ...item, title: clipped(item.title, 300) }
+function displayTitle<T extends { title: string | null }>(item: T): T {
+  return item.title ? { ...item, title: clipped(item.title, 300) } : item
 }
 
 function displayView(view: ReferenceView): ReferenceView {
@@ -188,7 +206,10 @@ function responseSize(result: unknown): number {
 }
 
 function commaList(value: string | undefined, name: string): string | undefined {
-  return value?.split(',').map((entry) => nonblank(entry, name)).join(',')
+  return value
+    ?.split(',')
+    .map((entry) => nonblank(entry, name))
+    .join(',')
 }
 
 function paperHeading(paper: { paperId: string; title?: unknown; year?: unknown; venue?: unknown }): string {
@@ -233,9 +254,9 @@ async function runAsta(argv: string[]): Promise<{ help: boolean; result?: unknow
     const fields = commaList(option('fields'), '--fields')
     const result = await new AstaClient(process.env.ASTA_API_KEY).paper(target, fields)
     const human = values.human
-      ? Object.entries(result).map(([field, value]) =>
-          `${field}\n${typeof value === 'string' ? value : JSON.stringify(value)}`,
-        ).join('\n\n')
+      ? Object.entries(result)
+          .map(([field, value]) => `${field}\n${typeof value === 'string' ? value : JSON.stringify(value)}`)
+          .join('\n\n')
       : undefined
     return { help: false, result, human }
   }
@@ -246,9 +267,7 @@ async function runAsta(argv: string[]): Promise<{ help: boolean; result?: unknow
     const year = option('year')?.trim()
     parseYearSpec(year)
     const result = await new AstaClient(process.env.ASTA_API_KEY).search(target, { limit, venue, year })
-    const human = values.human
-      ? result.papers.map(paperHeading).join('\n') || 'No papers found.'
-      : undefined
+    const human = values.human ? result.papers.map(paperHeading).join('\n') || 'No papers found.' : undefined
     return { help: false, result, human }
   }
 
@@ -256,7 +275,8 @@ async function runAsta(argv: string[]): Promise<{ help: boolean; result?: unknow
   if (papers && papers.split(',').length > 100) invalid('--papers accepts up to 100 paper IDs.')
   const result = await new AstaClient(process.env.ASTA_API_KEY).snippet(target, { limit, venue, papers })
   const human = values.human
-    ? result.snippets.map((entry) => `${paperHeading(entry.paper)}\n${entry.snippet}`).join('\n\n') || 'No snippets found.'
+    ? result.snippets.map((entry) => `${paperHeading(entry.paper)}\n${entry.snippet}`).join('\n\n') ||
+      'No snippets found.'
     : undefined
   return { help: false, result, human }
 }
@@ -264,7 +284,6 @@ async function runAsta(argv: string[]): Promise<{ help: boolean; result?: unknow
 function parseCommandArgs(command: string, rawArgs: string[]) {
   const shared = {
     library: { type: 'string' },
-    zotero: { type: 'string' },
     project: { type: 'string' },
     'collection-file': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
@@ -272,20 +291,24 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
 
   try {
     switch (command) {
-      case 'sync':
+      case 'import':
+      case 'enrich':
+      case 'update':
         return parseArgs({
           args: rawArgs,
-          allowPositionals: false,
-          strict: true,
-          options: { ...shared, 'dry-run': { type: 'boolean' } },
+          allowPositionals: true,
+          options: {
+            library: shared.library,
+            metadata: { type: 'string' },
+            ...(command === 'import' ? { zotero: { type: 'string' } } : {}),
+            ...(command !== 'update' ? { attachment: { type: 'string', multiple: true } } : {}),
+          },
         })
+      case 'merge':
+        return parseArgs({ args: rawArgs, allowPositionals: true, options: { library: shared.library } })
+      case 'cite':
       case 'check':
-        return parseArgs({
-          args: rawArgs,
-          allowPositionals: false,
-          strict: true,
-          options: { ...shared, repair: { type: 'boolean' }, 'dry-run': { type: 'boolean' } },
-        })
+        return parseArgs({ args: rawArgs, allowPositionals: command === 'cite', options: shared })
       case 'list':
         return parseArgs({
           args: rawArgs,
@@ -384,7 +407,11 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
   }
 }
 
-function run(argv: string[], io?: { stdinText?: string }): { help: boolean; result?: unknown } {
+function run(
+  argv: string[],
+  io?: { stdinText?: string },
+  zotero?: (dir: string) => PaperInput[],
+): { help: boolean; result?: unknown } {
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
     return { help: true }
   }
@@ -405,54 +432,84 @@ function run(argv: string[], io?: { stdinText?: string }): { help: boolean; resu
         ? resolve(expandTilde(process.env.PC_PAPERS_DIR))
         : join(homedir(), 'papers')
 
-  const zoteroDir =
-    typeof values.zotero === 'string'
-      ? resolve(expandTilde(nonblank(values.zotero, '--zotero')))
-      : process.env.ZOTERO_PATH
-        ? resolve(expandTilde(process.env.ZOTERO_PATH))
-        : join(homedir(), 'Zotero')
-
+  if (values.project !== undefined && values['collection-file'] !== undefined)
+    invalid('Specify only one project or collection file')
   const projectRefsFile = resolveProjectRefsFile(
     typeof values.project === 'string' ? values.project : undefined,
     typeof values['collection-file'] === 'string' ? values['collection-file'] : undefined,
   )
 
-  const store = new PaperStore({
-    libraryDir,
-    zoteroDir,
-    ...(projectRefsFile !== undefined ? { projectRefsFile } : {}),
-  })
+  const library = new PaperLibrary({ libraryDir })
+  const project = projectRefsFile ? library.forProject(projectRefsFile) : undefined
+  const store = project ?? library
+  if (values.scope === 'project' && !project) invalid('--scope project requires a project or collection file')
+  if (values.scope === 'all' && project) invalid('--scope all cannot be combined with a project')
 
   switch (command) {
-    case 'sync': {
-      const result = store.sync({ dryRun: Boolean(values['dry-run']) })
-      const display = { ...result, changes: result.changes.map(displayTitle) }
+    case 'import':
+    case 'enrich':
+    case 'update': {
+      const id = command === 'import' ? undefined : nonblank(positionals.shift(), 'paper id')
+      let metadata: Partial<PaperMetadata> | undefined
+      if (typeof values.metadata === 'string') {
+        metadata = JSON.parse(values.metadata)
+        if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata))
+          invalid('--metadata requires a JSON object')
+      }
+      if (command === 'update') {
+        if (!metadata || positionals.length) invalid('Provide <id> --metadata <JSON>')
+        return { help: false, result: library.update(id!, metadata) }
+      }
+      const { inputs, failures } = sourceInputs(positionals.map(expandTilde))
+      if (values.zotero !== undefined) {
+        if (!zotero) invalid('Use main() for the optional Zotero importer')
+        const dir = nonblank(values.zotero, '--zotero')
+        try {
+          inputs.push(...zotero(dir))
+        } catch (error) {
+          if (!positionals.length) throw error
+          failures.push({ status: 'failed', error: (error as Error).message })
+        }
+      }
+      if (metadata || values.attachment) {
+        if (inputs.length > 1 || failures.length) invalid('Metadata and attachments require one valid input')
+        const input = inputs[0] ?? (inputs[0] = {})
+        if (metadata) input.metadata = { ...input.metadata, ...metadata }
+        for (const path of (values.attachment as string[] | undefined) ?? []) {
+          ;(input.documents ??= []).push({ kind: 'attachment', path: resolve(expandTilde(path)) })
+        }
+      }
+      if (command === 'enrich') {
+        if (inputs.length !== 1 || failures.length) invalid(failures[0]?.error ?? 'Provide one source or metadata')
+        return { help: false, result: library.enrich(id!, inputs[0]) }
+      }
+      if (!inputs.length && !failures.length && !positionals.length && !values.zotero)
+        invalid('Provide an import source')
+      const result = [...library.import(inputs), ...failures]
       return {
         help: false,
-        result: responseSize(display) <= RESPONSE_LIMIT ? display : { ...result, changes: [], truncated: true },
+        result:
+          responseSize(result) <= RESPONSE_LIMIT
+            ? result
+            : {
+                total: result.length,
+                failed: result.filter((r) => r.status === 'failed').length,
+                truncated: true,
+              },
       }
     }
-
-    case 'check': {
-      if (projectRefsFile === undefined) {
-        invalid('Check requires --project <dir> or --collection-file <path>')
-      }
-      return {
-        help: false,
-        result: store.checkProject({
-          repair: Boolean(values.repair),
-          dryRun: Boolean(values['dry-run']),
-        }),
-      }
-    }
+    case 'merge':
+      return { help: false, result: library.merge(positionals) }
+    case 'cite':
+      if (!project || positionals.length !== 1) invalid('Provide one paper ID and a project')
+      return { help: false, result: { citationKey: project.cite(positionals[0]) } }
+    case 'check':
+      if (!project) invalid('Check requires --project <dir> or --collection-file <path>')
+      return { help: false, result: project.checkProject() }
 
     case 'list': {
       const scopeRaw =
-        typeof values.scope === 'string'
-          ? values.scope
-          : projectRefsFile !== undefined
-            ? 'project'
-            : 'all'
+        typeof values.scope === 'string' ? values.scope : projectRefsFile !== undefined ? 'project' : 'all'
       if (scopeRaw !== 'all' && scopeRaw !== 'project') {
         invalid('--scope must be all or project')
       }
@@ -507,6 +564,7 @@ function run(argv: string[], io?: { stdinText?: string }): { help: boolean; resu
     }
 
     case 'write-note': {
+      if (project) invalid('Notes are global, omit --project and --collection-file')
       if (positionals.length > 1 || (positionals.length === 1 && values.id !== undefined)) {
         invalid('Provide a single paper ID via positional argument or --id')
       }
@@ -531,14 +589,12 @@ function run(argv: string[], io?: { stdinText?: string }): { help: boolean; resu
         try {
           content = decoder.decode(readFileSync(0))
         } catch (error) {
-          invalid(
-            `Cannot read summary note from stdin: ${error instanceof Error ? error.message : String(error)}`,
-          )
+          invalid(`Cannot read summary note from stdin: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
       return {
         help: false,
-        result: store.writeNote(id, content, { overwrite: Boolean(values.overwrite) }),
+        result: library.writeNote(id, content, { overwrite: Boolean(values.overwrite) }),
       }
     }
 
@@ -640,17 +696,18 @@ function run(argv: string[], io?: { stdinText?: string }): { help: boolean; resu
 
     case 'add':
     case 'remove': {
+      if (!project) invalid('Provide a project or collection file')
       const ids = collectIds(positionals, Array.isArray(values.ids) ? (values.ids as string[]) : undefined)
       if (ids.length === 0) invalid(`Provide at least one paper ID to ${command}`)
       const includeIds = ids.length <= 100 && responseSize(ids) <= RESPONSE_LIMIT - 1024
       if (command === 'add') {
-        const result = store.add(ids)
+        const result = project.add(ids)
         return {
           help: false,
           result: includeIds ? result : { ...result, addedIds: [], alreadyPresentIds: [], truncated: true },
         }
       }
-      const result = store.remove(ids)
+      const result = project.remove(ids)
       return {
         help: false,
         result: includeIds ? result : { ...result, removedIds: [], alreadyAbsentIds: [], truncated: true },
@@ -659,8 +716,7 @@ function run(argv: string[], io?: { stdinText?: string }): { help: boolean; resu
 
     case 'export': {
       const rawIds = Array.isArray(values.ids) ? (values.ids as string[]) : undefined
-      const ids =
-        positionals.length > 0 || rawIds !== undefined ? collectIds(positionals, rawIds) : undefined
+      const ids = positionals.length > 0 || rawIds !== undefined ? collectIds(positionals, rawIds) : undefined
       const hasAll = Boolean(values.all)
       const hasProject = projectRefsFile !== undefined
       const scopeArg = typeof values.scope === 'string' ? values.scope : undefined
@@ -693,9 +749,7 @@ function run(argv: string[], io?: { stdinText?: string }): { help: boolean; resu
       }
 
       const outputPath =
-        typeof values.output === 'string'
-          ? resolve(expandTilde(nonblank(values.output, '--output')))
-          : undefined
+        typeof values.output === 'string' ? resolve(expandTilde(nonblank(values.output, '--output'))) : undefined
 
       if (values.bibtex) {
         const bibtex = store.exportBibtex({
@@ -717,7 +771,7 @@ function run(argv: string[], io?: { stdinText?: string }): { help: boolean; resu
         allRecords.push(...page.papers)
         offset = page.nextOffset
       }
-      const byId = new Map(allRecords.map((r) => [r.id, r]))
+      const byId = new Map(allRecords.flatMap((r) => [r.id, ...r.aliases].map((id) => [id, r] as const)))
       const selected =
         ids !== undefined
           ? ids.map((id) => {
@@ -766,10 +820,7 @@ function writeCliError(error: unknown, humanAsta: boolean): number {
   return 1
 }
 
-export function runLocalCli(
-  argv: string[] = process.argv.slice(2),
-  io?: { stdinText?: string },
-): number {
+export function runLocalCli(argv: string[] = process.argv.slice(2), io?: { stdinText?: string }): number {
   if (argv[0] === 'asta') {
     return writeCliError(new CliError('invalid_input', 'runLocalCli does not support async asta commands'), false)
   }
@@ -780,17 +831,22 @@ export function runLocalCli(
   }
 }
 
-export async function main(
-  argv: string[] = process.argv.slice(2),
-  io?: { stdinText?: string },
-): Promise<number> {
+export async function main(argv: string[] = process.argv.slice(2), io?: { stdinText?: string }): Promise<number> {
   const isAsta = argv[0] === 'asta'
+  if (argv[0] === 'import' && argv.some((arg) => arg === '--zotero' || arg.startsWith('--zotero='))) {
+    try {
+      const { zoteroInputs } = await import('./zotero.js')
+      return writeCliOutcome(run(argv, io, zoteroInputs))
+    } catch (error) {
+      return writeCliError(error, false)
+    }
+  }
   if (!isAsta) {
     return runLocalCli(argv, io)
   }
   const astaArgs = argv.slice(1)
   if (astaArgs[0] === '--human' && astaArgs.length > 1) {
-    [astaArgs[0], astaArgs[1]] = [astaArgs[1], astaArgs[0]]
+    ;[astaArgs[0], astaArgs[1]] = [astaArgs[1], astaArgs[0]]
   }
   const positionalSeparator = astaArgs.indexOf('--')
   const humanAsta = astaArgs.slice(0, positionalSeparator < 0 ? undefined : positionalSeparator).includes('--human')

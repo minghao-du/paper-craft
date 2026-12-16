@@ -165,6 +165,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@retorquere/bibtex-parser':
+        specifier: ^14.0.8
+        version: 14.0.8
     devDependencies:
       '@types/mdast':
         specifier: ^4.0.4
@@ -552,6 +556,9 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [win32]
+
+  '@retorquere/bibtex-parser@14.0.8':
+    resolution: {integrity: sha512-1w7Q8V/fJ8xCFhttpO7wQByjipsAwSNzAK+Pm5+gXWIHLxQ9D/ULP/WcR9OJeHKiWxqOHVUprPIwOlrzS1NKuA==}
 
   '@rolldown/binding-android-arm-eabi@1.2.16':
     resolution: {integrity: sha512-ia3DwAs0OsMGS7+IConptSiyk9pEXkOx/AbJ2n/lAGxH3QkWQus1t8d7gnAT38FCU2sQu8lUbeR6AiZFv4JxaA==}
@@ -1474,6 +1481,8 @@ snapshots:
 
   '@oxlint/binding-win32-x64-msvc@1.97.0':
     optional: true
+
+  '@retorquere/bibtex-parser@14.0.8': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.16':
     optional: true

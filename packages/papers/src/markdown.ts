@@ -1,29 +1,18 @@
-import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   accessSync,
   closeSync,
   constants,
-  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
 } from 'node:fs'
 import { basename, join } from 'node:path'
 import { isId, writeAtomicText } from './fs-utils.js'
-import type {
-  IdChange,
-  ReadOptions,
-  ReadResult,
-  Reference,
-  WriteNoteOptions,
-  WriteNoteResult,
-} from './types.js'
-import { cleanDoi } from './zotero.js'
+import type { ReadOptions, ReadResult, Reference, WriteNoteOptions, WriteNoteResult } from './types.js'
 
 interface SourceLine {
   start: number
@@ -42,13 +31,6 @@ export interface Document {
   visibleRawLines: string[]
   lines: SourceLine[]
   blocks: SourceBlock[]
-}
-
-export interface DocumentSignals {
-  title: string
-  dois: string[]
-  isbns: string[]
-  yearHint?: number
 }
 
 export const MAX_READ_LINES = 200
@@ -95,10 +77,6 @@ function openSource(root: string, relativePath: string): number {
   }
 }
 
-export function checkReadableSource(root: string, relativePath: string): void {
-  closeSync(openSource(root, relativePath))
-}
-
 export function readSource(root: string, relativePath: string): string {
   const fd = openSource(root, relativePath)
   try {
@@ -108,74 +86,6 @@ export function readSource(root: string, relativePath: string): string {
   } finally {
     closeSync(fd)
   }
-}
-
-export function discoverMarkdownFiles(libraryDir: string): string[] {
-  checkSourceRoot(libraryDir)
-  const directories = ['']
-  const mdFiles: string[] = []
-
-  for (let index = 0; index < directories.length; index++) {
-    const directory = directories[index]
-    const absoluteDirectory = join(libraryDir, directory)
-    try {
-      if (!lstatSync(absoluteDirectory).isDirectory() || realpathSync(absoluteDirectory) !== absoluteDirectory) {
-        throw new Error('Directory changed during discovery')
-      }
-
-      for (const entry of readdirSync(absoluteDirectory, { withFileTypes: true })) {
-        if (entry.name.startsWith('.')) continue
-        const relPath = directory ? `${directory}/${entry.name}` : entry.name
-        if (entry.isSymbolicLink()) {
-          throw new Error(`Symbolic link is not allowed in paper library: ${relPath}`)
-        }
-        if (directory === '' && entry.name.toLowerCase() === 'notes' && entry.isDirectory()) {
-          continue
-        }
-        if (entry.isDirectory()) {
-          directories.push(relPath)
-        } else if (entry.isFile() && relPath.toLowerCase().endsWith('.md')) {
-          mdFiles.push(relPath)
-        }
-      }
-    } catch (error) {
-      throw new Error(`Cannot discover markdown files in ${absoluteDirectory}: ${message(error)}`, { cause: error })
-    }
-  }
-
-  for (const relPath of [...directories, ...mdFiles]) {
-    const absolutePath = join(libraryDir, relPath)
-    try {
-      const stat = lstatSync(absolutePath)
-      const expectedKind = mdFiles.includes(relPath) ? stat.isFile() : stat.isDirectory()
-      if (!expectedKind || realpathSync(absolutePath) !== absolutePath) {
-        throw new Error('Source path changed')
-      }
-    } catch (error) {
-      throw new Error(`Cannot complete markdown discovery at ${absolutePath}: ${message(error)}`, { cause: error })
-    }
-  }
-
-  return mdFiles.sort()
-}
-
-export function slugifyStem(name: string): string {
-  return name
-    .replace(/\.(?:md|pdf)$/i, '')
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, '')
-    .trim()
-    .replace(/[\s-]+/g, '-')
-}
-
-export function normalizeTitle(title: string): string {
-  return title
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
 }
 
 function sourceLines(text: string): SourceLine[] {
@@ -313,7 +223,11 @@ function parseMarkdown(
     }
     if (blockStart && /^ {0,3}=+[ \t]*$/.test(content)) {
       if (title === undefined) {
-        title = searchableLines.slice(blockStart - 1, index).join(' ').trim().replace(/\s+/g, ' ')
+        title = searchableLines
+          .slice(blockStart - 1, index)
+          .join(' ')
+          .trim()
+          .replace(/\s+/g, ' ')
       }
       finishBlock(number)
       continue
@@ -339,53 +253,14 @@ export function loadDocument(root: string, relativePath: string): Document {
   return { text, lines, ...parseMarkdown(text, lines, relativePath) }
 }
 
-export function extractDocumentSignals(libraryDir: string, mdPath: string): DocumentSignals {
-  const doc = loadDocument(libraryDir, mdPath)
-  const headLines = doc.visibleRawLines.slice(0, 120)
-  const dois: string[] = []
-  const seenDois = new Set<string>()
-  const isbns: string[] = []
-  const seenIsbns = new Set<string>()
-  let yearHint: number | undefined
-
-  for (const line of headLines) {
-    for (const match of line.matchAll(/10\.\d{4,9}\/[^\s<>"'`\])},;]+/gi)) {
-      const cleaned = cleanDoi(match[0].replace(/[.,;:]+$/, ''))
-      const lower = cleaned.toLowerCase()
-      if (cleaned && !seenDois.has(lower)) {
-        seenDois.add(lower)
-        dois.push(cleaned)
-      }
-    }
-    for (const match of line.matchAll(/\bISBN(?:-1[03])?\s*:?\s*([0-9][0-9X-]{8,15}[0-9X])\b/gi)) {
-      const normalized = match[1].replace(/[-\s]/g, '').toUpperCase()
-      if ((normalized.length === 10 || normalized.length === 13) && !seenIsbns.has(normalized)) {
-        seenIsbns.add(normalized)
-        isbns.push(normalized)
-      }
-    }
-    if (yearHint === undefined) {
-      const yearMatch = /\b(1[5-9]\d{2}|20\d{2})\b/.exec(line)
-      if (yearMatch) {
-        yearHint = Number(yearMatch[1])
-      }
-    }
-  }
-
-  return {
-    title: doc.title,
-    dois,
-    isbns,
-    ...(yearHint !== undefined ? { yearHint } : {}),
-  }
-}
-
 export function noteRelativePath(id: string): string {
-  return `notes/${id}.md`
+  return `files/${id}/notes.md`
 }
 
-export function inspectNotesDir(libraryDir: string): boolean {
-  const notesDir = join(libraryDir, 'notes')
+export function inspectNotesDir(libraryDir: string, id: string): boolean {
+  const filesDir = join(libraryDir, 'files')
+  if (lstatSync(filesDir, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('Invalid files directory')
+  const notesDir = join(libraryDir, 'files', id)
   let stat
   try {
     stat = lstatSync(notesDir)
@@ -403,10 +278,10 @@ export function inspectNoteFile(
   libraryDir: string,
   id: string,
 ): { exists: false } | { exists: true; mtimeMs: number; size: number } {
-  if (!inspectNotesDir(libraryDir)) {
+  if (!inspectNotesDir(libraryDir, id)) {
     return { exists: false }
   }
-  const notePath = join(libraryDir, 'notes', `${id}.md`)
+  const notePath = join(libraryDir, noteRelativePath(id))
   let stat
   try {
     stat = lstatSync(notePath)
@@ -433,55 +308,6 @@ export function hasReadableNote(libraryDir: string, id: string): boolean {
 export function loadCleanNoteText(libraryDir: string, id: string): string {
   const doc = loadDocument(libraryDir, noteRelativePath(id))
   return doc.searchableText.replace(/\s+/g, ' ').trim()
-}
-
-export function planNoteRenames(libraryDir: string, idChanges: IdChange[]): Array<{ oldId: string; newId: string }> {
-  inspectNotesDir(libraryDir)
-  const renames: Array<{ oldId: string; newId: string }> = []
-  for (const change of idChanges) {
-    if (inspectNoteFile(libraryDir, change.oldId).exists) {
-      renames.push({ oldId: change.oldId, newId: change.newId })
-    }
-  }
-  const movingOldIds = new Set(renames.map((r) => r.oldId))
-  for (const { oldId, newId } of renames) {
-    const dest = inspectNoteFile(libraryDir, newId)
-    if (dest.exists && !movingOldIds.has(newId)) {
-      throw new Error(
-        `Paper sync failed: cannot rename note ${noteRelativePath(oldId)} to ${noteRelativePath(newId)} because destination note already exists`,
-      )
-    }
-  }
-  return renames
-}
-
-export function applyNoteRenames(libraryDir: string, renames: Array<{ oldId: string; newId: string }>): void {
-  if (renames.length === 0) return
-  const notesDir = join(libraryDir, 'notes')
-  const staged: Array<{ oldPath: string; tempPath: string; newPath: string }> = []
-  try {
-    for (const { oldId, newId } of renames) {
-      const oldPath = join(notesDir, `${oldId}.md`)
-      const tempPath = join(notesDir, `.note-rename-${randomUUID()}.tmp`)
-      const newPath = join(notesDir, `${newId}.md`)
-      renameSync(oldPath, tempPath)
-      staged.push({ oldPath, tempPath, newPath })
-    }
-    for (const item of staged) {
-      renameSync(item.tempPath, item.newPath)
-    }
-  } catch (error) {
-    for (const item of staged) {
-      try {
-        if (existsSync(item.tempPath) && !existsSync(item.oldPath)) {
-          renameSync(item.tempPath, item.oldPath)
-        }
-      } catch {
-        // Preserve primary rename error.
-      }
-    }
-    throw error
-  }
 }
 
 export function writeNoteDocument(
@@ -515,13 +341,13 @@ export function writeNoteDocument(
     )
   }
 
-  const notesDir = join(libraryDir, 'notes')
-  if (!inspectNotesDir(libraryDir)) {
+  const notesDir = join(libraryDir, 'files', id)
+  if (!inspectNotesDir(libraryDir, id)) {
     mkdirSync(notesDir, { recursive: true })
-    inspectNotesDir(libraryDir)
+    inspectNotesDir(libraryDir, id)
   }
 
-  const notePath = join(notesDir, `${id}.md`)
+  const notePath = join(notesDir, 'notes.md')
   writeAtomicText(notePath, finalContent, 'note')
 
   return {
@@ -536,6 +362,8 @@ export function writeNoteDocument(
 
 export function readMarkdownRange(libraryDir: string, ref: Reference, options: ReadOptions = {}): ReadResult {
   const useNotes = Boolean(options.notes)
+  const path = useNotes ? noteRelativePath(ref.id) : ref.md_path
+  if (!path) throw new Error(`Paper ${ref.id} has no Markdown. Import or parse the primary text first.`)
   let doc: Document
   let startLine: number
   let endLine: number
@@ -566,7 +394,7 @@ export function readMarkdownRange(libraryDir: string, ref: Reference, options: R
     ) {
       throw new Error(`Paper read range must contain 1–${MAX_READ_LINES} lines using positive, inclusive line numbers`)
     }
-    doc = loadDocument(libraryDir, ref.md_path)
+    doc = loadDocument(libraryDir, path)
     maxChars = MAX_READ_CHARS
     longLineLabel = 'Paper'
   }
@@ -581,7 +409,9 @@ export function readMarkdownRange(libraryDir: string, ref: Reference, options: R
   while (returnedEnd < Math.min(endLine, lines.length)) {
     const line = lines[returnedEnd]
     if (line.end - line.start > maxChars) {
-      throw new Error(`${longLineLabel} ${ref.id} line ${returnedEnd + 1} exceeds the ${maxChars}-character output limit`)
+      throw new Error(
+        `${longLineLabel} ${ref.id} line ${returnedEnd + 1} exceeds the ${maxChars}-character output limit`,
+      )
     }
     if (line.end - start > maxChars) break
     returnedEnd++
@@ -590,8 +420,9 @@ export function readMarkdownRange(libraryDir: string, ref: Reference, options: R
   return {
     id: ref.id,
     source: useNotes ? 'notes' : 'paper',
-    md_path: ref.md_path,
-    mdPath: join(libraryDir, ...ref.md_path.split('/')),
+    md_path: path,
+    mdPath: join(libraryDir, path),
+    contentHash: 'sha256:' + createHash('sha256').update(text).digest('hex'),
     title: ref.title || title,
     text: returnedEnd >= startLine ? text.slice(start, lines[returnedEnd - 1].end) : '',
     startLine,

@@ -1,11 +1,11 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { compileQuery, formatFtsPhrase, matchQuery } from '../../search-query/src/query.js'
-import { inspectNoteFile, loadCleanNoteText } from './markdown.js'
+import { inspectNoteFile, loadCleanNoteText, loadDocument } from './markdown.js'
 import type { Reference } from './types.js'
 
-const INDEX_SCHEMA_VERSION = '1'
+const INDEX_SCHEMA_VERSION = '2'
 const FIELD_WEIGHTS = {
   title: 10.0,
   authors_text: 4.0,
@@ -46,6 +46,7 @@ interface MatchedFtsRow {
   fts_score: number
   note_snip: string
   abs_snip: string
+  body_snip: string
 }
 
 interface TokenizerProbe {
@@ -81,11 +82,12 @@ function isReadOnlyError(error: unknown): boolean {
 }
 
 function formatAuthorsText(ref: Reference): string {
-  return ref.authors.map((a) => (a.first ? `${a.first} ${a.last}` : a.last)).join(', ')
+  return (ref.authors ?? []).map((a) => (a.first ? `${a.first} ${a.last}` : a.last)).join(', ')
 }
 
-function computeRefDigest(ref: Reference, authorsText: string): string {
-  return JSON.stringify([ref.title, authorsText, ref.abstract, ref.venue])
+function computeRefDigest(libraryDir: string, ref: Reference, authorsText: string): string {
+  const doc = ref.md_path ? lstatSync(join(libraryDir, ref.md_path), { throwIfNoEntry: false }) : undefined
+  return JSON.stringify([ref.title, authorsText, ref.abstract, ref.venue, ref.md_path, doc?.ctimeMs, doc?.size])
 }
 
 const TOKEN_RE = /[\p{L}\p{N}]+/gu
@@ -113,8 +115,7 @@ function schemaIsCurrent(db: DatabaseSync): boolean {
       .all()
     if (tables.length !== REQUIRED_TABLES.length) return false
     const meta = db.prepare("SELECT value FROM index_meta WHERE key = 'schema_version'").get() as
-      | { value?: unknown }
-      | undefined
+      { value?: unknown } | undefined
     return meta?.value === INDEX_SCHEMA_VERSION
   } catch {
     return false
@@ -151,6 +152,7 @@ function recreateSchema(db: DatabaseSync): void {
         notes,
         abstract,
         venue,
+        body,
         tokenize = 'porter unicode61'
       );
 
@@ -177,7 +179,7 @@ function prepareIndexedInputs(
 
   for (const ref of globalRefs) {
     const authorsText = formatAuthorsText(ref)
-    const refDigest = computeRefDigest(ref, authorsText)
+    const refDigest = computeRefDigest(libraryDir, ref, authorsText)
     const noteInfo = inspectNoteFile(libraryDir, ref.id)
     notePresence.set(ref.id, noteInfo.exists)
     inputs.push({ ref, authorsText, refDigest, noteInfo })
@@ -256,7 +258,7 @@ function healIndex(db: DatabaseSync, libraryDir: string, inputs: IndexedRefInput
     const deleteFtsStmt = db.prepare('DELETE FROM refs_fts WHERE id = ?')
     const deleteMetaStmt = db.prepare('DELETE FROM doc_meta WHERE id = ?')
     const insertFtsStmt = db.prepare(
-      'INSERT INTO refs_fts (id, title, authors_text, notes, abstract, venue) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO refs_fts (id, title, authors_text, notes, abstract, venue, body) VALUES (?, ?, ?, ?, ?, ?, ?)',
     )
     const upsertMetaStmt = db.prepare(
       'INSERT OR REPLACE INTO doc_meta (id, ref_digest, note_present, note_mtime_ms, note_size, note_clean) VALUES (?, ?, ?, ?, ?, ?)',
@@ -273,11 +275,14 @@ function healIndex(db: DatabaseSync, libraryDir: string, inputs: IndexedRefInput
       }
       insertFtsStmt.run(
         item.ref.id,
-        item.ref.title,
+        item.ref.title ?? '',
         item.authorsText,
         item.noteClean,
-        item.ref.abstract,
-        item.ref.venue,
+        item.ref.abstract ?? '',
+        item.ref.venue ?? '',
+        item.ref.md_path && lstatSync(join(libraryDir, item.ref.md_path), { throwIfNoEntry: false })
+          ? loadDocument(libraryDir, item.ref.md_path).searchableText
+          : '',
       )
       upsertMetaStmt.run(
         item.ref.id,
@@ -402,9 +407,10 @@ function runFtsQuery(db: DatabaseSync, matchExpr: string, candidateIds: Set<stri
          notes,
          abstract,
          venue,
-         -bm25(refs_fts, 0.0, 10.0, 4.0, 3.0, 2.0, 1.0) AS fts_score,
+         -bm25(refs_fts, 0.0, 10.0, 4.0, 3.0, 2.0, 1.0, 0.5) AS fts_score,
          snippet(refs_fts, 3, '\u0001', '\u0002', '…', 32) AS note_snip,
-         snippet(refs_fts, 4, '\u0001', '\u0002', '…', 32) AS abs_snip
+         snippet(refs_fts, 4, '\u0001', '\u0002', '…', 32) AS abs_snip,
+         snippet(refs_fts, 6, '\u0001', '\u0002', '…', 32) AS body_snip
        FROM refs_fts
        WHERE refs_fts MATCH ?`,
     )
@@ -457,11 +463,11 @@ function computeAvgFieldLengths(
   }
 
   for (const item of inputs) {
-    totals.title += countFieldTokens(item.ref.title)
+    totals.title += countFieldTokens(item.ref.title ?? '')
     totals.authors_text += countFieldTokens(item.authorsText)
     totals.notes += countFieldTokens(noteCleanById.get(item.ref.id) ?? '')
-    totals.abstract += countFieldTokens(item.ref.abstract)
-    totals.venue += countFieldTokens(item.ref.venue)
+    totals.abstract += countFieldTokens(item.ref.abstract ?? '')
+    totals.venue += countFieldTokens(item.ref.venue ?? '')
   }
 
   const count = Math.max(1, inputs.length)
@@ -534,8 +540,7 @@ function scoreMatchedRow(
   for (const field of FIELD_NAMES) {
     const fieldText = row[field]
     if (!fieldText) continue
-    const clausesForField =
-      field === 'title' ? [...queryClauses, ...titleClauses] : queryClauses
+    const clausesForField = field === 'title' ? [...queryClauses, ...titleClauses] : queryClauses
     if (clausesForField.length === 0) continue
 
     const tokens = probe.tokenize(fieldText)
@@ -543,24 +548,10 @@ function scoreMatchedRow(
     const dl = Math.max(1, countFieldTokens(fieldText))
 
     if (queryClauses.length > 0) {
-      score += scoreFieldClauses(
-        tokens,
-        dl,
-        avgdl[field],
-        FIELD_WEIGHTS[field],
-        queryClauses,
-        idfMap,
-      )
+      score += scoreFieldClauses(tokens, dl, avgdl[field], FIELD_WEIGHTS[field], queryClauses, idfMap)
     }
     if (field === 'title' && titleClauses.length > 0) {
-      score += scoreFieldClauses(
-        tokens,
-        dl,
-        avgdl.title,
-        FIELD_WEIGHTS.title,
-        titleClauses,
-        idfMap,
-      )
+      score += scoreFieldClauses(tokens, dl, avgdl.title, FIELD_WEIGHTS.title, titleClauses, idfMap)
     }
   }
 
@@ -577,10 +568,6 @@ function extractSnippet(noteSnip: string, absSnip: string): string | undefined {
   return clipped(cleaned, MAX_SNIPPET_CHARS)
 }
 
-export function syncSearchIndex(libraryDir: string, globalRefs: Reference[]): void {
-  withSyncedIndex(libraryDir, globalRefs, () => undefined)
-}
-
 export function executeCatalogSearch(options: {
   libraryDir: string
   globalRefs: Reference[]
@@ -590,10 +577,8 @@ export function executeCatalogSearch(options: {
 }): CatalogSearchResult {
   const probe = createTokenizerProbe()
   try {
-    const queryClauses =
-      options.query !== undefined ? compileSearchClauses(probe, options.query, 'query') : []
-    const titleClauses =
-      options.title !== undefined ? compileSearchClauses(probe, options.title, 'title') : []
+    const queryClauses = options.query !== undefined ? compileSearchClauses(probe, options.query, 'query') : []
+    const titleClauses = options.title !== undefined ? compileSearchClauses(probe, options.title, 'title') : []
 
     return withSyncedIndex(options.libraryDir, options.globalRefs, (db, inputs, notePresence, noteCleanById) => {
       if (inputs.length === 0 || options.candidateIds.size === 0) {
@@ -622,7 +607,7 @@ export function executeCatalogSearch(options: {
 
       const hits: CatalogHit[] = matchedRows.map((row) => {
         const score = scoreMatchedRow(row, probe, queryClauses, titleClauses, idfMap, avgdl)
-        const snippet = extractSnippet(row.note_snip, row.abs_snip)
+        const snippet = extractSnippet(row.note_snip, row.abs_snip) ?? extractSnippet(row.body_snip, '')
         return {
           id: row.id,
           score,

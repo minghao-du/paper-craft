@@ -1,11 +1,11 @@
 # Paper Summary Note Specification
 
-Reference specification for drafting `~/papers/notes/<id>.md`.
+Reference specification for drafting `~/papers/files/<id>/notes.md`.
 
 ## Role & Language
 
-- Write strictly in **English** to align with Zotero metadata and SQLite FTS5 `porter unicode61` indexing.
-- Author a project-agnostic, standalone summary of what the paper actually did and what makes it innovative. Store project-specific interpretations in `research-state/` rather than global `~/papers/notes/`.
+- Write strictly in **English**.
+- Author a project-agnostic, standalone summary of what the paper actually did and what makes it innovative. Store project-specific interpretations in `research-state/` rather than global notes.
 
 ## Editorial Scope & Length
 

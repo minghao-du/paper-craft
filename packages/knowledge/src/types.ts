@@ -175,7 +175,6 @@ export interface ProjectKnowledgeCheckResult {
 
 export interface PaperCatalogEntry {
   id: string;
-  zoteroKey?: string;
   doi?: string;
 }
 
