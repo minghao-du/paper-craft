@@ -8,7 +8,6 @@ import {
   decodeUtf8Strict,
   hasErrnoCode,
   readFileUtf8Contained,
-  withFileLock,
   writeAtomicText,
 } from './fs-utils.js';
 import {
@@ -24,7 +23,8 @@ import {
   validateKnowledgeRelPath,
   validateVirtualSnapshot,
 } from './model.js';
-import { SearchTopicFile, searchKnowledgeIndex } from './search-index.js';
+import { withLibraryLock } from '../../search-query/src/library-lock.js';
+import { beginKnowledgeWrite, refreshKnowledgeIndex, searchKnowledgeIndex } from './search-index.js';
 import {
   ApplyResult,
   AssessStatusResult,
@@ -198,26 +198,6 @@ export class KnowledgeStore {
       files.set(relPath, decodeUtf8Strict(readFileSync(absPath), absPath));
     });
     return files;
-  }
-
-  private *listSearchTopics(canonicalRoot: string, domains: string[]): Iterable<SearchTopicFile> {
-    for (const domain of domains) {
-      const files: SearchTopicFile[] = [];
-      this.visitDomainMarkdown(canonicalRoot, domain, (relPath, absPath) => {
-        const topicPath = relPath.slice(domain.length + 1);
-        if (topicPath === 'README.md') return;
-        const stat = statSync(absPath, { bigint: true, throwIfNoEntry: false });
-        if (!stat?.isFile()) return;
-        const { dev, ino, size, mtimeNs, ctimeNs } = stat;
-        files.push({
-          domain,
-          topicPath,
-          fingerprint: [dev, ino, size, mtimeNs, ctimeNs].join(':'),
-          read: () => readFileUtf8Contained(this.libraryDir, canonicalRoot, relPath.split('/')),
-        });
-      });
-      yield* files;
-    }
   }
 
   private resolvePrimaryCheckout(projectDir: string): string {
@@ -486,6 +466,14 @@ export class KnowledgeStore {
     };
   }
 
+  refreshIndex(options: { rebuild?: boolean } = {}) {
+    return withLibraryLock(this.libraryDir, () => {
+      const root = this.getCanonicalLibraryRoot();
+      const { files, topLevelDirs } = this.loadAllMarkdownFiles();
+      return refreshKnowledgeIndex(root, files, topLevelDirs.filter(isValidDomainSlug), options.rebuild ?? false);
+    });
+  }
+
   search(
     query: string,
     options: { domains?: string[]; all?: boolean; limit?: number } = {},
@@ -498,10 +486,8 @@ export class KnowledgeStore {
     }
 
     const canonicalRoot = this.ensureLibraryDirOrNull();
-    let domainsSearched: string[];
-    if (options.all) {
-      domainsSearched = canonicalRoot ? this.discoverDomainDirs(canonicalRoot) : [];
-    } else if (options.domains !== undefined && options.domains.length > 0) {
+    let domainsSearched: string[] | undefined;
+    if (!options.all && options.domains?.length) {
       const seen = new Set<string>();
       domainsSearched = [];
       for (const d of options.domains) {
@@ -514,17 +500,15 @@ export class KnowledgeStore {
         }
       }
       domainsSearched.sort();
-    } else if (this.projectDir !== undefined) {
+    } else if (!options.all && this.projectDir !== undefined) {
       domainsSearched = this.resolveProjectDomains(this.projectDir);
-    } else {
-      domainsSearched = canonicalRoot ? this.discoverDomainDirs(canonicalRoot) : [];
     }
 
-    if (!canonicalRoot || domainsSearched.length === 0) {
+    if (!canonicalRoot || domainsSearched?.length === 0) {
       return {
         hits: [],
         totalMatched: 0,
-        domainsSearched,
+        domainsSearched: domainsSearched ?? [],
         matchMode: 'all_terms',
       };
     }
@@ -532,7 +516,6 @@ export class KnowledgeStore {
     return searchKnowledgeIndex(query, {
       libraryRoot: canonicalRoot,
       domainsSearched,
-      listTopics: () => this.listSearchTopics(canonicalRoot, domainsSearched),
       limit: options.limit,
     });
   }
@@ -832,8 +815,7 @@ export class KnowledgeStore {
       }
     }
 
-    const lockPath = join(this.libraryDir, '.lock');
-    return withFileLock(lockPath, () => {
+    return withLibraryLock(this.libraryDir, () => {
       const canonicalRoot = this.getCanonicalLibraryRoot();
       const loaded = this.loadAllMarkdownFiles();
       const currentFiles = loaded.files;
@@ -943,6 +925,9 @@ export class KnowledgeStore {
         assertSymlinkContainment(this.libraryDir, canonicalRoot, [batch.domain, '.meta', 'ingestion.jsonl']);
       }
 
+      const finishIndex = changedFilesMap.size
+        ? beginKnowledgeWrite(canonicalRoot, loaded, nextFiles, changedFilesMap)
+        : undefined;
       for (const [relPath, content] of writes.entries()) {
         writeAtomicText(join(this.libraryDir, ...relPath.split('/')), content, 'topic');
       }
@@ -962,6 +947,7 @@ export class KnowledgeStore {
         );
       }
 
+      const indexWarning = finishIndex?.();
       const changedFiles = [...changedFilesMap.entries()]
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([path, digest]) => ({ path, digest }));
@@ -969,6 +955,7 @@ export class KnowledgeStore {
       return {
         domain: batch.domain,
         changedFiles,
+        ...(indexWarning ? { indexWarning } : {}),
         recordedAssessment,
         integrity,
       };

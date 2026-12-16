@@ -157,6 +157,7 @@ describe('Issue #38: Workspace Config E2E', () => {
       'init',
       '--receipt-root', receiptRoot,
       '--root-issue', '38',
+      '--workflow', writeManualWorkflow(testEnv.dir),
       '--repo-dir', repoDir,
     ]);
     expect(initKernelRes.status, initKernelRes.stderr).toBe(0);
@@ -279,6 +280,7 @@ describe('Issue #38: Workspace Config E2E', () => {
       'init',
       '--receipt-root', receiptRoot,
       '--root-issue', '50',
+      '--workflow', writeManualWorkflow(testEnv.dir),
       '--repo-dir', repoDir,
     ]);
     const dispatchRes = runDispatchTaskCli(receiptRoot, {
@@ -342,6 +344,7 @@ describe('Issue #38: Workspace Config E2E', () => {
       'init',
       '--receipt-root', receiptRoot,
       '--root-issue', '39',
+      '--workflow', writeManualWorkflow(testEnv.dir),
       '--repo-dir', repoDir,
     ]);
     const dispatchRes = runDispatchTaskCli(receiptRoot, {

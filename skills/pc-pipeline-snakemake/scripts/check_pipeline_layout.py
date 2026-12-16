@@ -10,12 +10,16 @@ and workflow/AGENTS.md stage registration using Python 3.11+ stdlib only.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 NUMERIC_PREFIX_RE = re.compile(r"^\d+_")
 RULE_OR_CHECKPOINT_RE = re.compile(r"^(?:rule|checkpoint)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:")
@@ -638,6 +642,163 @@ def check_pipeline_layout(repo_dir: Path) -> dict[str, object]:
     }
 
 
+# Analyze only source inputs. Never traverse generated roots or dereference a
+# worktree link. Use the same filesystem rules on both projections.
+EXCLUDED_ROOTS = {"processed", "results", "logs", "data"}
+SOURCE_ROOTS = {"workflow", "tests", "config", "resources"}
+
+
+def _source_path(path: Path) -> bool:
+    if path.parts[0] in EXCLUDED_ROOTS or IGNORED_WALK_DIRS.intersection(path.parts):
+        return False
+    return path.parts[0] in SOURCE_ROOTS or path.name.lower().endswith(".sbatch")
+
+
+def _working_sources(repo: Path):
+    def fail(error: OSError) -> None:
+        raise error
+
+    for root, dirs, files in os.walk(repo, onerror=fail):
+        parent = Path(root)
+        dirs[:] = [
+            name for name in dirs
+            if name not in IGNORED_WALK_DIRS and not (parent == repo and name in EXCLUDED_ROOTS)
+            and not (parent / name).is_symlink()
+        ]
+        for name in files:
+            path = parent / name
+            rel = path.relative_to(repo)
+            if _source_path(rel) and not path.is_symlink() and path.is_file():
+                yield rel, path.read_bytes()
+
+
+def _git(repo: Path, *args: str, data: bytes = b"") -> bytes:
+    return subprocess.check_output(["git", *args], cwd=repo, input=data)
+
+
+def _tree_sources(repo: Path, tree: str):
+    blobs = []
+    for entry in _git(repo, "ls-tree", "-rz", "--full-tree", tree).split(b"\0"):
+        if not entry:
+            continue
+        meta, raw_path = entry.split(b"\t", 1)
+        mode, _, oid = meta.split()
+        path = Path(os.fsdecode(raw_path))
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("Unsafe Git tree entry")
+        if mode.startswith(b"100") and _source_path(path):
+            blobs.append((path, oid))
+    # Read raw blobs (no checkout filters, export-ignore, or symlinks).
+    data = _git(repo, "cat-file", "--batch", data=b"".join(oid + b"\n" for _, oid in blobs))
+    offset = 0
+    for path, expected in blobs:
+        end = data.index(b"\n", offset)
+        oid, kind, size = data[offset:end].split()
+        offset = end + 1 + int(size)
+        if oid != expected or kind != b"blob" or data[offset:offset + 1] != b"\n":
+            raise ValueError("Invalid Git blob response")
+        yield path, data[end + 1:offset]
+        offset += 1
+
+
+def _project_sources(repo: Path, tree: str | None, root: Path) -> dict[str, str]:
+    sources = _tree_sources(repo, tree) if tree else _working_sources(repo)
+    fingerprints = {}
+    root.mkdir()
+    for rel, content in sources:
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("xb") as file:
+            file.write(content)
+        fingerprints[rel.as_posix()] = hashlib.sha256(content).hexdigest()
+    return fingerprints
+
+
+def _snapshot(repo: Path, tree: str | None, root: Path, manifest: dict | None):
+    if manifest is None:
+        fingerprints = _project_sources(repo, tree, root)
+    else:
+        # Reproject only regular source files. Never run the full audit on an
+        # unverified transfer directory, even if it contains unexpected links.
+        fingerprints = _project_sources(repo / root.name, None, root)
+        if fingerprints != manifest[root.name]:
+            raise ValueError(f"Incomplete or changed {root.name} source snapshot")
+    report = check_pipeline_layout(root)
+    applicable = (root / "workflow/Snakefile").is_file() or (root / "workflow/rules").is_dir()
+    if not applicable:
+        report.update(ok=True, errors=[])
+    report.update(repo_dir=str(repo), applicable=applicable)
+    return report, fingerprints
+
+
+def _identity(finding: dict[str, str]):
+    # Preserve the offending rule or literal, ignoring line-number drift.
+    message = re.sub(r" at line \d+ ", " ", finding["message"])
+    return finding["code"], finding["path"], message
+
+
+def _affected(finding: dict[str, str], changed: set[str]) -> bool:
+    path = finding["path"]
+    if finding["code"] == "UNREGISTERED_STAGE_IN_WORKFLOW_AGENTS":
+        module = finding["message"].split("'")[1]
+        if f"workflow/rules/{module}.smk" in changed:
+            return True
+    return path in changed or any(name.startswith(path + "/") for name in changed)
+
+
+def compare_sources(args):
+    repo = args.repo_dir.resolve()
+
+    def resolve(ref: str | None):
+        if ref is None:
+            return None
+        return _git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{tree}").decode().strip()
+
+    manifest = None
+    if args.snapshot:
+        repo = args.snapshot.resolve()
+        manifest = json.loads((repo / "manifest.json").read_text(encoding="utf-8"))
+        candidate_tree, baseline_tree = manifest["candidate_tree"], manifest["baseline_tree"]
+    else:
+        candidate_tree, baseline_tree = resolve(args.tree), resolve(args.baseline)
+
+    if args.export_sources:
+        # Export is a source transfer operation only. Publish the manifest last.
+        target = args.export_sources.resolve()
+        if target.is_relative_to(repo):
+            raise ValueError("Export sources outside the checkout")
+        target.mkdir()
+        files = {
+            "candidate_tree": candidate_tree, "baseline_tree": baseline_tree,
+            "candidate": _project_sources(repo, candidate_tree, target / "candidate"),
+            "baseline": _project_sources(repo, baseline_tree, target / "baseline"),
+        }
+        (target / "manifest.json").write_text(json.dumps(files), encoding="utf-8")
+        return None
+
+    previous = Counter()
+    changed = set()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        report, current = _snapshot(repo, candidate_tree, root / "candidate", manifest)
+        if baseline_tree and (report["errors"] or manifest is not None):
+            prior, original = _snapshot(repo, baseline_tree, root / "baseline", manifest)
+            previous.update(map(_identity, prior["errors"]))
+            changed = {key for key in current.keys() | original.keys() if current.get(key) != original.get(key)}
+
+    report.update(candidate_tree=candidate_tree, baseline_tree=baseline_tree,
+                  new_errors=[], affected_errors=[], unrelated_errors=[])
+    for finding in report["errors"]:
+        key = _identity(finding)
+        if previous[key] == 0:
+            report["new_errors"].append(finding)
+        else:
+            previous[key] -= 1
+            bucket = "affected_errors" if _affected(finding, changed) else "unrelated_errors"
+            report[bucket].append(finding)
+    return report
+
+
 def format_human_report(report: dict[str, object]) -> str:
     status = "OK" if report["ok"] else "FAILED"
     modules = report["modules"]
@@ -671,8 +832,26 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Output machine-readable JSON report.",
     )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--source-only", action="store_true", help="Inspect working sources including untracked files.")
+    mode.add_argument("--tree", help="Inspect an immutable Git source tree instead of the working directory.")
+    parser.add_argument("--baseline", help="Classify source findings against this Git tree or commit.")
+    mode.add_argument("--snapshot", type=Path, help="Analyze a transferred Git-free source pair.")
+    parser.add_argument("--export-sources", type=Path, help="Prepare a source pair for transfer without running checks.")
     args = parser.parse_args(argv)
-    report = check_pipeline_layout(args.repo_dir)
+    if args.export_sources and not args.baseline:
+        parser.error("--export-sources requires --baseline")
+    if args.baseline is not None and not (args.source_only or args.tree is not None):
+        parser.error("--baseline requires --source-only or --tree")
+    try:
+        if args.source_only or args.tree is not None or args.snapshot:
+            report = compare_sources(args)
+            if report is None:
+                return 0
+        else:
+            report = check_pipeline_layout(args.repo_dir)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        parser.error(str(error))
     if args.json:
         print(json.dumps(report, indent=2))
     else:

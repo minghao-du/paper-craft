@@ -1,3 +1,4 @@
+import { planForAcceptance } from "./planning-policy.js";
 import { isNonEmptyString } from "../protocol/index.js";
 import { isValidCommitSha } from "../../../workspace/src/index.js";
 import {
@@ -6,7 +7,6 @@ import {
   DEFAULT_RECEIPT_TEMPLATE,
   isAuxiliaryStage,
   isContentChangingStage,
-  isInitialPlanStage,
   isLandingStage,
   isReplanStage,
   resolveCanonicalStage,
@@ -52,95 +52,6 @@ export interface DeliveryDispatchResult {
     replans_by_stage?: Record<string, number>;
   };
   nextDeliveryState: DeliveryState;
-}
-
-function parsePositiveIntegerId(raw: unknown, label: string): string {
-  if (typeof raw === "number") {
-    if (!Number.isSafeInteger(raw) || raw <= 0) {
-      throw new Error(`${label} must be a positive integer, got ${raw}.`);
-    }
-    return String(raw);
-  }
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    if (!/^[1-9]\d*$/.test(trimmed)) {
-      throw new Error(`${label} must be a positive integer, got '${raw}'.`);
-    }
-    return trimmed;
-  }
-  throw new Error(`${label} must be a positive integer, got ${typeof raw}.`);
-}
-
-function validatePlanOrder(tasks: unknown[], rootIssueId?: string): string[] {
-  if (!Array.isArray(tasks) || tasks.length < 2) {
-    throw new Error(
-      "Decomposed plan must contain an array of at least 2 tasks.",
-    );
-  }
-  const rootStr = rootIssueId != null ? String(rootIssueId).trim() : null;
-  const seen = new Set<string>();
-  const parsedItems: Array<{ id: string; deps: string[] }> = [];
-
-  for (let idx = 0; idx < tasks.length; idx++) {
-    const item = tasks[idx];
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      throw new Error(`Task at index ${idx} must be an object.`);
-    }
-    const t = item as Record<string, unknown>;
-    const rawId =
-      t.number !== undefined
-        ? t.number
-        : t.issue_id !== undefined
-          ? t.issue_id
-          : t.id;
-    if (rawId === undefined || rawId === null) {
-      throw new Error(`Task at index ${idx} is missing issue ID/number.`);
-    }
-    const id = parsePositiveIntegerId(rawId, `Task at index ${idx} issue ID`);
-    if (rootStr !== null && id === rootStr) {
-      throw new Error(`Task '${id}' cannot be the root issue ID.`);
-    }
-    if (seen.has(id)) {
-      throw new Error(`Duplicate issue ID '${id}' in plan.`);
-    }
-    seen.add(id);
-
-    let deps: string[] = [];
-    const hasBlockedBy =
-      t.blockedBy !== undefined || t.blocked_by !== undefined;
-    if (hasBlockedBy) {
-      const rawDeps = t.blockedBy !== undefined ? t.blockedBy : t.blocked_by;
-      if (!Array.isArray(rawDeps)) {
-        throw new Error(`Task '${id}' blockedBy must be an array.`);
-      }
-      deps = rawDeps.map((d, dIdx) =>
-        parsePositiveIntegerId(d, `Task '${id}' dependency at index ${dIdx}`),
-      );
-    }
-    parsedItems.push({ id, deps });
-  }
-
-  const resolved = new Set<string>();
-  for (const { id, deps } of parsedItems) {
-    for (const dep of deps) {
-      if (dep === id) {
-        throw new Error(`Task '${id}' cannot depend on itself.`);
-      }
-      if (!seen.has(dep)) {
-        throw new Error(
-          `Plan dependency violation: task '${id}' depends on unknown issue '${dep}' not declared in plan.`,
-        );
-      }
-      if (!resolved.has(dep)) {
-        throw new Error(
-          `Plan dependency violation: task '${id}' depends on '${dep}', which does not precede it in the plan order.`,
-        );
-      }
-    }
-    resolved.add(id);
-  }
-
-  return parsedItems.map((item) => item.id);
 }
 
 /**
@@ -1167,124 +1078,22 @@ export function applyDeliveryDecision(
     }
 
     const rootIssueId = String(deliveryState.rootIssueId).trim();
-    if (
-      record.issue_id != null &&
-      String(record.issue_id).trim() !== rootIssueId
-    ) {
-      throw new Error(
-        `Planning dispatch '${decision.planDispatchId}' belongs to issue '${record.issue_id}', expected root issue '${rootIssueId}'.`,
-      );
-    }
-
-    if (record.execution_status !== "succeeded") {
-      throw new Error(
-        `Planning dispatch '${decision.planDispatchId}' execution status is '${record.execution_status}', expected 'succeeded'.`,
-      );
-    }
-
-    const planStageDef = resolveCanonicalStage(
-      workflow,
-      record.stage ?? "stage_1_plan",
-    );
-    if (!isInitialPlanStage(planStageDef)) {
-      throw new Error(
-        `Stage '${planStageDef.id}' is not an initial planning stage.`,
-      );
-    }
-
-    const result = record.result ?? {};
-    const outcome = result.outcome;
-    if (outcome !== "direct" && outcome !== "decomposed") {
-      throw new Error(
-        `Planning outcome must be 'direct' or 'decomposed', got '${JSON.stringify(outcome)}'.`,
-      );
-    }
-
-    const planStep = record.step_index ?? -1;
-    const subsequentNonAux = (completedStages ?? []).find((e) => {
-      if ((e.step_index ?? -1) <= planStep) return false;
-      try {
-        const def = resolveCanonicalStage(workflow, e.stage ?? "");
-        return !isAuxiliaryStage(def);
-      } catch {
-        return true;
-      }
-    });
-    if (subsequentNonAux) {
-      throw new Error(
-        `Planning dispatch '${decision.planDispatchId}' invalidated by subsequent execution at step ${subsequentNonAux.step_index}.`,
-      );
-    }
-
-    let deliverySequence: DeliverySequence;
-    let currentIssueId: string;
-    const nextRootBudgets: IssueBudgets = structuredClone(
-      deliveryState.rootBudgets,
-    );
-
-    if (outcome === "direct") {
-      const planObj = result.plan as Record<string, unknown> | undefined;
-      const directTasks =
-        planObj?.tasks ??
-        (Array.isArray(result.plan) ? result.plan : undefined) ??
-        result.tasks;
-      if (Array.isArray(directTasks) && directTasks.length > 0) {
-        throw new Error("Direct planning outcome cannot contain tasks.");
-      }
-
-      deliverySequence = makeDeliverySequence(
-        [rootIssueId],
-        nextRootBudgets,
-        initialStage,
-      );
-      const rootItem = deliverySequence.items[0];
-      rootItem.budgets.delivery_attempts_used = 0;
-      rootItem.budgets.delivery_attempts_max =
-        nextRootBudgets.delivery_attempts_max ?? 3;
-      rootItem.budgets.replans_used = nextRootBudgets.replans_used ?? 0;
-      rootItem.budgets.replans_max =
-        typeof nextRootBudgets.replans_max === "number"
-          ? nextRootBudgets.replans_max
-          : 2;
-      if (nextRootBudgets.replans_by_stage) {
-        rootItem.budgets.replans_by_stage = structuredClone(
-          nextRootBudgets.replans_by_stage,
-        );
-      }
-      nextRootBudgets.delivery_attempts_used = 0;
-      currentIssueId = rootIssueId;
-      deliverySequence.current_index = 0;
-      deliverySequence.completed = false;
-    } else {
-      const planObj = result.plan;
-      if (!planObj || typeof planObj !== "object" || Array.isArray(planObj)) {
-        throw new Error(
-          "Decomposed planning result must contain a 'plan' object.",
-        );
-      }
-      const rawTasks = (planObj as Record<string, unknown>).tasks;
-      if (!Array.isArray(rawTasks) || rawTasks.length < 2) {
-        throw new Error(
-          "Decomposed plan must contain an array of at least 2 tasks.",
-        );
-      }
-
-      const taskIds = validatePlanOrder(rawTasks, rootIssueId);
-      deliverySequence = makeDeliverySequence(
-        taskIds,
-        nextRootBudgets,
-        initialStage,
-      );
-      nextRootBudgets.delivery_attempts_used = 0;
-      currentIssueId = taskIds[0];
-      deliverySequence.current_index = 0;
-      deliverySequence.completed = false;
+    const plan = planForAcceptance(workflow, rootIssueId, completedStages, record);
+    const nextRootBudgets = structuredClone(deliveryState.rootBudgets);
+    nextRootBudgets.delivery_attempts_used = 0;
+    const ids = plan.kind === "direct" ? [rootIssueId] : plan.taskIds;
+    const deliverySequence = makeDeliverySequence(ids, nextRootBudgets, initialStage);
+    if (plan.kind === "direct") {
+      // Direct delivery retains the root's replan usage. Children always start fresh.
+      const budgets = deliverySequence.items[0].budgets;
+      budgets.replans_used = nextRootBudgets.replans_used ?? 0;
+      budgets.replans_by_stage = structuredClone(nextRootBudgets.replans_by_stage ?? {});
     }
 
     return {
       nextDeliveryState: {
         rootIssueId,
-        currentIssueId,
+        currentIssueId: ids[0],
         rootBudgets: nextRootBudgets,
         sequence: deliverySequence,
         rootLandingEvidence: deliveryState.rootLandingEvidence,

@@ -24,10 +24,10 @@ import { commitRun, loadRun } from "../run-store/index.js";
 import {
   applyDeliveryDecision,
   assertCanFinish,
+  assertPlanningAllowsStage,
   assertStageSkipAllowed,
   deriveCleanupCandidates,
   hasLegacyFinalizationWorkflow,
-  isInitialPlanStage,
   isLandingInvalidatedBySubsequentWork,
   resolveCanonicalStage,
   resolveIntegratedCommit,
@@ -583,29 +583,9 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     (canonicalNextStage !== undefined || (options.skip_stages?.length ?? 0) > 0)
   ) {
     if (!state.delivery_sequence) {
-      const nextStageDef = canonicalNextStage
-        ? tryResolveStage(state.workflow_snapshot, canonicalNextStage)
-        : undefined;
-      const routingToPlan =
-        nextStageDef != null &&
-        (isInitialPlanStage(nextStageDef) || nextStageDef.logical_task === "scope_replan" || Boolean(nextStageDef.replan));
-      if (!routingToPlan) {
-        const unsettledPlan = completedStages.findLast((c) => {
-          const def = tryResolveStage(state.workflow_snapshot, c.stage);
-          return (
-            def != null &&
-            isInitialPlanStage(def) &&
-            c.execution_status === "succeeded" &&
-            (c.result?.outcome === "direct" ||
-              c.result?.outcome === "decomposed")
-          );
-        });
-        if (unsettledPlan) {
-          throw new Error(
-            `Planning dispatch '${unsettledPlan.dispatch_id}' completed with outcome '${String(unsettledPlan.result?.outcome)}' but has not been accepted yet. Accept it with --plan-dispatch-id ${unsettledPlan.dispatch_id} before routing.`,
-          );
-        }
-      }
+      assertPlanningAllowsStage(
+        state.workflow_snapshot, nextDeliveryState, completedStages, canonicalNextStage, "resolve",
+      );
     } else {
       const activeIssueId = String(
         state.delivery_sequence.active_rework_issue_id ??

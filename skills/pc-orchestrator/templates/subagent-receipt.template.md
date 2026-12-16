@@ -8,7 +8,7 @@ Write only incremental evidence produced by this dispatch. Do not duplicate run 
 
 ## Verification Evidence
 
-<Commands executed with working directories, evaluated commit SHA (`HEAD`), test/lint/typecheck/smoke outcomes (including tier L1/L2/L3 when pipeline files changed), or external job IDs, exit codes, and checked output counts.>
+<Commands executed with working directories, evaluated commit SHA (`HEAD`), test/lint/typecheck/smoke outcomes (including tier L1/L2/L3, source layout decision and absolute report path when applicable), or external job IDs, exit codes, and checked output counts.>
 
 ## Artifacts & Findings
 

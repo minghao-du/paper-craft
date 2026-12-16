@@ -13,7 +13,8 @@ const HELP = `Usage:
 
 Commands:
   inspect   Inspect knowledge domains or a specific topic outline
-  search    Search knowledge topics by query
+  search    Search indexed knowledge topics (read-only)
+  index     Refresh the knowledge index after external edits
   read      Read a topic or a specific heading section
   status    Check whether a source has already been assessed for a domain
   apply     Apply a JSON mutation batch atomically
@@ -25,6 +26,7 @@ Global options:
 
 Command options:
   inspect   [--domain <slug>...] [--topic <domain/path.md>] [--project <dir>] [--library <dir>]
+  index     [--rebuild] [--library <dir>]
   search    [query] [--query <text>] [--domain <slug>...] [--project <dir>] [--all] [--limit <n>] [--library <dir>]
   read      [<domain/path.md>] [--topic <domain/path.md>] [--section <headingOrSlug>] [--library <dir>]
   status    --domain <slug> --source-key <key> --source-version <ver> [--scope domain|targeted] [--question <text>] [--library <dir>]
@@ -105,6 +107,13 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
             topic: { type: 'string' },
             project: { type: 'string' },
           },
+        });
+      case 'index':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: false,
+          strict: true,
+          options: { ...shared, rebuild: { type: 'boolean' } },
         });
       case 'search':
         return parseArgs({
@@ -227,6 +236,9 @@ function run(argv: string[], io?: { stdinText?: string }): { help: boolean; resu
         result: store.inspect(domains !== undefined ? { domains } : {}),
       };
     }
+
+    case 'index':
+      return { help: false, result: store.refreshIndex({ rebuild: Boolean(values.rebuild) }) };
 
     case 'search': {
       if (positionals.length > 0 && values.query !== undefined) {

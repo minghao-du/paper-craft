@@ -178,7 +178,7 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
         receipt_root: receiptRoot,
         root_issue: '200',
         repo_dir: REPO_ROOT,
-        workflow: defaultWorkflowJsonPath,
+        workflow: writeManualWorkflow(testEnv.dir),
       });
       const dispatch = dispatchTask({
         receipt_root: receiptRoot,

@@ -518,6 +518,7 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     }
 
     const store = new KnowledgeStore({ libraryDir });
+    store.refreshIndex();
     const query = '"bias-variance tradeoff" latency';
     const scope = { domains: ['stats'] };
     expect(store.search(query, { all: true })).toMatchObject({
@@ -554,11 +555,15 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     utimesSync(topicPath, sentinel, sentinel);
     const openStore = () => new KnowledgeStore({ libraryDir });
 
+    expect(() => openStore().search('isotonic')).toThrow('/pc-index knowledge');
+    expect(runCli(['index', '--library', libraryDir]).json.result).toEqual({
+      rebuilt: true, updated: 1, removed: 0, total: 1,
+    });
     const cold = openStore().search('isotonic', { all: true });
     expect(cold.hits).toHaveLength(1);
     expect(cold.hits[0].baselineDigest).toBe(computeDigest(original));
 
-    expect(readdirSync(libraryDir)).toEqual(['stats']);
+    expect(readdirSync(libraryDir)).toEqual(['.meta', 'stats']);
     const cacheDir = join(cacheHome, 'paper-craft');
     const dbFiles = readdirSync(cacheDir).filter((file) => file.endsWith('.sqlite'));
     expect(dbFiles).toHaveLength(1);
@@ -566,6 +571,7 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     utimesSync(cachePath, sentinel, sentinel);
     const persisted = statSync(cachePath);
     expect(openStore().search('isotonic', { all: true })).toEqual(cold);
+    expect(openStore().refreshIndex()).toEqual({ rebuilt: false, updated: 0, removed: 0, total: 1 });
     const reused = statSync(cachePath);
     expect(reused.ino).toBe(persisted.ino);
     expect(reused.mtimeMs).toBe(persisted.mtimeMs);
@@ -573,6 +579,8 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     // Preserve size and mtime across the edit, as when restoring a file from a synchronized copy.
     writeFileSync(topicPath, edited);
     utimesSync(topicPath, sentinel, sentinel);
+    expect(openStore().search('isotonic')).toEqual(cold);
+    expect(openStore().refreshIndex()).toEqual({ rebuilt: false, updated: 1, removed: 0, total: 1 });
     expect(openStore().search('isotonic', { all: true }).hits).toEqual([]);
     const fresh = openStore().search('monotone', { all: true });
     expect(fresh.hits).toMatchObject([{
@@ -588,12 +596,14 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     const movedPath = join(topicDir, 'probabilities.md');
     renameSync(topicPath, movedPath);
     writeFileSync(join(topicDir, 'validation.md'), '# Monotone Validation\n');
+    expect(openStore().refreshIndex()).toMatchObject({ updated: 2, removed: 1 });
     expect(openStore().search('monotone', { all: true }).hits.map((hit) => hit.fullRelPath).sort()).toEqual([
       'stats/probabilities.md',
       'stats/validation.md',
     ]);
 
     rmSync(movedPath);
+    expect(runCli(['index', '--rebuild', '--library', libraryDir]).json.result).toMatchObject({ rebuilt: true, total: 1 });
     expect(openStore().search('monotone', { all: true }).hits.map((hit) => hit.fullRelPath)).toEqual([
       'stats/validation.md',
     ]);
@@ -608,6 +618,7 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     const query = 'stratified bootstrap latency';
     const scope = { domains: ['stats'], limit: 1 };
     const store = new KnowledgeStore({ libraryDir });
+    store.refreshIndex();
     const scoped = store.search(query, scope);
     expect(scoped).toMatchObject({
       matchMode: 'partial_fallback',
@@ -622,6 +633,7 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
       join(libraryDir, 'systems', 'pipeline.md'),
       '# Latency Budget\n\nRun stratified bootstrap on latency samples.\n',
     );
+    store.refreshIndex();
     expect(store.search(query, { all: true })).toMatchObject({
       matchMode: 'all_terms',
       totalMatched: 1,
@@ -633,7 +645,57 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     const blockedCacheHome = join(makeTempDir('pc-know-unavailable-cache-'), 'blocked');
     writeFileSync(blockedCacheHome, 'Unwritable cache location');
     vi.stubEnv('XDG_CACHE_HOME', blockedCacheHome);
-    expect(new KnowledgeStore({ libraryDir }).search(query, scope)).toEqual(scoped);
+    expect(() => store.search(query, scope)).toThrow('/pc-index knowledge');
+    const path = 'stats/method.md';
+    const result = store.apply({
+      domain: 'stats',
+      mutations: [{ op: 'upsert', path, content: '# Method\n\nMonte Carlo sampling.\n' }],
+      expectedBaselines: [{ path, digest: null }],
+    });
+    expect(result.indexWarning).toContain('/pc-index knowledge');
+    expect(store.read(path).content).toContain('Monte Carlo');
+  });
+
+  it('invalidates other caches, repairs corruption, and preserves results across incremental moves and rebuilds', () => {
+    const libraryDir = makeTempDir('pc-know-multi-');
+    const firstCache = process.env.XDG_CACHE_HOME!;
+    const store = new KnowledgeStore({ libraryDir });
+    const path = 'ml/first.md';
+    const content = '# First\n\nGradient.\n';
+    store.apply({
+      domain: 'ml',
+      expectedBaselines: [{ path: 'ml/README.md', digest: null }, { path, digest: null }],
+      mutations: [
+        { op: 'upsert', path: 'ml/README.md', content: validDomainReadme('ML') },
+        { op: 'upsert', path, content },
+      ],
+    });
+    vi.stubEnv('XDG_CACHE_HOME', makeTempDir('pc-know-second-'));
+    store.refreshIndex();
+    rmSync(join(libraryDir, '.meta', 'search-digests.json'));
+    expect(store.refreshIndex({ rebuild: true }).rebuilt).toBe(true);
+    const to = 'ml/second.md';
+    store.apply({
+      domain: 'ml',
+      expectedBaselines: [{ path, digest: computeDigest(content) }, { path: to, digest: null }],
+      mutations: [{ op: 'move', from: path, to }],
+    });
+    const moved = store.search('gradient');
+    expect(moved.hits.map(hit => hit.fullRelPath)).toEqual([to]);
+    vi.stubEnv('XDG_CACHE_HOME', firstCache);
+    expect(() => store.search('gradient')).toThrow('/pc-index knowledge');
+    expect(store.refreshIndex()).toMatchObject({ updated: 1, removed: 1 });
+    expect(store.search('gradient')).toEqual(moved);
+    const dir = join(firstCache, 'paper-craft');
+    writeFileSync(join(libraryDir, '.meta', 'search-revision.json'), Buffer.from([0xff]));
+    writeFileSync(join(libraryDir, '.meta', 'search-digests.json'), Buffer.from([0xff]));
+    expect(() => store.search('gradient')).toThrow('/pc-index knowledge');
+    store.refreshIndex();
+    expect(store.search('gradient')).toEqual(moved);
+    writeFileSync(join(dir, readdirSync(dir)[0]), 'corrupt');
+    expect(() => store.search('gradient')).toThrow('/pc-index knowledge');
+    expect(store.refreshIndex().rebuilt).toBe(true);
+    expect(store.search('gradient')).toEqual(moved);
   });
 
   it('enforces forbidden_private_reference and cross-domain inbound link protection', () => {
@@ -737,7 +799,7 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     for (const fn of [
       () => store.inspect(),
       () => store.read('sys/escape.md'),
-      () => store.search('Secret', { domains: ['sys'] }),
+      () => store.refreshIndex(),
       () => store.check(),
     ]) {
       expect(fn).toThrowError(KnowledgeError);

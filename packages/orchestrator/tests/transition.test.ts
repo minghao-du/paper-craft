@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { dispatchTask, initWorkflow, inspectState, resolveDecision } from "../src/run-operations/index.js";
 import { createTestDir, runLifecycleKernelCli } from "./helpers.js";
 import { expect, it } from "vitest";
@@ -62,7 +63,9 @@ it("cannot preapprove an audit inline or reopen the approval gate on replay", ()
   const env = createTestDir("pc-transition-");
   const receipt_root = env.dir;
   try {
-    initWorkflow({ receipt_root, root_issue: 42 });
+    const auditWorkflow = path.join(receipt_root, "audit.json");
+    fs.writeFileSync(auditWorkflow, JSON.stringify({ ...workflow, initial_stage: "stage_4_refactor_audit" }));
+    initWorkflow({ receipt_root, root_issue: 42, workflow: auditWorkflow });
     const audit = dispatchTask({
       receipt_root, request_id: "audit", stage: "stage_4_refactor_audit",
       objective: "Assess migration", workdir: receipt_root,

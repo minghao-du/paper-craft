@@ -9,6 +9,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { finishWork, inspectWork, resumeWork, suspendWork, type HandoffContext } from './handoff.js';
 import { fileURLToPath } from 'node:url';
+import { verifyLayoutGate } from './layout-gate.js';
 import { cleanup } from './cleanup.js';
 import { runNonInteractiveCli } from './config-cli.js';
 import { boundedCleanupReason } from './ignored-policy.js';
@@ -179,11 +180,12 @@ function parseCliArgs(argv: string[]): { args: CliArgs; help: boolean } {
 }
 
 function printHelp(): void {
-  console.log(`Usage: pc-workspace <prepare|cleanup|verify|handoff|init|show|validate|audit|artifact-policy|compute|remote-plan> [options]
+  console.log(`Usage: pc-workspace <prepare|cleanup|verify|layout-gate|handoff|init|show|validate|audit|artifact-policy|compute|remote-plan> [options]
 
 Lifecycle Subcommands:
   prepare                   Prepare or validate a feature or detached worktree
   cleanup                   Clean explicitly assigned worktrees and merged branches
+  layout-gate --repo-dir <path> --base <ref> --commit <sha> [--integration] [--layout-report <absolute path>]
   handoff                   Inspect, suspend, resume, finish or abandon interrupted feature work
   verify                    Verify the assigned checkout using local, read-only Git checks
 
@@ -556,6 +558,30 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       argv[0] === 'remote-plan')
   ) {
     return runNonInteractiveCli(argv);
+  }
+
+  if (argv[0] === 'layout-gate' && !argv.includes('--help') && !argv.includes('-h')) {
+    try {
+      const { values } = parseArgs({
+        args: argv.slice(1),
+        options: {
+          'repo-dir': { type: 'string' }, base: { type: 'string' }, commit: { type: 'string' },
+          integration: { type: 'boolean' }, 'layout-report': { type: 'string' },
+        },
+      });
+      if (!values['repo-dir'] || !values.base || !values.commit) {
+        throw new Error('layout-gate requires --repo-dir, --base and --commit');
+      }
+      const decision = verifyLayoutGate({
+        workingDirectory: values['repo-dir'], baseRef: values.base, headCommit: values.commit,
+        integration: Boolean(values.integration), reportPath: values['layout-report'],
+      });
+      console.log(JSON.stringify(decision));
+      return ['passed', 'not_applicable'].includes(decision.status) ? 0 : 1;
+    } catch (error) {
+      console.error((error as Error).message);
+      return 2;
+    }
   }
 
   if (argv[0] === 'handoff' && !argv.includes('--help') && !argv.includes('-h')) {

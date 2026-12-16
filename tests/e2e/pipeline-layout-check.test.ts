@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -21,6 +21,9 @@ interface LayoutReport {
   modules: string[];
   errors: LayoutFinding[];
   warnings: LayoutFinding[];
+  new_errors?: LayoutFinding[];
+  affected_errors?: LayoutFinding[];
+  unrelated_errors?: LayoutFinding[];
 }
 
 function writeFile(root: string, relPath: string, content: string | Buffer = ''): void {
@@ -31,9 +34,9 @@ function writeFile(root: string, relPath: string, content: string | Buffer = '')
 
 function runChecker(
   repoDir: string,
-  opts: { json?: boolean } = { json: true },
+  opts: { json?: boolean; args?: string[] } = { json: true },
 ): { status: number | null; stdout: string; stderr: string; report?: LayoutReport } {
-  const args = [CHECKER_SCRIPT, '--repo-dir', repoDir];
+  const args = [CHECKER_SCRIPT, '--repo-dir', repoDir, ...(opts.args ?? [])];
   if (opts.json !== false) {
     args.push('--json');
   }
@@ -132,6 +135,80 @@ function scaffoldValidRepo(root: string): void {
 }
 
 describe('check_pipeline_layout.py', () => {
+  it('distinguishes touched debt and new violations on pinned source trees from unrelated or local state', () => {
+    const fixture = createTestDir();
+    try {
+      const root = fixture.dir;
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 5000 }).trim();
+      git('init', '-q');
+      scaffoldValidRepo(root);
+      const rule = 'workflow/rules/align.smk';
+      const profile = 'config/profiles/second/config.yaml';
+      writeFile(root, rule, 'rule old_name:\n    pass\n');
+      writeFile(root, profile, 'executor: slurm\njobs: 4\n');
+      writeFile(root, 'config/test-other.yaml');
+      writeFile(root, 'processed/01_generated/info');
+      fs.symlinkSync('../processed', path.join(root, 'workflow', 'linked'));
+      git('add', 'workflow', 'config', 'processed');
+      const baseline = git('write-tree');
+      writeFile(root, rule, '\nrule old_name:\n    pass\ncheckpoint new_name:\n    pass\n');
+      writeFile(root, profile, 'executor: slurm\njobs: 8\n');
+      git('add', rule, profile);
+      const candidate = git('write-tree');
+      writeFile(root, 'workflow/scripts/__init__.py');
+      const pinned = runChecker(root, { args: ['--tree', candidate, '--baseline', baseline] });
+      expect(pinned.status).toBe(1);
+      expect(pinned.report).toMatchObject({
+        candidate_tree: candidate,
+        baseline_tree: baseline,
+        new_errors: [{ code: 'INVALID_RULE_PREFIX', message: expect.stringContaining('new_name') }],
+        affected_errors: [
+          { code: 'MULTIPLE_SLURM_PROFILES' },
+          { code: 'INVALID_RULE_PREFIX', message: expect.stringContaining('old_name') },
+        ],
+        unrelated_errors: [{ code: 'MULTIPLE_TEST_CONFIGS' }],
+      });
+      const working = runChecker(root, { args: ['--source-only', '--baseline', baseline] });
+      expect(working.report?.new_errors?.map(({ code }) => code)).toEqual(
+        expect.arrayContaining(['FORBIDDEN_WORKFLOW_INIT_PY', 'INVALID_RULE_PREFIX']),
+      );
+      expect(working.report?.errors).toHaveLength(5);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('checks transferred sources without Git and rejects a stale or incomplete transfer', () => {
+    const fixture = createTestDir();
+    try {
+      const repo = path.join(fixture.dir, 'checkout');
+      const snapshot = path.join(fixture.dir, 'transfer');
+      writeFile(repo, 'workflow/rules/align.smk', 'rule align_ok:\n    pass\n');
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: repo, encoding: 'utf8', timeout: 5000 }).trim();
+      git('init', '-q');
+      git('add', 'workflow');
+      const baseline = git('write-tree');
+      writeFile(repo, 'workflow/rules/align.smk', 'rule invalid:\n    pass\n');
+      git('add', 'workflow');
+      const candidate = git('write-tree');
+      const args = ['--tree', candidate, '--baseline', baseline];
+      const local = runChecker(repo, { args });
+      expect(runChecker(repo, { json: false, args: [...args, '--export-sources', snapshot] }).status).toBe(0);
+      expect(fs.existsSync(path.join(snapshot, '.git'))).toBe(false);
+      const remote = runChecker(snapshot, { args: ['--snapshot', snapshot] });
+      expect(remote.status).toBe(1);
+      expect(remote.report).toEqual({ ...local.report, repo_dir: fs.realpathSync(snapshot) });
+      writeFile(snapshot, 'candidate/workflow/rules/align.smk', '');
+      const bad = runChecker(snapshot, { json: false, args: ['--snapshot', snapshot] });
+      expect(bad.status).toBe(2);
+      expect(bad.stderr).toContain('changed candidate source snapshot');
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it('passes a valid 1-level + 2-level isomorphic Snakemake layout', () => {
     const fixture = createTestDir();
     try {

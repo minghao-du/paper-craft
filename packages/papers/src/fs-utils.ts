@@ -85,3 +85,15 @@ export function withFileLock<T>(lockPath: string, fn: () => T): T {
     }
   }
 }
+
+export function cleanDoi(raw?: string | null): string {
+  if (!raw) return ''
+  let cleaned = raw.trim()
+  cleaned = cleaned.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
+  cleaned = cleaned.replace(/^doi:\s*/i, '')
+  return cleaned.trim()
+}
+
+export function validCitationKey(key: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9:._+-]*$/.test(key)
+}

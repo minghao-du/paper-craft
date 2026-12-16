@@ -29,6 +29,17 @@ function runGit(cwd: string, ...args: string[]): string {
   return (res.stdout ?? "").trim();
 }
 
+function layoutEvidence(wt: string, receipt: string) {
+  const report = spawnSync("python3", [
+    "skills/pc-pipeline-snakemake/scripts/check_pipeline_layout.py",
+    "--repo-dir", wt, "--tree", "HEAD", "--baseline", "origin/main", "--json",
+  ], { encoding: "utf8" });
+  expect(report.status, report.stderr || report.stdout).toBe(0);
+  const layout_report = receipt + ".layout.json";
+  fs.writeFileSync(layout_report, report.stdout);
+  return { status: "passed", layout_report };
+}
+
 function setupTempGitRepo(rootDir: string): {
   repoDir: string;
   originBare: string;
@@ -572,7 +583,8 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
     const wt = wEnv.environment.working_directory;
     fs.mkdirSync(path.join(wt, "workflow"), { recursive: true });
     fs.writeFileSync(path.join(wt, "workflow", "Snakefile"), "rule all:\n    input: []\n");
-    runGit(wt, "add", "workflow/Snakefile");
+    fs.writeFileSync(path.join(wt, "workflow", "AGENTS.md"), "# Pipeline\n");
+    runGit(wt, "add", "workflow/Snakefile", "workflow/AGENTS.md");
     runGit(wt, "commit", "-m", "Add workflow Snakefile");
     const wCommit = runGit(wt, "rev-parse", "HEAD");
     fs.writeFileSync(w.receipt_path, "# Work 20\n");
@@ -605,16 +617,16 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
     });
     expect(inspectState({ receipt_root: receiptRoot }).active_dispatch).not.toBeNull();
 
-    // Settle with valid reason and verify observed_changed_paths collected from Git
-    const settledWork = completeDispatch({
+    // A generic passed result cannot advance a pipeline delivery.
+    const submit = (commit: string, quality_gates: unknown) => completeDispatch({
       receipt_root: receiptRoot,
       dispatch_id: w.dispatch_id,
       report: {
         execution_status: "succeeded",
         result: {
           outcome: "completed",
-          commit: wCommit,
-          quality_gates: "passed",
+          commit,
+          quality_gates,
           self_review: "completed",
           external_compute: "none",
           research_state_impact: "none",
@@ -629,8 +641,16 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
         next_stage: "stage_2_land",
       },
     });
-    expect(settledWork).toMatchObject({
-      observed_changed_paths: ["workflow/Snakefile"],
+    expect(submit(wCommit, "passed")).toMatchObject({
+      action: "continue_same_dispatch", missing_evidence: ["quality_gates.layout_report"],
+    });
+    const evidence = layoutEvidence(wt, w.receipt_path);
+    expect(submit(runGit(wt, "rev-parse", "HEAD^"), evidence)).toMatchObject({
+      action: "continue_same_dispatch", missing_evidence: ["commit"],
+    });
+    expect(inspectState({ receipt_root: receiptRoot }).active_dispatch?.dispatch_id).toBe(w.dispatch_id);
+    expect(submit(wCommit, evidence)).toMatchObject({
+      observed_changed_paths: ["workflow/AGENTS.md", "workflow/Snakefile"],
       decision_record: { next_stage: "stage_2_land" },
     });
 
@@ -1133,7 +1153,8 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
     const wt = workEnv.environment.working_directory;
     fs.mkdirSync(path.join(wt, "workflow"), { recursive: true });
     fs.writeFileSync(path.join(wt, "workflow", "Snakefile"), "rule all:\n    input: []\n");
-    runGit(wt, "add", "workflow/Snakefile");
+    fs.writeFileSync(path.join(wt, "workflow", "AGENTS.md"), "# Pipeline\n");
+    runGit(wt, "add", "workflow/Snakefile", "workflow/AGENTS.md");
     runGit(wt, "commit", "-m", "feat: add Snakefile");
     const workSha = runGit(wt, "rev-parse", "HEAD");
     fs.writeFileSync(work.receipt_path, "# Work 101\n");
@@ -1145,7 +1166,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
         result: {
           outcome: "completed",
           commit: workSha,
-          quality_gates: "passed",
+          quality_gates: layoutEvidence(wt, work.receipt_path),
           self_review: "completed",
           external_compute: "none",
           research_state_impact: "required",
@@ -1168,7 +1189,8 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
     runGit(otherClone, "checkout", "main");
     fs.mkdirSync(path.join(otherClone, "workflow"), { recursive: true });
     fs.writeFileSync(path.join(otherClone, "workflow", "Snakefile"), "rule all:\n    input: []\n");
-    runGit(otherClone, "add", "workflow/Snakefile");
+    fs.writeFileSync(path.join(otherClone, "workflow", "AGENTS.md"), "# Pipeline\n");
+    runGit(otherClone, "add", "workflow/Snakefile", "workflow/AGENTS.md");
     runGit(otherClone, "commit", "-m", "feat: squash merge 101");
     runGit(otherClone, "push", "origin", "main");
     const mergedSha1 = runGit(otherClone, "rev-parse", "HEAD");
@@ -1243,7 +1265,10 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       dispatch_id: refactorExec.dispatch_id,
       report: {
         execution_status: "succeeded",
-        result: { outcome: "completed", commit: refactorSha },
+        result: {
+          outcome: "completed", commit: refactorSha,
+          quality_gates: layoutEvidence(refactorWt, refactorExec.receipt_path),
+        },
         receipt_path: refactorExec.receipt_path,
         summary: "Refactored",
       },

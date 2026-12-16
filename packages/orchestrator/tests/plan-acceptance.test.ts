@@ -17,7 +17,7 @@ import {
   inspectState,
   resolveDecision,
 } from "../src/run-operations/index.js";
-import { createTestDir, runLifecycleKernelCli } from "./helpers.js";
+import { createTestDir, writeManualWorkflow, runLifecycleKernelCli } from "./helpers.js";
 
 describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
   it("accepts direct plan, creates 1-item sequence with root issue and preserves replan budgets", () => {
@@ -402,6 +402,7 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
       initWorkflow({
         receipt_root: env.dir,
         root_issue: "900",
+        workflow: writeManualWorkflow(env.dir),
       });
 
       // 1. Non-existent plan_dispatch_id

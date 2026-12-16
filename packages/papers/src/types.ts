@@ -10,115 +10,76 @@ export interface PublicationDate {
   day?: number
 }
 
-export interface Reference {
+export interface PaperMetadata {
+  citationKey: string | null
+  item_type: string | null
+  doi: string | null
+  isbn: string | null
+  issn: string | null
+  pmid: string | null
+  pmcid: string | null
+  arxiv_id: string | null
+  url: string | null
+  title: string | null
+  authors: ReferenceAuthor[] | null
+  published: PublicationDate | null
+  venue: string | null
+  journal_abbreviation: string | null
+  publisher: string | null
+  place: string | null
+  volume: string | null
+  issue: string | null
+  pages: string | null
+  edition: string | null
+  series: string | null
+  language: string | null
+  abstract: string | null
+}
+
+export interface SourceRef {
+  type: string
+  library?: string
   id: string
-  zotero_key: string
-  item_type: string
-  doi: string
-  isbn?: string
-  issn?: string
-  pmid?: string
-  pmcid?: string
-  arxiv_id?: string
-  url?: string
-  title: string
-  authors: ReferenceAuthor[]
-  published: PublicationDate
-  venue: string
-  journal_abbreviation?: string
-  publisher?: string
-  place?: string
-  volume?: string
-  issue?: string
-  pages?: string
-  edition?: string
-  series?: string
-  language?: string
-  abstract: string
-  md_path: string
-  pdf_path?: string
 }
 
-export type ReferenceView = Reference & {
-  mdPath: string
-  pdfPath?: string
-  hasNote: boolean
+export interface DocumentInput {
+  kind: 'pdf' | 'markdown' | 'attachment'
+  path: string
 }
 
-export interface ZoteroSourceItem {
-  itemKey: string
-  citationKey?: string
-  itemType: string
-  title: string
-  authors: ReferenceAuthor[]
-  published: PublicationDate
-  venue: string
-  journalAbbreviation?: string
-  publisher?: string
-  place?: string
-  volume?: string
-  issue?: string
-  pages?: string
-  edition?: string
-  series?: string
-  language?: string
-  abstract: string
-  doi: string
-  isbn?: string
-  issn?: string
-  pmid?: string
-  pmcid?: string
-  arxivId?: string
-  url?: string
-  pdfAttachments: Array<{ filename: string; pdfPath?: string }>
+export interface PaperInput {
+  metadata?: Partial<PaperMetadata>
+  documents?: DocumentInput[]
+  source?: SourceRef
 }
 
-export interface ZoteroSnapshot {
-  items: ZoteroSourceItem[]
-  pdfBaseDir?: string
-  zoteroDir?: string
+export interface ImportResult {
+  indexWarning?: string
+  status: 'added' | 'updated' | 'unchanged' | 'failed'
+  id?: string
+  error?: string
+  conflicts?: string[]
+  possibleDuplicates?: string[]
 }
 
-export interface MetadataSource {
-  load(): ZoteroSnapshot
+export interface Reference extends PaperMetadata {
+  id: string
+  aliases: string[]
+  sources: SourceRef[]
+  md_path: string | null
+  pdf_path: string | null
+  attachments: string[]
 }
 
 export interface PaperContext {
   libraryDir: string
   projectRefsFile?: string
-  zoteroDir?: string
-  metadataSource?: MetadataSource
 }
 
-export interface IdChange {
-  zoteroKey: string
-  oldId: string
-  newId: string
-}
-
-export interface ProjectSyncWarning {
-  projectRefsFile: string
-  code: 'missing_in_global' | 'sync_failed'
-  paperId?: string
-  message: string
-}
-
-export interface SyncOptions {
-  dryRun?: boolean
-}
-
-export interface SyncResult {
-  dryRun: boolean
-  total: number
-  added: number
-  updated: number
-  removed: number
-  unchanged: number
-  idChanges: IdChange[]
-  refreshedProjects: number
-  projectWarnings: ProjectSyncWarning[]
-  changes: Reference[]
-  truncated: boolean
+export type ReferenceView = Reference & {
+  mdPath: string | null
+  pdfPath: string | null
+  hasNote: boolean
 }
 
 export interface ListOptions {
@@ -140,6 +101,32 @@ export interface ReadRange {
 
 export interface ReadOptions extends ReadRange {
   notes?: boolean
+  section?: string
+  documentVersion?: string
+  expectedHash?: string
+}
+
+export interface PaperSection {
+  sectionId: string
+  sectionPath: string[]
+  parentId: string | null
+  startLine: number
+  /** Last line owned by this node, excluding subsections. */
+  ownEndLine: number
+  /** Last readable line, including subsections. */
+  endLine: number
+}
+
+export interface SourceLocator {
+  id: string
+  md_path: string
+  contentHash: string
+  documentVersion: string
+  section: PaperSection
+}
+
+export interface PaperOutline extends Omit<SourceLocator, 'section'> {
+  sections: PaperSection[]
 }
 
 export interface WriteNoteOptions {
@@ -147,6 +134,7 @@ export interface WriteNoteOptions {
 }
 
 export interface WriteNoteResult {
+  indexWarning?: string
   id: string
   note_path: string
   notePath: string
@@ -157,6 +145,7 @@ export interface WriteNoteResult {
 
 export interface ReadResult {
   id: string
+  contentHash: string
   source: 'paper' | 'notes'
   md_path: string
   mdPath: string
@@ -167,16 +156,15 @@ export interface ReadResult {
   nextLine: number | null
 }
 
-export type SearchScope =
-  | { kind: 'all' }
-  | { kind: 'project' }
-  | { kind: 'papers'; ids: string[] }
+export type SearchScope = { kind: 'all' } | { kind: 'project' } | { kind: 'papers'; ids: string[] }
 
 export type SearchSort = 'relevance' | 'date'
 export type SearchMatchMode = 'filter_only' | 'all_terms' | 'partial_fallback'
 
 export interface SearchRequest {
-  scope: SearchScope
+  unit?: 'paper' | 'section'
+  perPaper?: number
+  scope?: SearchScope
   query?: string
   title?: string
   authors?: string[]
@@ -201,6 +189,25 @@ export interface SearchResult {
   truncated: boolean
 }
 
+export interface SectionHit extends PaperHit {
+  snippet: string
+  locator: SourceLocator
+  rangesTruncated: boolean
+  matchedRanges: Array<{ startLine: number; endLine: number }>
+  matchedSections: number
+}
+
+export interface IndexCoverage {
+  papersInScope: number
+  papersWithMarkdown: number
+}
+
+export interface SectionSearchResult extends SearchResult {
+  hits: SectionHit[]
+  totalMatchedPapers: number
+  coverage: IndexCoverage
+}
+
 export interface AddResult {
   addedCount: number
   addedIds: string[]
@@ -220,30 +227,12 @@ export interface ExportOptions {
   ids?: string[]
 }
 
-export type ProjectCheckStatus =
-  | 'absent'
-  | 'valid'
-  | 'needs_refresh'
-  | 'missing_in_global'
-  | 'invalid'
-  | 'repaired'
-
-export interface ProjectCheckOptions {
-  repair?: boolean
-  dryRun?: boolean
-}
-
 export interface ProjectCheckResult {
   exists: boolean
   projectRefsFile: string
   valid: boolean
-  status: ProjectCheckStatus
+  status: 'absent' | 'valid' | 'invalid' | 'missing_in_global'
   total: number
-  globalIndexPresent: boolean
-  staleCount: number
-  missingInGlobal: Array<{ id: string; zoteroKey: string; title: string }>
+  missingInGlobal: Array<{ id: string }>
   parseErrors: Array<{ line: number; message: string }>
-  repairable: Array<{ line: number; matchedId: string; zoteroKey: string }>
-  unresolvable: Array<{ line: number; reason: string }>
-  repaired: boolean
 }

@@ -163,7 +163,7 @@ A planning task is complete only when all criteria are met:
 ## Task Outputs
 
 - Direct execution: `{ outcome: "direct", summary: "...", reason: "..." }`
-- Decomposed execution: `{ outcome: "decomposed", summary: "...", plan: { tasks: [...] } }`
+- Decomposed execution: `{ outcome: "decomposed", summary: "...", plan: { tasks: [...] } }`. In an orchestrated run, include the ordered child numbers and dependencies in the compact JSON report even when the receipt contains the full plan. For example, `"result": {"outcome":"decomposed","plan":{"tasks":[{"number":101,"blockedBy":[]},{"number":102,"blockedBy":[101]}]}}`. When correcting a report, reuse the assigned receipt and verified children without filing them again.
 - Root planning report: concise `direct` rationale, or (when `decomposed`) stage/dependency table and parent-requirement coverage.
 - Scope reassessment: `{ outcome: "revised_plan" | "optional_improvement" | "decision_required", summary: "...", ... }` with the supporting assessment described above.
 - Filed GitHub child issues, verified native parent/child relationships, and updated parent tasklist for delivery or issue-filing requests.

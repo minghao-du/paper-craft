@@ -87,7 +87,7 @@ Scan changed files for artifacts that should never be committed:
 
 ### Step 5: Quality checks and independent review
 
-Apply the [shared assessment](../lib/project-quality.md#check-the-engineering-requirements) through its evidence and reporting steps. As an independent reviewer, cover the captured revision and declared use. Report any missing checks, incomplete review or stale evidence that could not be resolved.
+Apply the [shared assessment](../lib/project-quality.md#check-the-engineering-requirements) through its evidence and reporting steps. Require a current [source layout decision](../lib/project-quality.md#snakemake-source-layout) in integration mode. Return the applicable report path with the verdict. As an independent reviewer, cover the captured revision and declared use. Report any missing checks, incomplete review or stale evidence that could not be resolved.
 
 ### Step 6: PR-specific domain reviews
 
@@ -116,6 +116,7 @@ Mark only verified items complete. Include scope, purpose and evidence with the 
 - [ ] PR Title: descriptive and under 70 characters
 - [ ] PR Body: squashed summary (no commit logs or chronological round noise)
 - [ ] No transient cruft or oversized binaries
+- [ ] Source layout decision and report path or inapplicability reason
 - [ ] Quality checks and applicable code audits: `<results>`
 - [ ] Domain-specific audits: `<result or skipped>`
 

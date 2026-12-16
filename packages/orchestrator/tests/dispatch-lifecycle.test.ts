@@ -23,6 +23,7 @@ import {
 } from '../src/run-store/index.js';
 import {
   createTestDir,
+  writeManualWorkflow,
   runLifecycleKernelCli,
   runDispatchTaskCli,
 } from './helpers.js';
@@ -406,6 +407,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
       initWorkflow({
         receipt_root: env.dir,
         root_issue: 500,
+        workflow: writeManualWorkflow(env.dir),
         delivery_attempts_max: 3,
       });
 

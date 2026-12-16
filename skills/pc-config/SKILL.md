@@ -50,8 +50,8 @@ Audit every category below against disk evidence and classify each item as `ok`,
    - When the project maintains research state in-repo (or initializes one), verify the `/research-state` non-trailing-slash ignore rule, zero tracked files inside it, and existence of `research-state/RESEARCH-STATE.local.md` per [research-state convention](../pc-research-state/references/convention.md). Route substantive content migration to `/pc-research-state`.
 
 6. **Project literature index (`.paper-craft/refs.jsonl`)**
-   - Keep global library setup and sync (`~/papers`, `~/Zotero`) strictly with `/pc-papers`.
-   - Treat an absent `.paper-craft/refs.jsonl` as `ok`; otherwise report `missingInGlobal`, `staleCount`, or schema `parseErrors`/`repairable`/`unresolvable` status from `packages/papers/src/cli.ts check`.
+   - Keep global library setup and document imports strictly with `/pc-papers`.
+   - Treat an absent `.paper-craft/refs.jsonl` as `ok`; otherwise report unresolved IDs or invalid collection entries from `packages/papers/src/cli.ts check`.
 
 7. **Project knowledge domains (`.paper-craft/knowledge.json`)**
    - Keep global `~/knowledge` setup strictly with `/pc-knowledge`.
@@ -59,6 +59,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 8. **`AGENTS.md` contracts, nested guidance, & quality gates**
    - Audit the project's Pre-Merge Checklist against [project quality](../lib/project-quality.md). For new projects and projects using or adopting Python or R, follow [quality toolchains](references/quality-toolchains.md) through audit, setup and verification. Check actual source coverage, runner configuration, dependencies, locks and execution routes. Report tool readiness separately from project results, including when no tests exist.
+   - For Snakemake, verify an authorized [source layout gate](../lib/project-quality.md#snakemake-source-layout) for working and committed sources. During approved setup expose a stable runner such as `just check-layout` using the installed analyzer, with baseline and candidate supplied as Git revisions and JSON on stdout. Verify both passing and failing examples. Include the exact runner and scope in `compute.local_checks` only with local authorization (`loads_workflow: false`). Flag missing routes instead of assuming a static exception.
    - **Root `AGENTS.md` (and `CLAUDE.md` if maintained)**:
      - Audit the [project path contract](templates/project-paths.md) and preserve project-designated paths for user deliverables.
      - Fixed research-state entry pointer and `/pc-research-state` routing (when applicable), noting that research records alone do not authorize execution.
@@ -103,7 +104,7 @@ Ask one consolidated round of questions for decisions that cannot be inferred fr
 Present one consolidated diff and action list covering every planned mutation:
 
 - Exact `.paper-craft/workspace-config.json` draft (including `--prune-unknown` key removals, `removedCleanupRules`, and the `compute` JSON payload for `compute set --file`).
-- `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair --dry-run` output when project `refs.jsonl` repairs or refreshes apply.
+- Report unresolved project references and any specific membership changes proposed through [pc-papers](../pc-papers/SKILL.md).
 - Exact diffs or initial drafts for `.gitignore`, `.paper-craft/knowledge.json`, `.paper-craft/compute.md`, root `AGENTS.md` (`CLAUDE.md`), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`, `scratch/`, `experiments/`), `PRE-MERGE-CHECKLIST.md` or diff-scoped gate scripts (if proposed), and `research-state/RESEARCH-STATE.local.md`.
 - Exact `git rm --cached`, `git rm`, and `rm` target paths.
 - Quality runner, tool configuration and dependency edits, lockfile generation, install locations and verification commands per execution environment.
@@ -121,7 +122,7 @@ Execute approved updates:
 1. Save `.paper-craft/workspace-config.json` via:
    `packages/workspace/src/config-cli.ts init --repo-dir "<primary-checkout>" --config-json '<approved_json>' --force --prune-unknown`
    (and/or update `compute` atomically after validation via `packages/workspace/src/config-cli.ts compute set --file "<compute-json-path>" --repo-dir "<primary-checkout>"`).
-2. Run `packages/papers/src/cli.ts check --project "<primary-checkout>" --repair` when project `refs.jsonl` repair/refresh was approved.
+2. Apply approved paper selection changes through [pc-papers](../pc-papers/SKILL.md). Keep missing members until explicitly removed.
 3. Apply surgical edits to `.gitignore`, `.paper-craft/knowledge.json`, `.paper-craft/compute.md`, `AGENTS.md` (`CLAUDE.md` if maintained), nested `AGENTS.md` (`workflow/`, `config/`, `data/`, `tests/`, `scratch/`, `experiments/`), and `research-state/RESEARCH-STATE.local.md`.
 4. Execute approved `git rm --cached` (retaining local files for `.paper-craft/workspace-config.json` and `research-state/`), `git rm`, and `rm` cleanups.
 5. Apply approved quality setup, inspect generated locks and run the toolchain verification probes in each authorized environment. On interruption, report completed changes and resume from the first unsatisfied requirement after re-auditing.

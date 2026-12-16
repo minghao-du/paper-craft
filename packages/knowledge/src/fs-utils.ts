@@ -141,26 +141,3 @@ export function writeAtomicText(filePath: string, content: string, tempPrefix: s
     throw error;
   }
 }
-
-export function withFileLock<T>(lockPath: string, fn: () => T): T {
-  mkdirSync(dirname(lockPath), { recursive: true });
-  let fd: number;
-  try {
-    fd = openSync(lockPath, 'wx', 0o600);
-  } catch (error) {
-    if (hasErrnoCode(error, 'EEXIST')) {
-      throw new KnowledgeError('library_locked', `Knowledge library is locked at ${lockPath}`);
-    }
-    throw error;
-  }
-  closeSync(fd);
-  try {
-    return fn();
-  } finally {
-    try {
-      unlinkSync(lockPath);
-    } catch {
-      // Ignore cleanup failure after operation has completed.
-    }
-  }
-}

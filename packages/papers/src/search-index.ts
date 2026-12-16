@@ -1,11 +1,7 @@
-import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { PaperSection, SourceLocator } from './types.js'
 import { DatabaseSync } from 'node:sqlite'
 import { compileQuery, formatFtsPhrase, matchQuery } from '../../search-query/src/query.js'
-import { inspectNoteFile, loadCleanNoteText } from './markdown.js'
-import type { Reference } from './types.js'
-
-const INDEX_SCHEMA_VERSION = '1'
 const FIELD_WEIGHTS = {
   title: 10.0,
   authors_text: 4.0,
@@ -17,24 +13,7 @@ const FIELD_NAMES = ['title', 'authors_text', 'notes', 'abstract', 'venue'] as c
 const BM25_K1 = 1.2
 const BM25_B = 0.75
 const MAX_SNIPPET_CHARS = 300
-const REQUIRED_TABLES = ['index_meta', 'doc_meta', 'refs_fts', 'refs_vocab_row'] as const
-
 type FieldName = (typeof FIELD_NAMES)[number]
-
-interface IndexedRefInput {
-  ref: Reference
-  authorsText: string
-  refDigest: string
-  noteInfo: { exists: false } | { exists: true; mtimeMs: number; size: number }
-}
-
-interface ExistingDocMeta {
-  refDigest: string
-  notePresent: number
-  noteMtimeMs: number
-  noteSize: number
-  noteClean: string
-}
 
 interface MatchedFtsRow {
   id: string
@@ -43,9 +22,10 @@ interface MatchedFtsRow {
   notes: string
   abstract: string
   venue: string
-  fts_score: number
   note_snip: string
   abs_snip: string
+  body_snip: string
+  body_length: number
 }
 
 interface TokenizerProbe {
@@ -62,290 +42,11 @@ export interface CatalogHit {
 export interface CatalogSearchResult {
   hits: CatalogHit[]
   matchMode: 'all_terms' | 'partial_fallback'
-  notePresence: Map<string, boolean>
-}
-
-function isReadOnlyError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const record = error as { code?: unknown; errcode?: unknown; errstr?: unknown; message?: unknown }
-  const code = typeof record.code === 'string' ? record.code : ''
-  if (code === 'EACCES' || code === 'EROFS' || code === 'EPERM') return true
-  if (typeof record.errcode === 'number') {
-    const baseErrcode = record.errcode & 0xff
-    // SQLITE_PERM (3), SQLITE_READONLY (8), SQLITE_CANTOPEN (14)
-    if (baseErrcode === 3 || baseErrcode === 8 || baseErrcode === 14) return true
-  }
-  const errstr = typeof record.errstr === 'string' ? record.errstr : ''
-  const message = typeof record.message === 'string' ? record.message : ''
-  return /READONLY|CANTOPEN|readonly|unable to open database file/i.test(`${code} ${errstr} ${message}`)
-}
-
-function formatAuthorsText(ref: Reference): string {
-  return ref.authors.map((a) => (a.first ? `${a.first} ${a.last}` : a.last)).join(', ')
-}
-
-function computeRefDigest(ref: Reference, authorsText: string): string {
-  return JSON.stringify([ref.title, authorsText, ref.abstract, ref.venue])
-}
-
-const TOKEN_RE = /[\p{L}\p{N}]+/gu
-
-function countFieldTokens(text: string): number {
-  let count = 0
-  TOKEN_RE.lastIndex = 0
-  while (TOKEN_RE.exec(text) !== null) {
-    count++
-  }
-  return count
 }
 
 function clipped(value: string, limit: number): string {
   if (value.length <= limit) return value
   return value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
-}
-
-function schemaIsCurrent(db: DatabaseSync): boolean {
-  try {
-    const tables = db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name IN ('index_meta', 'doc_meta', 'refs_fts', 'refs_vocab_row')",
-      )
-      .all()
-    if (tables.length !== REQUIRED_TABLES.length) return false
-    const meta = db.prepare("SELECT value FROM index_meta WHERE key = 'schema_version'").get() as
-      | { value?: unknown }
-      | undefined
-    return meta?.value === INDEX_SCHEMA_VERSION
-  } catch {
-    return false
-  }
-}
-
-function recreateSchema(db: DatabaseSync): void {
-  db.exec('BEGIN IMMEDIATE;')
-  try {
-    db.exec(`
-      DROP TABLE IF EXISTS refs_vocab_row;
-      DROP TABLE IF EXISTS refs_fts;
-      DROP TABLE IF EXISTS doc_meta;
-      DROP TABLE IF EXISTS index_meta;
-
-      CREATE TABLE index_meta (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-
-      CREATE TABLE doc_meta (
-        id TEXT PRIMARY KEY,
-        ref_digest TEXT NOT NULL,
-        note_present INTEGER NOT NULL,
-        note_mtime_ms REAL NOT NULL,
-        note_size INTEGER NOT NULL,
-        note_clean TEXT NOT NULL
-      );
-
-      CREATE VIRTUAL TABLE refs_fts USING fts5(
-        id UNINDEXED,
-        title,
-        authors_text,
-        notes,
-        abstract,
-        venue,
-        tokenize = 'porter unicode61'
-      );
-
-      CREATE VIRTUAL TABLE refs_vocab_row USING fts5vocab(refs_fts, 'row');
-    `)
-    db.prepare("INSERT INTO index_meta (key, value) VALUES ('schema_version', ?)").run(INDEX_SCHEMA_VERSION)
-    db.exec('COMMIT;')
-  } catch (error) {
-    try {
-      db.exec('ROLLBACK;')
-    } catch {
-      // Preserve primary failure.
-    }
-    throw error
-  }
-}
-
-function prepareIndexedInputs(
-  libraryDir: string,
-  globalRefs: Reference[],
-): { inputs: IndexedRefInput[]; notePresence: Map<string, boolean> } {
-  const inputs: IndexedRefInput[] = []
-  const notePresence = new Map<string, boolean>()
-
-  for (const ref of globalRefs) {
-    const authorsText = formatAuthorsText(ref)
-    const refDigest = computeRefDigest(ref, authorsText)
-    const noteInfo = inspectNoteFile(libraryDir, ref.id)
-    notePresence.set(ref.id, noteInfo.exists)
-    inputs.push({ ref, authorsText, refDigest, noteInfo })
-  }
-
-  return { inputs, notePresence }
-}
-
-function healIndex(db: DatabaseSync, libraryDir: string, inputs: IndexedRefInput[]): Map<string, string> {
-  if (!schemaIsCurrent(db)) {
-    recreateSchema(db)
-  }
-
-  const existingRows = db
-    .prepare('SELECT id, ref_digest, note_present, note_mtime_ms, note_size, note_clean FROM doc_meta')
-    .all() as Array<{
-    id: string
-    ref_digest: string
-    note_present: number
-    note_mtime_ms: number
-    note_size: number
-    note_clean: string
-  }>
-
-  const existingMap = new Map<string, ExistingDocMeta>()
-  for (const row of existingRows) {
-    existingMap.set(row.id, {
-      refDigest: row.ref_digest,
-      notePresent: row.note_present,
-      noteMtimeMs: row.note_mtime_ms,
-      noteSize: row.note_size,
-      noteClean: row.note_clean,
-    })
-  }
-
-  const inputIds = new Set(inputs.map((item) => item.ref.id))
-  const toDelete: string[] = []
-  for (const existingId of existingMap.keys()) {
-    if (!inputIds.has(existingId)) {
-      toDelete.push(existingId)
-    }
-  }
-
-  const noteCleanById = new Map<string, string>()
-  const toUpsert: IndexedRefInput[] = []
-
-  for (const item of inputs) {
-    const existing = existingMap.get(item.ref.id)
-    const notePresent = item.noteInfo.exists ? 1 : 0
-    const unchanged =
-      existing !== undefined &&
-      existing.refDigest === item.refDigest &&
-      existing.notePresent === notePresent &&
-      (!item.noteInfo.exists ||
-        (existing.noteMtimeMs === item.noteInfo.mtimeMs && existing.noteSize === item.noteInfo.size))
-
-    if (unchanged) {
-      noteCleanById.set(item.ref.id, existing.noteClean)
-    } else {
-      toUpsert.push(item)
-    }
-  }
-
-  if (toDelete.length === 0 && toUpsert.length === 0) {
-    return noteCleanById
-  }
-
-  const preparedUpserts = toUpsert.map((item) => {
-    const noteClean = item.noteInfo.exists ? loadCleanNoteText(libraryDir, item.ref.id) : ''
-    noteCleanById.set(item.ref.id, noteClean)
-    return { ...item, noteClean }
-  })
-
-  db.exec('BEGIN IMMEDIATE;')
-  try {
-    const deleteFtsStmt = db.prepare('DELETE FROM refs_fts WHERE id = ?')
-    const deleteMetaStmt = db.prepare('DELETE FROM doc_meta WHERE id = ?')
-    const insertFtsStmt = db.prepare(
-      'INSERT INTO refs_fts (id, title, authors_text, notes, abstract, venue) VALUES (?, ?, ?, ?, ?, ?)',
-    )
-    const upsertMetaStmt = db.prepare(
-      'INSERT OR REPLACE INTO doc_meta (id, ref_digest, note_present, note_mtime_ms, note_size, note_clean) VALUES (?, ?, ?, ?, ?, ?)',
-    )
-
-    for (const id of toDelete) {
-      deleteFtsStmt.run(id)
-      deleteMetaStmt.run(id)
-    }
-
-    for (const item of preparedUpserts) {
-      if (existingMap.has(item.ref.id)) {
-        deleteFtsStmt.run(item.ref.id)
-      }
-      insertFtsStmt.run(
-        item.ref.id,
-        item.ref.title,
-        item.authorsText,
-        item.noteClean,
-        item.ref.abstract,
-        item.ref.venue,
-      )
-      upsertMetaStmt.run(
-        item.ref.id,
-        item.refDigest,
-        item.noteInfo.exists ? 1 : 0,
-        item.noteInfo.exists ? item.noteInfo.mtimeMs : 0,
-        item.noteInfo.exists ? item.noteInfo.size : 0,
-        item.noteClean,
-      )
-    }
-
-    db.exec('COMMIT;')
-  } catch (error) {
-    try {
-      db.exec('ROLLBACK;')
-    } catch {
-      // Preserve primary failure.
-    }
-    throw error
-  }
-
-  return noteCleanById
-}
-
-function withSyncedIndex<T>(
-  libraryDir: string,
-  globalRefs: Reference[],
-  fn: (
-    db: DatabaseSync,
-    inputs: IndexedRefInput[],
-    notePresence: Map<string, boolean>,
-    noteCleanById: Map<string, string>,
-  ) => T,
-): T {
-  const { inputs, notePresence } = prepareIndexedInputs(libraryDir, globalRefs)
-  const internalDir = join(libraryDir, '.paper-craft')
-  const dbPath = join(internalDir, 'search.sqlite')
-
-  let diskDb: DatabaseSync | undefined
-  try {
-    mkdirSync(internalDir, { recursive: true })
-    diskDb = new DatabaseSync(dbPath)
-    diskDb.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
-    const noteCleanById = healIndex(diskDb, libraryDir, inputs)
-    return fn(diskDb, inputs, notePresence, noteCleanById)
-  } catch (error) {
-    if (!isReadOnlyError(error)) {
-      throw error
-    }
-  } finally {
-    try {
-      diskDb?.close()
-    } catch {
-      // Ignore close error.
-    }
-  }
-
-  const memDb = new DatabaseSync(':memory:')
-  try {
-    const noteCleanById = healIndex(memDb, libraryDir, inputs)
-    return fn(memDb, inputs, notePresence, noteCleanById)
-  } finally {
-    try {
-      memDb.close()
-    } catch {
-      // Ignore close error.
-    }
-  }
 }
 
 function createTokenizerProbe(): TokenizerProbe {
@@ -393,85 +94,59 @@ function compileSearchClauses(probe: TokenizerProbe, raw: string, kind: 'query' 
 }
 
 function runFtsQuery(db: DatabaseSync, matchExpr: string, candidateIds: Set<string>): MatchedFtsRow[] {
-  const rows = db
+  return db
     .prepare(
-      `SELECT
-         id,
-         title,
-         authors_text,
-         notes,
-         abstract,
-         venue,
-         -bm25(refs_fts, 0.0, 10.0, 4.0, 3.0, 2.0, 1.0) AS fts_score,
+      `SELECT id,title,authors_text,notes,abstract,venue,
          snippet(refs_fts, 3, '\u0001', '\u0002', '…', 32) AS note_snip,
-         snippet(refs_fts, 4, '\u0001', '\u0002', '…', 32) AS abs_snip
+         snippet(refs_fts, 4, '\u0001', '\u0002', '…', 32) AS abs_snip,
+         (SELECT body FROM doc_meta WHERE rowid=refs_fts.rowid) AS body_length,
+         snippet(refs_fts, 6, '\u0001', '\u0002', '…', 32) AS body_snip
        FROM refs_fts
-       WHERE refs_fts MATCH ?`,
+       WHERE refs_fts MATCH ? AND rowid IN (
+         SELECT rowid FROM doc_meta WHERE id IN (SELECT value FROM json_each(?))
+       )`,
     )
-    .all(matchExpr) as unknown as MatchedFtsRow[]
-
-  return rows.filter((row) => candidateIds.has(row.id))
+    .all(matchExpr, JSON.stringify([...candidateIds])) as unknown as MatchedFtsRow[]
 }
 
-function fetchTermIdfs(
-  db: DatabaseSync,
-  totalDocs: number,
-  queryClauses: string[][],
-  titleClauses: string[][],
-): Map<string, number> {
-  const uniqueTerms = new Set<string>()
-  for (const clause of [...queryClauses, ...titleClauses]) {
-    for (const term of clause) uniqueTerms.add(term)
-  }
-
-  const dfMap = new Map<string, number>()
-  const termList = [...uniqueTerms]
-  if (termList.length > 0) {
-    const placeholders = termList.map(() => '?').join(', ')
-    const rows = db
-      .prepare(`SELECT term, doc FROM refs_vocab_row WHERE term IN (${placeholders})`)
-      .all(...termList) as Array<{ term: string; doc: number }>
-    for (const row of rows) {
-      dfMap.set(row.term, row.doc)
+// SQLite's built-in bm25() includes out-of-scope papers. Restrict both document
+// frequencies and length statistics to the selected corpus, before metadata filters.
+function rankingStats(db: DatabaseSync, ids: string[], clauses: string[][]) {
+  const scope = JSON.stringify(ids)
+  const terms = JSON.stringify([...new Set(clauses.flat())])
+  const counts = db
+    .prepare(
+      `
+    SELECT v.term, m.id, sum(v.col = 'body') AS body_hits
+    FROM refs_vocab v JOIN doc_meta m ON m.rowid = v.doc
+    WHERE v.term IN (SELECT value FROM json_each(?)) AND m.id IN (SELECT value FROM json_each(?))
+    GROUP BY v.term, m.id
+  `,
+    )
+    .all(terms, scope)
+  const idf = new Map<string, number>()
+  const body = new Map<string, Map<string, number>>()
+  for (const row of counts) {
+    const term = String(row.term)
+    idf.set(term, (idf.get(term) ?? 0) + 1)
+    if (row.body_hits) {
+      const id = String(row.id)
+      const hits = body.get(id) ?? new Map<string, number>()
+      hits.set(term, Number(row.body_hits))
+      body.set(id, hits)
     }
   }
-
-  const idfMap = new Map<string, number>()
-  for (const term of termList) {
-    const df = dfMap.get(term) ?? 0
-    idfMap.set(term, Math.log(1 + (totalDocs - df + 0.5) / (df + 0.5)))
-  }
-  return idfMap
-}
-
-function computeAvgFieldLengths(
-  inputs: IndexedRefInput[],
-  noteCleanById: Map<string, string>,
-): Record<FieldName, number> {
-  const totals: Record<FieldName, number> = {
-    title: 0,
-    authors_text: 0,
-    notes: 0,
-    abstract: 0,
-    venue: 0,
-  }
-
-  for (const item of inputs) {
-    totals.title += countFieldTokens(item.ref.title)
-    totals.authors_text += countFieldTokens(item.authorsText)
-    totals.notes += countFieldTokens(noteCleanById.get(item.ref.id) ?? '')
-    totals.abstract += countFieldTokens(item.ref.abstract)
-    totals.venue += countFieldTokens(item.ref.venue)
-  }
-
-  const count = Math.max(1, inputs.length)
-  return {
-    title: Math.max(1, totals.title / count),
-    authors_text: Math.max(1, totals.authors_text / count),
-    notes: Math.max(1, totals.notes / count),
-    abstract: Math.max(1, totals.abstract / count),
-    venue: Math.max(1, totals.venue / count),
-  }
+  for (const [term, df] of idf) idf.set(term, Math.log1p((ids.length - df + 0.5) / (df + 0.5)))
+  const lengths = db
+    .prepare(
+      `
+    SELECT max(1,avg(title)) title, max(1,avg(authors_text)) authors_text, max(1,avg(notes)) notes,
+           max(1,avg(abstract)) abstract, max(1,avg(venue)) venue, max(1,avg(body)) body
+    FROM doc_meta WHERE id IN (SELECT value FROM json_each(?))
+  `,
+    )
+    .get(scope) as Record<FieldName | 'body', number>
+  return { idf, body, lengths }
 }
 
 function countClauseOccurrences(tokens: string[], clause: string[]): number {
@@ -526,45 +201,32 @@ function scoreMatchedRow(
   probe: TokenizerProbe,
   queryClauses: string[][],
   titleClauses: string[][],
-  idfMap: Map<string, number>,
-  avgdl: Record<FieldName, number>,
+  { idf: idfMap, body, lengths: avgdl }: ReturnType<typeof rankingStats>,
 ): number {
   let score = 0
 
   for (const field of FIELD_NAMES) {
     const fieldText = row[field]
     if (!fieldText) continue
-    const clausesForField =
-      field === 'title' ? [...queryClauses, ...titleClauses] : queryClauses
+    const clausesForField = field === 'title' ? [...queryClauses, ...titleClauses] : queryClauses
     if (clausesForField.length === 0) continue
 
     const tokens = probe.tokenize(fieldText)
     if (tokens.length === 0) continue
-    const dl = Math.max(1, countFieldTokens(fieldText))
+    const dl = Math.max(1, tokens.length)
 
     if (queryClauses.length > 0) {
-      score += scoreFieldClauses(
-        tokens,
-        dl,
-        avgdl[field],
-        FIELD_WEIGHTS[field],
-        queryClauses,
-        idfMap,
-      )
+      score += scoreFieldClauses(tokens, dl, avgdl[field], FIELD_WEIGHTS[field], queryClauses, idfMap)
     }
     if (field === 'title' && titleClauses.length > 0) {
-      score += scoreFieldClauses(
-        tokens,
-        dl,
-        avgdl.title,
-        FIELD_WEIGHTS.title,
-        titleClauses,
-        idfMap,
-      )
+      score += scoreFieldClauses(tokens, dl, avgdl.title, FIELD_WEIGHTS.title, titleClauses, idfMap)
     }
   }
 
-  score += 0.001 * row.fts_score
+  const norm = BM25_K1 * (1 - BM25_B + (BM25_B * row.body_length) / avgdl.body)
+  for (const [term, tf] of body.get(row.id) ?? []) {
+    score += 0.0005 * idfMap.get(term)! * ((tf * (BM25_K1 + 1)) / (tf + norm))
+  }
   const rounded = Math.round(score * 10_000) / 10_000
   return rounded > 0 ? rounded : 0.0001
 }
@@ -577,13 +239,9 @@ function extractSnippet(noteSnip: string, absSnip: string): string | undefined {
   return clipped(cleaned, MAX_SNIPPET_CHARS)
 }
 
-export function syncSearchIndex(libraryDir: string, globalRefs: Reference[]): void {
-  withSyncedIndex(libraryDir, globalRefs, () => undefined)
-}
-
 export function executeCatalogSearch(options: {
-  libraryDir: string
-  globalRefs: Reference[]
+  db: DatabaseSync
+  scope: string[]
   candidateIds: Set<string>
   query?: string
   title?: string
@@ -595,43 +253,208 @@ export function executeCatalogSearch(options: {
     const titleClauses =
       options.title !== undefined ? compileSearchClauses(probe, options.title, 'title') : []
 
-    return withSyncedIndex(options.libraryDir, options.globalRefs, (db, inputs, notePresence, noteCleanById) => {
-      if (inputs.length === 0 || options.candidateIds.size === 0) {
-        return { hits: [], matchMode: 'all_terms', notePresence }
+    const { db, scope } = options
+    if (!options.candidateIds.size) return { hits: [], matchMode: 'all_terms' }
+
+    const titleConditions = titleClauses.map((clause) => `title : ${formatFtsPhrase(clause)}`)
+    const conditions = queryClauses.length > 0 ? queryClauses.map(formatFtsPhrase) : titleConditions
+    const requiredTitle = queryClauses.length > 0 ? titleConditions.join(' AND ') : ''
+    const { matches: matchedRows, matchMode } = matchQuery(
+      conditions.length,
+      (join) => {
+        const expression = conditions.join(` ${join} `)
+        const match = requiredTitle ? `(${requiredTitle}) AND (${expression})` : expression
+        return runFtsQuery(db, match, options.candidateIds)
+      },
+      { reportEmptyFallback: true },
+    )
+
+    if (matchedRows.length === 0) {
+      return { hits: [], matchMode }
+    }
+
+    const stats = rankingStats(db, scope, [...queryClauses, ...titleClauses])
+    const hits: CatalogHit[] = matchedRows.map((row) => {
+      const score = scoreMatchedRow(row, probe, queryClauses, titleClauses, stats)
+      const snippet = extractSnippet(row.note_snip, row.abs_snip) ?? extractSnippet(row.body_snip, '')
+      return {
+        id: row.id,
+        score,
+        ...(snippet !== undefined ? { snippet } : {}),
       }
-
-      const titleConditions = titleClauses.map((clause) => `title : ${formatFtsPhrase(clause)}`)
-      const conditions = queryClauses.length > 0 ? queryClauses.map(formatFtsPhrase) : titleConditions
-      const requiredTitle = queryClauses.length > 0 ? titleConditions.join(' AND ') : ''
-      const { matches: matchedRows, matchMode } = matchQuery(
-        conditions.length,
-        (join) => {
-          const expression = conditions.join(` ${join} `)
-          const match = requiredTitle ? `(${requiredTitle}) AND (${expression})` : expression
-          return runFtsQuery(db, match, options.candidateIds)
-        },
-        { reportEmptyFallback: true },
-      )
-
-      if (matchedRows.length === 0) {
-        return { hits: [], matchMode, notePresence }
-      }
-
-      const idfMap = fetchTermIdfs(db, inputs.length, queryClauses, titleClauses)
-      const avgdl = computeAvgFieldLengths(inputs, noteCleanById)
-
-      const hits: CatalogHit[] = matchedRows.map((row) => {
-        const score = scoreMatchedRow(row, probe, queryClauses, titleClauses, idfMap, avgdl)
-        const snippet = extractSnippet(row.note_snip, row.abs_snip)
-        return {
-          id: row.id,
-          score,
-          ...(snippet !== undefined ? { snippet } : {}),
-        }
-      })
-
-      return { hits, matchMode, notePresence }
     })
+
+    return { hits, matchMode }
+  } finally {
+    probe.close()
+  }
+}
+
+interface SectionRow {
+  id: string
+  md_path: string
+  content_hash: string
+  document_version: string
+  title: string
+  section_json: string
+  rowid: number
+  length: number
+}
+
+// FTS5 supplies actual phrase/stem boundaries. The masked snapshot preserves all
+// line breaks, so even matches spanning multiple lines map back to the source.
+function matchedLines(marked: string, marker: string, first: number) {
+  const ranges: Array<{ startLine: number; endLine: number }> = []
+  let line = first
+  let offset = 0
+  const seen = new Set<string>()
+  const distinct = new Set<(typeof ranges)[number]>()
+  for (;;) {
+    const open = marked.indexOf(marker, offset)
+    if (open < 0) break
+    const startLine = line + marked.slice(offset, open).split(/\r\n?|\n/).length - 1
+    const close = marked.indexOf(marker, open + marker.length)
+    line = startLine + marked.slice(open, close).split(/\r\n?|\n/).length - 1
+    const last = ranges.at(-1)
+    if (last && last.endLine === startLine) last.endLine = line
+    else ranges.push({ startLine, endLine: line })
+    // Keep a later distinctive hit even if one common word fills the first page.
+    const word = marked.slice(open + marker.length, close).toLowerCase()
+    if (!seen.has(word)) distinct.add(ranges.at(-1)!)
+    seen.add(word)
+    offset = close + marker.length
+  }
+  const matchedRanges = [...new Set([...distinct, ...ranges])]
+    .slice(0, 8)
+    .sort((a, b) => a.startLine - b.startLine)
+  return { matchedRanges, rangesTruncated: ranges.length > matchedRanges.length }
+}
+
+// As for the paper index, compute corpus statistics before applying metadata
+// filters. A term in a title or ancestor can boost a local match, never create one.
+function sectionStats(db: DatabaseSync, scope: string[], clauses: string[][]) {
+  const ids = JSON.stringify(scope)
+  const terms = [...new Set(clauses.flat())]
+  const corpus = db
+    .prepare(
+      `
+    SELECT count(*) AS total, max(1, avg(length)) AS average FROM section_meta
+    WHERE id IN (SELECT value FROM json_each(?))
+  `,
+    )
+    .get(ids)!
+  // Preserve adjacency for phrase frequency using just query-term postings.
+  // A gap can never match a tokenizer term.
+  const postings = db
+    .prepare(
+      `
+    SELECT term, doc, offset FROM section_vocab
+    JOIN section_meta ON section_meta.rowid = doc
+    WHERE term IN (SELECT value FROM json_each(?)) AND id IN (SELECT value FROM json_each(?))
+    ORDER BY doc, offset
+  `,
+    )
+    .iterate(JSON.stringify(terms), ids)
+  const idf = new Map(terms.map((term) => [term, 0]))
+  const tokens = new Map<number, string[]>()
+  let previous = -1
+  for (const row of postings) {
+    const doc = Number(row.doc)
+    const position = Number(row.offset)
+    const text = tokens.get(doc) ?? []
+    if (text.length && position !== previous + 1) text.push('')
+    text.push(String(row.term))
+    tokens.set(doc, text)
+    previous = position
+  }
+  for (const text of tokens.values()) {
+    for (const term of new Set(text)) {
+      if (term) idf.set(term, idf.get(term)! + 1)
+    }
+  }
+  for (const [term, df] of idf) {
+    idf.set(term, Math.log1p((Number(corpus.total) - df + 0.5) / (df + 0.5)))
+  }
+  return { tokens, idf, average: Number(corpus.average) }
+}
+
+export function executeSectionSearch(options: {
+  db: DatabaseSync
+  scope: string[]
+  candidateIds: Set<string>
+  query: string
+  title?: string
+}) {
+  const { db, scope, candidateIds, query, title } = options
+  const probe = createTokenizerProbe()
+  try {
+    const clauses = compileSearchClauses(probe, query, 'query')
+    const conditions = clauses.map(formatFtsPhrase)
+    const titleFilter =
+      title === undefined
+        ? ''
+        : compileSearchClauses(probe, title, 'title')
+            .map((clause) => `title : ${formatFtsPhrase(clause)}`)
+            .join(' AND ')
+    const marker = randomUUID()
+    const statement = db.prepare(`
+      SELECT s.id, json_extract(d.reference_json, '$.md_path') AS md_path, d.content_hash,
+        d.document_version, coalesce(json_extract(d.reference_json, '$.title'), '') AS title, s.section_json, s.rowid, s.length
+      FROM section_fts
+      JOIN section_meta s ON s.rowid = section_fts.rowid
+      JOIN doc_meta d ON d.id = s.id
+      WHERE section_fts MATCH ? AND s.id IN (SELECT value FROM json_each(?))
+        ${titleFilter ? 'AND d.rowid IN (SELECT rowid FROM refs_fts WHERE refs_fts MATCH ?)' : ''}
+    `)
+    const ids = JSON.stringify([...candidateIds])
+    const { matches, matchMode } = matchQuery(
+      conditions.length,
+      (join) =>
+        statement.all(
+          conditions.join(` ${join} `),
+          ids,
+          ...(titleFilter ? [titleFilter] : []),
+        ) as unknown as SectionRow[],
+      { reportEmptyFallback: true },
+    )
+    const { tokens, idf, average } = sectionStats(db, scope, clauses)
+    // Only render the selected page. Both passes run inside withCatalog's pinned snapshot.
+    const render = db.prepare(`
+      SELECT highlight(section_fts, 0, ?, ?) AS marked,
+        snippet(section_fts, 0, '', '', '…', 32) AS snippet
+      FROM section_fts WHERE rowid = ? AND section_fts MATCH ?
+    `)
+    const expression = conditions.join(matchMode === 'all_terms' ? ' AND ' : ' OR ')
+    const bonuses = new Map<string, number>()
+    const bonus = (text: string) => {
+      if (!bonuses.has(text))
+        bonuses.set(text, scoreFieldClauses(probe.tokenize(text), 1, 1, 1, clauses, idf))
+      return bonuses.get(text)!
+    }
+    const hits = matches.map((row) => {
+      const section = JSON.parse(row.section_json) as PaperSection
+      const locator: SourceLocator = {
+        id: row.id,
+        md_path: row.md_path,
+        contentHash: row.content_hash,
+        documentVersion: row.document_version,
+        section,
+      }
+      const score =
+        scoreFieldClauses(tokens.get(row.rowid)!, row.length, average, 1, clauses, idf) +
+        2 * bonus(section.sectionPath.at(-1) ?? '') +
+        0.5 * bonus(section.sectionPath.slice(0, -1).join(' ')) +
+        0.25 * bonus(row.title)
+      const passage = () => {
+        const { marked, snippet } = render.get(marker, marker, row.rowid, expression)!
+        return {
+          ...matchedLines(String(marked), marker, section.startLine),
+          snippet: clipped(String(snippet).replace(/\s+/g, ' ').trim(), MAX_SNIPPET_CHARS),
+        }
+      }
+      return { id: row.id, score, locator, passage }
+    })
+    return { hits, matchMode }
   } finally {
     probe.close()
   }

@@ -12,7 +12,7 @@ const usage = [
   '  --repository <[HOST/]OWNER/REPO> --pr <number> [--base-remote <name>]',
   '  [--base <branch>] [--branch <branch>] [--head-repository <[HOST/]OWNER/REPO>] [--commit <sha>]',
   '  [--review <absolute path to capture JSON>]',
-  'verify and land require --review. land accepts --issue <number>, --enforce-hygiene, --max-blob-bytes <n>.',
+  'verify and land require --review. land accepts --issue <number>, --enforce-hygiene, --layout-report <absolute path>, --max-blob-bytes <n>.',
   'hygiene accepts --repository/--pr or --base-commit <ref> --commit <sha> [--title <text>] [--body <text>] [--issue <number>].',
   'readback requires --review or all four identity flags: --base, --branch, --head-repository and --commit.',
 ].join('\n');
@@ -42,6 +42,7 @@ function executeCommand(argv: string[]): number {
       commit: { type: 'string' },
       review: { type: 'string' },
       issue: { type: 'string' },
+      'layout-report': { type: 'string' },
       'enforce-hygiene': { type: 'boolean' },
       'max-blob-bytes': { type: 'string' },
       title: { type: 'string' },
@@ -69,6 +70,9 @@ function executeCommand(argv: string[]): number {
   }
   const reviewed = values.review ? reviewedIdentity(JSON.parse(readFileSync(values.review, 'utf8'))) : undefined;
   if (values['enforce-hygiene'] && mode !== 'land') throw new Error('--enforce-hygiene requires land');
+  if (values['layout-report'] !== undefined && mode !== 'land') {
+    throw new Error('--layout-report requires land');
+  }
   if (values.issue !== undefined && mode !== 'land' && mode !== 'hygiene') {
     throw new Error('--issue requires land or hygiene');
   }
@@ -122,6 +126,7 @@ function executeCommand(argv: string[]): number {
   if (mode === 'land') {
     if (!reviewed) throw new Error('land requires --review');
     const result = landReviewed(options, reviewed, values.issue, {
+      layoutReport: values['layout-report'],
       enforceHygiene: values['enforce-hygiene'],
       maxBlobBytes,
     });

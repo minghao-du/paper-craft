@@ -187,10 +187,12 @@ describe('Dispatch Flow & Combinations (C3.1-C3.4)', () => {
       '--dispatch-id', p1Data.dispatch_id,
       '--report', JSON.stringify({
         execution_status: 'succeeded',
-        result: { outcome: 'planned' },
+        result: { outcome: 'direct' },
         receipt_path: p1Data.receipt_path,
         summary: 'Planned with skill',
       }),
+      '--decision', 'continue', '--reason', 'Accept direct plan',
+      '--plan-dispatch-id', p1Data.dispatch_id, '--next-stage', 'stage_2_work',
     ]);
 
     // Stage 2: Skill provider targeting pc-issue-work with args
@@ -229,6 +231,7 @@ describe('Dispatch Flow & Combinations (C3.1-C3.4)', () => {
       'init',
       '--receipt-root', testEnv.dir,
       '--root-issue', '666',
+      '--workflow', writeManualWorkflow(testEnv.dir),
       '--delivery-attempts-max', '3',
     ]);
 
