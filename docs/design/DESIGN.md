@@ -13,11 +13,15 @@ Modules follow these principles:
 
 ## Knowledge and paper retrieval
 
-Both packages use SQLite FTS5 and BM25 for lexical search. Each owns its searchable fields, ranking policy, and result contract. The paper catalog retrieves references. Knowledge retrieves topics within the selected domains and uses the same Markdown interpretation as topic reads to identify sections and excerpts.
+Both packages use SQLite FTS5 and BM25 for lexical search. Each owns its searchable fields, ranking policy, and result contract. Paper search returns references by default. Section search finds passages in primary Markdown within the same scope. A paper selection can further narrow a project search. Knowledge retrieves topics within the selected domains and uses the same Markdown interpretation as topic reads to identify sections and excerpts.
 
 Both stores use a shared query contract. Double quotes group consecutive tokens in order. Each search first requires every clause within the selected scope. Only when that yields no hits may a search with multiple clauses accept any whole clause. Each store owns tokenization and applies its result limit after matching.
 
-Knowledge Markdown is authoritative. A search reflects edits completed before the query and reuses a derived index stored outside the knowledge library across queries. Callers supply a query and scope. The knowledge package owns index freshness and keeps each hit's section, excerpt, and content digest consistent.
+The paper catalog and its managed files, and the knowledge Markdown files, are authoritative. Each library maintains its own derived index on writes. Search reads a snapshot without scanning source files or repairing the index. Project membership and domain bindings constrain matching and ranking at query time. Each knowledge hit's section, excerpt and digest come from the same snapshot.
+
+The paper document model owns the heading tree and original line ranges. Search indexes each section’s own text once. Outline and read use current Markdown independently of the index, so readers can expand a section to include its descendants even when search is unavailable. A section locator is valid only for its document version. After verifying a passage, cite the paper ID, Markdown path, source hash and exact lines. That citation remains usable across changes to heading parsing while the source stays unchanged.
+
+After external edits or Git sync, use [pc-index](../../skills/pc-index/SKILL.md) or the library's `index` command to reconcile changes. Use `--rebuild` for a full rebuild. Missing or known stale indexes require explicit repair. If indexing fails after a source write commits, preserve the write and report the repair needed.
 
 ## Skill and execution boundaries
 

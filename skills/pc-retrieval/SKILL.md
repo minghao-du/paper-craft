@@ -25,15 +25,20 @@ node --import "<installation-root>/node_modules/tsx/dist/loader.mjs" \
 ```
 
 - **Local papers (`packages/papers/src/cli.ts`)**:
-  - For project-bound work, pass `--project <dir>` to each local get, list, search and read. Never retry a failed scoped lookup globally. Missing full text is an evidence gap.
+  - For project-bound work, pass `--project <dir>` to every local lookup, including outline, inspect and reads. Adding `--paper <id>` to a project search narrows it to a member. Never retry a failed scoped lookup globally. Missing full text is an evidence gap.
   - `get <id-doi-or-md-path>` and `list [--project <dir>] [--offset <n>]`: resolve exact records and project membership.
   - `search [query] (--all | --project <dir> | --paper <id>...)`: rank and filter papers (`--title`, `--author`, `--year`, `--venue`, `--doi`, `--sort relevance|date`); pass quoted consecutive-token phrases (`"..."`) for exact phrase clauses and inspect `totalMatched` plus `matchMode` (`all_terms` | `partial_fallback` | `filter_only`).
-  - `read <id> [--notes | --start <n> --end <n>]`: read summary notes as a locator (`--notes`) or bounded 1-based primary Markdown lines (`--start`/`--end`).
+  - Add `--unit section` with a query for ranked Markdown sections. Check `totalMatched` (sections), `totalMatchedPapers`, `truncated` and `coverage`. Use `inspect` for project or global snapshot counts. Papers lacking Markdown cannot produce section hits. Narrow with `--paper` to see other hits in a paper or set a hard cap with `--per-paper <n>`.
+  - `outline <id> [--offset <n>]` lists the current hierarchy and line ranges. Follow `nextOffset`. Use it to find related sections, including methods that lack the query terms.
+  - From a section hit, use `locator.id`, `locator.section.sectionId` and `locator.documentVersion` for `read <id> --section <sectionId> --document-version <documentVersion>`. This includes descendants. Follow `nextLine` with `--start` and the same section and version. Outline supplies the same version and section IDs.
+  - For a specific `matchedRanges` passage, use `read <id> --start <n> --end <n> --expected-hash <locator.contentHash>` (1-based inclusive). When `rangesTruncated` is true, inspect the full section for additional matches. Use plain `read <id>` and follow `nextLine` for full text or `--notes` for a summary. On `stale_index`, discard the expired locator and use a fresh outline. Report stale search coverage if the indexed version differs from the source. Original reads and outline work independently of the index.
 - **Domain knowledge (`packages/knowledge/src/cli.ts`)**:
   - `inspect [--project <dir>] [--domain <slug>...] [--topic <domain/path.md>]`: inspect domain scopes, topic maps, or a topic's `.meta/ingestion.jsonl` provenance `sources`.
   - `search [query] (--domain <slug>... | --project <dir> | --all)`: rank topics; pass quoted phrases (`"..."`) and inspect `matchMode`.
   - `read <domain/path.md> [--section <headingOrSlug>]`: read a full topic or semantic section.
 - **External adapter**: Delegate all external discovery, metadata lookup, and passage retrieval exclusively through [pc-asta](../pc-asta/SKILL.md).
+
+Local search uses indexed snapshots. External edits require [pc-index](../pc-index/SKILL.md). If an index is unavailable or known to be stale, report the coverage gap and suggest `/pc-index papers` or `/pc-index knowledge` as appropriate. Keep retrieval read-only. Verify evidence against the current source before citing it.
 
 ## Scope Contract
 
@@ -48,7 +53,7 @@ Honor any caller-passed scope strictly without silently widening it; default to 
 
 - Resolve known IDs, DOIs, or paths directly via `get` or `read` (if a DOI misses locally, verify by author + title keywords before concluding absent).
 - Query with concise English technical terms and quoted consecutive-token phrases (`"..."`). Inspect `totalMatched`, truncation, and `matchMode`: treat `partial_fallback` as broadened OR matching and verify mandatory phrases explicitly.
-- Keep raw BM25 scores scoped to their own store rather than comparing or summing across `knowledge` and `papers`. Reconcile duplicate papers across local and external hits by normalized DOI or verified bibliographic identity plus version (preprint vs journal).
+- Keep BM25 scores local to each ranking (knowledge, papers or sections). Merge candidates by paper identity while retaining distinct passages. Reconcile duplicate papers across local and external hits by normalized DOI or verified bibliographic identity plus version (preprint vs journal).
 - **Batch discipline:** Formulate concise queries per question (never concatenating distinct questions into one combined AND query). Deduplicate candidates across questions by canonical identity (`paper_id`, normalized DOI plus preprint-vs-journal version, or `domain/topic.md#section`), reuse inspected notes, sections, and line ranges across all questions they inform, and skip re-reading caller-supplied verified locators unless checking adjacent context or contested conditions.
 
 ## Branches
@@ -65,7 +70,7 @@ Select the branch matching the caller or user intent and complete it to its crit
 
 ### 2. Answer
 
-1. Locate context via progressive disclosure (`knowledge read --section` or `papers read --notes` -> `papers read --start/--end` primary lines for load-bearing formulas, numbers, or experimental conditions).
+1. Start local paper lookups with section search. Verify key claims against current primary lines. Expand to the section, related sections or full text as needed. Use paper search as well when concepts may span sections or results are incomplete. For comparisons, find candidate papers first and locate evidence within each.
 2. Inspect `inspect --topic` provenance `paper_id`s only when formal literature citations are required or a claim is contested or under-specified; follow allowed local primary text or report closed-scope hits as `out_of_scope_lead`s.
 3. When `open` and local sources leave gaps unresolved, invoke [pc-asta](../pc-asta/SKILL.md) for external passages and reconcile with local evidence.
 
@@ -74,7 +79,7 @@ Select the branch matching the caller or user intent and complete it to its crit
 ### 3. Verify
 
 1. Decompose load-bearing claims, formulas, parameters, or design choices into individually checkable items.
-2. Inspect primary text, tables, figures, supplements, or bound domain rules in context within scope; present conflicting findings side by side with their conditions rather than averaging them.
+2. Use section search and outline for local papers unless a precise locator is available. Inspect primary text, tables, figures, supplements, or bound domain rules in context within scope; present conflicting findings side by side with their conditions rather than averaging them.
 
 **Done when:** every item carries a verdict (`supported` | `qualified` | `not_supported` | `unverified`) with source location, qualifying conditions, conflicts, and explicit gaps or `out_of_scope_lead`s.
 

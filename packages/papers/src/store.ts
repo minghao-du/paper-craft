@@ -155,13 +155,13 @@ export class PaperLibrary extends PaperQueries {
     })
   }
 
-  update(id: string, metadata: Partial<PaperMetadata>): Reference {
+  update(id: string, metadata: Partial<PaperMetadata>): Reference & { indexWarning?: string } {
     return mutate(this.context.libraryDir, (refs) => Object.assign(requirePaper(refs, id), metadataOf(metadata)))
   }
 
   // Explicit merge keeps the first record's values. Preserve old relative paths
   // so historical evidence, attachments and aliases remain resolvable.
-  merge(ids: string[]): Reference {
+  merge(ids: string[]): Reference & { indexWarning?: string } {
     if (ids.length < 2) throw new Error('Merge requires at least two IDs')
     return mutate(this.context.libraryDir, (refs, copy) => {
       const [primary, ...others] = new Set(ids.map((id) => requirePaper(refs, id)))

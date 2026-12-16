@@ -22,6 +22,8 @@ node --import "<installation-root>/node_modules/tsx/dist/loader.mjs" \
 
 Check exit status and structured results. Report failures, unresolved conflicts and any partially successful batch with affected IDs or source paths.
 
+Library writes update search automatically. For external edits or index repair use [pc-index](../pc-index/SKILL.md) with `papers`. If a committed write returns `indexWarning`, report the saved IDs and repair the index without repeating the write.
+
 ## Import and maintain
 
 Use the following command arguments after the CLI entry point.
@@ -45,7 +47,7 @@ merge <keep-id> <other-id>
 2. Inspect each result, including individual failures on a successful batch response. Use the returned stable ID for subsequent operations. Review possible duplicates using identifiers, versions and original documents. Merge only confirmed duplicates, preserving distinct preprint and publication versions.
 3. To attach another representation or fill missing fields on a known paper, use `enrich` with that ID. When external lookup is in scope, obtain verified metadata through [pc-asta](../pc-asta/SKILL.md). Use `update` only for intentional corrections or explicit clearing with `null`. Verify changes with `get`.
 4. For a paper with several files, import one primary document and attach additional representations using `enrich <id>`. For example, add the parsed Markdown of a PDF this way. Preserve relative images alongside the input Markdown.
-5. Use `list` with pagination, `get` for metadata and document locations, and `search` with an explicit scope (`--all`, `--project` or `--paper`). Preserve any project restriction on subsequent lookups and reads.
+5. Use `list` with pagination, `get` for metadata and document locations, and `search` with an explicit scope (`--all`, `--project` or `--paper`). For passages use `search <query> --unit section`, then `outline <id>` and `read <id> --section <sectionId> --document-version <documentVersion>`. Preserve any project restriction on all commands, including searches narrowed with `--paper`. See [pc-retrieval](../pc-retrieval/SKILL.md) for evidence checks and stale locator recovery.
 
 ## Summarize a paper
 

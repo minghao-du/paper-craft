@@ -7,9 +7,10 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { AstaClient, AstaError } from './asta.js'
+import { StaleIndexError } from './markdown.js'
 import { sourceInputs } from './sources.js'
 import { PaperLibrary } from './store.js'
-import type { PaperInput, PaperMetadata, ReferenceView, SearchResult, SearchScope, SearchSort } from './types.js'
+import type { PaperInput, PaperMetadata, ReferenceView, SearchScope, SearchSort } from './types.js'
 
 const RESPONSE_LIMIT = 128 * 1024
 
@@ -17,6 +18,7 @@ const HELP = `Usage:
   node --import tsx packages/papers/src/cli.ts <command> [options]
 
 Commands:
+  index       Synchronize the paper search index, or rebuild it with --rebuild
   import      Copy local documents, BibTeX, identifiers, manual metadata or Zotero entries into the library
   enrich      Fill missing data on one paper and report conflicts
   update      Explicitly replace metadata fields (null clears a field)
@@ -25,9 +27,11 @@ Commands:
   check       Validate project .paper-craft/refs.jsonl
   list        List papers from global or project refs.jsonl
   get         Fetch a single paper record by stable ID, DOI, or markdown path
-  read        Read bounded markdown line ranges for a paper
+  inspect     Show indexed paper and Markdown coverage in the library or project
+  outline     Show the current Markdown hierarchy, section IDs and version
+  read        Read bounded Markdown line ranges or a section and its descendants
   write-note  Write or overwrite a paper summary note in files/<id>/notes.md
-  search      Search papers by query and/or structured metadata filters
+  search      Find papers or locate sections in primary Markdown
   asta        Discover papers and passages in the ASTA scientific corpus
   add         Add paper IDs from global refs.jsonl to the project refs.jsonl
   remove      Remove paper IDs from the project refs.jsonl
@@ -50,9 +54,14 @@ Command options:
   check       (--project <dir> | --collection-file <path>)
   list        [--scope all|project] [--offset N] [--limit N]
   get         <idOrDoiOrMdPath> | --id <idOrDoiOrMdPath>
-  read        <id> | --id <id> [--notes] [--start N] [--end N] [--start-line N] [--end-line N]
+  inspect     [--project <dir> | --collection-file <path>]
+  outline     <id> | --id <id> [--offset N]
+  read        <id> | --id <id> [--notes | --section <id> --document-version <version>]
+              [--expected-hash <hash>] [--start N] [--end N] [--start-line N] [--end-line N]
   write-note  <id> | --id <id> [--file <path>] [--overwrite]
   search      [query] (--all | --project <dir> | --collection-file <path> | --paper <id>... | --scope all|project|papers)
+              [--unit paper|section] [--per-paper N] (section requires query, cap optional)
+              --paper or --ids may also narrow a project search
               [--ids id1,id2] [--query text] [--title text] [--author name]... [--year YYYY|YYYY:YYYY|YYYY:|:YYYY]
               [--venue text] [--doi doi] [--sort relevance|date] [--limit N]
   asta search <query> [--year YYYY|YYYY:YYYY|YYYY:|:YYYY] [--venue venues] [--limit N] [--human]
@@ -291,6 +300,8 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
 
   try {
     switch (command) {
+      case 'index':
+        return parseArgs({ args: rawArgs, options: { library: shared.library, rebuild: { type: 'boolean' } } })
       case 'import':
       case 'enrich':
       case 'update':
@@ -306,6 +317,7 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
         })
       case 'merge':
         return parseArgs({ args: rawArgs, allowPositionals: true, options: { library: shared.library } })
+      case 'inspect':
       case 'cite':
       case 'check':
         return parseArgs({ args: rawArgs, allowPositionals: command === 'cite', options: shared })
@@ -328,6 +340,12 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
           strict: true,
           options: { ...shared, id: { type: 'string' } },
         })
+      case 'outline':
+        return parseArgs({
+          args: rawArgs,
+          allowPositionals: true,
+          options: { ...shared, id: { type: 'string' }, offset: { type: 'string' } },
+        })
       case 'read':
         return parseArgs({
           args: rawArgs,
@@ -337,6 +355,9 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
             ...shared,
             id: { type: 'string' },
             notes: { type: 'boolean' },
+            section: { type: 'string' },
+            'document-version': { type: 'string' },
+            'expected-hash': { type: 'string' },
             start: { type: 'string' },
             end: { type: 'string' },
             'start-line': { type: 'string' },
@@ -367,6 +388,8 @@ function parseCommandArgs(command: string, rawArgs: string[]) {
             scope: { type: 'string' },
             ids: { type: 'string', multiple: true },
             query: { type: 'string' },
+            unit: { type: 'string' },
+            'per-paper': { type: 'string' },
             title: { type: 'string' },
             author: { type: 'string', multiple: true },
             year: { type: 'string' },
@@ -446,6 +469,8 @@ function run(
   if (values.scope === 'all' && project) invalid('--scope all cannot be combined with a project')
 
   switch (command) {
+    case 'index':
+      return { help: false, result: library.refreshIndex({ rebuild: Boolean(values.rebuild) }) }
     case 'import':
     case 'enrich':
     case 'update': {
@@ -485,13 +510,15 @@ function run(
       }
       if (!inputs.length && !failures.length && !positionals.length && !values.zotero)
         invalid('Provide an import source')
-      const result = [...library.import(inputs), ...failures]
+      const imported = library.import(inputs)
+      const result = [...imported, ...failures]
       return {
         help: false,
         result:
           responseSize(result) <= RESPONSE_LIMIT
             ? result
             : {
+                indexWarning: imported.find((r) => r.indexWarning)?.indexWarning,
                 total: result.length,
                 failed: result.filter((r) => r.status === 'failed').length,
                 truncated: true,
@@ -532,9 +559,26 @@ function run(
       return { help: false, result: displayView(store.get(target)) }
     }
 
+    case 'inspect':
+      return { help: false, result: store.inspect() }
+
+    case 'outline':
     case 'read': {
       if (positionals.length > 1 || (positionals.length === 1 && values.id !== undefined)) {
         invalid('Provide a single paper ID via positional argument or --id')
+      }
+      const id = nonblank(values.id ?? positionals[0], 'id')
+      if (command === 'outline') {
+        const offset = parseInteger(values.offset as string | undefined, '--offset', 0) ?? 0
+        const { sections, ...document } = store.outline(id)
+        const page = sections.slice(offset, offset + 100)
+        const result = { ...document, sections: page, nextOffset: null as number | null }
+        if (offset + page.length < sections.length) result.nextOffset = offset + page.length
+        while (page.length > 1 && responseSize(result) > RESPONSE_LIMIT) {
+          page.pop()
+          result.nextOffset = offset + page.length
+        }
+        return { help: false, result }
       }
       if (values.start !== undefined && values['start-line'] !== undefined) {
         invalid('Provide only one of --start or --start-line')
@@ -542,7 +586,6 @@ function run(
       if (values.end !== undefined && values['end-line'] !== undefined) {
         invalid('Provide only one of --end or --end-line')
       }
-      const id = nonblank(values.id ?? positionals[0], 'id')
       const startRaw =
         typeof values.start === 'string'
           ? values.start
@@ -559,7 +602,16 @@ function run(
       const endLine = parseInteger(endRaw, values.end !== undefined ? '--end' : '--end-line', 1)
       return {
         help: false,
-        result: displayTitle(store.read(id, { startLine, endLine, notes: Boolean(values.notes) })),
+        result: displayTitle(
+          store.read(id, {
+            startLine,
+            endLine,
+            notes: Boolean(values.notes),
+            section: values.section as string | undefined,
+            documentVersion: values['document-version'] as string | undefined,
+            expectedHash: values['expected-hash'] as string | undefined,
+          }),
+        ),
       }
     }
 
@@ -609,44 +661,27 @@ function run(
           ? collectIds([], [...(paperArgs ?? []), ...(rawIds ?? [])])
           : undefined
 
-      const hasAll = Boolean(values.all)
-      const hasProject = projectRefsFile !== undefined
-      const hasPapers = Boolean(ids && ids.length > 0)
-
+      const scopeArg = values.scope
+      if (scopeArg !== undefined && scopeArg !== 'all' && scopeArg !== 'project' && scopeArg !== 'papers') {
+        invalid('--scope must be all, project, or papers')
+      }
+      if (scopeArg === 'papers' && !ids) invalid('--scope papers requires --paper or --ids')
       let scope: SearchScope
-      const scopeArg = typeof values.scope === 'string' ? values.scope : undefined
-      if (scopeArg === 'all') {
-        if (hasProject) invalid('--project/--collection-file cannot be combined with --scope all')
-        if (hasPapers) invalid('--paper/--ids cannot be combined with --scope all')
+      if (values.all || scopeArg === 'all') {
+        if (project || ids) invalid('Cannot combine a global search with a project or paper selection')
         scope = { kind: 'all' }
-      } else if (scopeArg === 'project') {
-        if (hasAll) invalid('--all cannot be combined with --scope project')
-        if (hasPapers) invalid('--paper/--ids cannot be combined with --scope project')
-        scope = { kind: 'project' }
-      } else if (scopeArg === 'papers') {
-        if (hasAll) invalid('--all cannot be combined with --scope papers')
-        if (hasProject) invalid('--project/--collection-file cannot be combined with --scope papers')
-        if (!ids || ids.length === 0) invalid('--paper or --ids is required when --scope papers is used')
+      } else if (ids) {
+        // A project-bound store validates every selected paper against project membership.
         scope = { kind: 'papers', ids }
-      } else if (scopeArg !== undefined) {
-        return invalid('--scope must be all, project, or papers')
+      } else if (project) {
+        scope = { kind: 'project' }
       } else {
-        const activeCount = Number(hasAll) + Number(hasProject) + Number(hasPapers)
-        if (activeCount === 0) {
-          invalid('Search requires an explicit scope (--all, --project, --collection-file, or --paper)')
-        }
-        if (activeCount > 1) {
-          invalid('Specify only one search scope (--all, --project/--collection-file, or --paper/--ids)')
-        }
-        if (hasAll) {
-          scope = { kind: 'all' }
-        } else if (hasProject) {
-          scope = { kind: 'project' }
-        } else {
-          scope = { kind: 'papers', ids: ids! }
-        }
+        invalid('Search requires an explicit scope (--all, --project, --collection-file, or --paper)')
       }
 
+      const unit = values.unit ?? 'paper'
+      if (unit !== 'paper' && unit !== 'section') invalid('--unit must be paper or section')
+      const perPaper = parseInteger(values['per-paper'] as string | undefined, '--per-paper', 1, 50)
       const queryArg = typeof values.query === 'string' ? values.query : positionals[0]
       const query = queryArg !== undefined ? nonblank(queryArg, '--query') : undefined
       const title = typeof values.title === 'string' ? nonblank(values.title, '--title') : undefined
@@ -667,6 +702,8 @@ function run(
 
       const result = store.search({
         scope,
+        unit,
+        perPaper,
         ...(query !== undefined ? { query } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(authors !== undefined ? { authors } : {}),
@@ -677,9 +714,14 @@ function run(
         ...(sort !== undefined ? { sort } : {}),
         ...(limit !== undefined ? { limit } : {}),
       })
-      let displayResult: SearchResult = {
+      let displayResult = {
         ...result,
-        hits: result.hits.map((hit) => ({ ...hit, paper: displayView(hit.paper) })),
+        hits: result.hits.map((hit) => {
+          const paper = displayView(hit.paper)
+          if (unit === 'paper') return { ...hit, paper }
+          const { id, title, doi, published } = paper
+          return { ...hit, paper: { id, title, doi, published } }
+        }),
       }
       while (displayResult.hits.length > 0 && responseSize(displayResult) > RESPONSE_LIMIT) {
         displayResult = {
@@ -810,7 +852,12 @@ function writeCliOutcome(outcome: { help: boolean; result?: unknown; human?: str
 }
 
 function writeCliError(error: unknown, humanAsta: boolean): number {
-  const code = error instanceof CliError || error instanceof AstaError ? error.code : 'operation_failed'
+  const code =
+    error instanceof CliError || error instanceof AstaError
+      ? error.code
+      : error instanceof StaleIndexError
+        ? 'stale_index'
+        : 'operation_failed'
   const message = clipped(error instanceof Error ? error.message : String(error), 500)
   if (humanAsta) {
     process.stderr.write(`ASTA error (${code})\n${message}\n`)

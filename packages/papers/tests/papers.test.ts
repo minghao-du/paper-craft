@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { symlinkSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -82,6 +83,7 @@ test('merged aliases are scoped, conflicting keys fail closed and broken members
   const saved = readFileSync(file, 'utf8')
   project.cite(a)
   library.merge([a, b])
+  assert.equal(library.search({ query: 'avian' }).totalMatched, 1)
   assert.throws(() => project.list(), /conflicting/)
   writeFileSync(file, JSON.stringify({ id: b, citationKey: 'Lee2024Avian' }) + '\n' + JSON.stringify({ id: a }) + '\n')
   assert.equal(project.get(a).citationKey, 'Lee2024Avian')
@@ -124,6 +126,8 @@ test('primary content is searchable independently of metadata, read hashes cover
   assert.equal(read.text, 'Evidence affinity maturation.')
   assert.equal(read.contentHash, 'sha256:' + createHash('sha256').update(text).digest('hex'))
   writeFileSync(source, '# New\nEvidence changes')
+  assert.equal(library.search({ query: 'affinity' }).totalMatched, 1)
+  assert.equal(library.refreshIndex().updated, 1)
   assert.equal(library.search({ query: 'affinity' }).totalMatched, 0)
   assert.equal(library.search({ query: 'changes' }).totalMatched, 1)
   assert.notEqual(library.read(id).contentHash, read.contentHash)
@@ -139,13 +143,15 @@ test('primary content is searchable independently of metadata, read hashes cover
   assert.equal(project.read(id, { notes: true }).endLine, 240)
   assert.equal(library.search({ query: 'note' }).totalMatched, 1)
   writeFileSync(note.notePath, 'changedterm\n')
+  assert.equal(library.search({ query: 'changedterm' }).totalMatched, 0)
+  assert.equal(library.refreshIndex().updated, 1)
   assert.equal(library.search({ query: 'note' }).totalMatched, 0)
   assert.equal(library.search({ query: 'changedterm' }).totalMatched, 1)
   assert.equal(library.writeNote(id, 'new', { overwrite: true }).overwritten, true)
   assert.equal(project.read(id, { notes: true }).text, 'new')
 })
 
-test('BM25 ranks fields, stems terms, respects phrase adjacency and scopes partial fallback even with read-only cache', ({
+test('BM25 ranks fields, stems terms, respects phrase adjacency and scopes partial fallback across index rebuilds', ({
   onTestFinished,
 }) => {
   const { library, project, add, libraryDir } = fixture(onTestFinished)
@@ -168,15 +174,79 @@ test('BM25 ranks fields, stems terms, respects phrase adjacency and scopes parti
   assert.equal(library.search({ query: 'alpha beta gamma' }).totalMatched, 1)
   assert.equal(library.search({ query: '"alpha gamma"' }).totalMatched, 0)
   assert.equal(library.search({ query: 'germinal OR NOT (center):* ^' }).matchMode, 'partial_fallback')
-  const internal = join(libraryDir, '.paper-craft')
-  rmSync(join(internal, 'search.sqlite'))
-  chmodSync(internal, 0o555)
-  try {
-    assert.deepEqual(rank(), ids)
-    assert.equal(existsSync(join(internal, 'search.sqlite')), false)
-  } finally {
-    chmodSync(internal, 0o755)
+  add({ title: 'Gamma beta gamma' })
+  assert.deepEqual(project.search({ query: 'alpha beta gamma' }), partial)
+  rmSync(join(libraryDir, '.paper-craft', 'search.sqlite'))
+  assert.throws(rank, /pc-index papers/)
+  assert.equal(existsSync(join(libraryDir, '.paper-craft', 'search.sqlite')), false)
+  assert.equal(library.refreshIndex().rebuilt, true)
+  assert.deepEqual(rank(), ids)
+  assert.deepEqual(project.search({ query: 'alpha beta gamma' }), partial)
+})
+
+test('paper index CLI reconciles external catalog edits and repairs damaged or outdated indexes', ({
+  onTestFinished,
+}) => {
+  const { add, library, project, libraryDir } = fixture(onTestFinished)
+  const id = add(metadata)
+  project.add([id])
+  const other = add({ title: 'Obsolete' })
+  const cli = (...args: string[]) => executeInProcessCli(() => runLocalCli(['index', ...args, '--library', libraryDir]))
+  const path = join(libraryDir, '.paper-craft', 'search.sqlite')
+  const catalog = join(libraryDir, 'refs.jsonl')
+  const [ref] = readFileSync(catalog, 'utf8').split('\n')
+  writeFileSync(catalog, ref.replace('Avian DNA', 'Genome'))
+  assert.equal(library.search({ query: 'Obsolete' }).hits[0].paper.id, other)
+  assert.equal(project.search({ query: 'Avian' }).hits[0].paper.title, metadata.title)
+  assert.equal(cli().status, 0)
+  assert.equal(library.search({ query: 'Obsolete' }).totalMatched, 0)
+  const revised = library.search({ query: 'Genome' })
+  assert.equal(revised.hits[0].paper.id, id)
+  assert.equal(library.refreshIndex().updated, 0)
+  assert.equal(cli('--rebuild').status, 0)
+  assert.deepEqual(library.search({ query: 'Genome' }), revised)
+  const db = new DatabaseSync(path)
+  db.exec("UPDATE doc_meta SET reference_json='invalid'")
+  db.close()
+  assert.throws(() => library.search({ query: 'Genome' }), /pc-index papers/)
+  assert.equal(cli().status, 0)
+  assert.deepEqual(library.search({ query: 'Genome' }), revised)
+  for (const content of ['corrupt', '']) {
+    writeFileSync(path, content)
+    assert.throws(() => library.search({ query: 'Genome' }), /pc-index papers/)
+    assert.equal(cli().status, 0)
+    assert.deepEqual(library.search({ query: 'Genome' }), revised)
   }
+})
+
+test('a failed index update preserves committed imports, blocks stale reads and can be repaired', ({
+  onTestFinished,
+}) => {
+  const { library, libraryDir, root } = fixture(onTestFinished)
+  const internal = join(libraryDir, '.paper-craft')
+  mkdirSync(libraryDir)
+  symlinkSync(root, internal)
+  const file = join(root, 'example.md')
+  writeFileSync(file, 'unique evidence')
+  const [result] = library.import([{ documents: [{ kind: 'markdown', path: file }] }])
+  assert.equal(result.status, 'added')
+  assert.match(result.indexWarning!, /Unsafe paper index directory/)
+  assert.equal(library.read(result.id!).text.trim(), 'unique evidence')
+  rmSync(internal)
+  library.refreshIndex()
+  const path = join(internal, 'search.sqlite')
+  const sidecar = path + '-journal'
+  symlinkSync(file, sidecar)
+  assert.match(library.update(result.id!, { title: 'New' }).indexWarning!, /Unsafe paper index file/)
+  rmSync(sidecar)
+  writeFileSync(path + '-wal', 'in use')
+  assert.throws(() => library.refreshIndex({ rebuild: true }), /Close other SQLite connections/)
+  assert.equal(readFileSync(path + '-wal', 'utf8'), 'in use')
+  rmSync(path + '-wal')
+  assert.match(library.writeNote(result.id!, 'More').indexWarning!, /earlier change/)
+  assert.throws(() => library.search({ query: 'unique' }), /Pending changes/)
+  assert.equal(library.refreshIndex().updated, 1)
+  assert.equal(library.search({ query: 'More' }).hits[0].paper.title, 'New')
 })
 
 test('metadata filters and date ordering tolerate incomplete records and paginate deterministically', ({
@@ -255,4 +325,38 @@ test('CLI resolves linked Git worktrees to primary checkout, rejects missing sea
   assert.equal(cli('search', 'avian').status, 1)
   assert.match(cli('search', 'avian', '--project', linkedWorktree).stdout, /Avian DNA/)
   assert.match(cli('export', '--bibtex', '--project', linkedWorktree).stdout, /Lee2024Avian/)
+})
+
+test('section ranking diversifies scoped evidence without hiding counts, ties or date order', ({ onTestFinished }) => {
+  const { library, project, root, add } = fixture(onTestFinished)
+  const paper = (year: number, text: string) => {
+    const path = join(root, year + '.md')
+    writeFileSync(path, text)
+    const [{ id }] = library.import([{
+      metadata: { title: 'Study ' + year, published: { year } },
+      documents: [{ kind: 'markdown', path }],
+    }])
+    assert.ok(id)
+    return id
+  }
+  const top = paper(2020, '# Finch\n'.repeat(4))
+  const other = paper(2021, '# Methods\nfinch')
+  paper(2022, '# Finch')
+  project.add([top, other, add(metadata)])
+  const query = { unit: 'section', query: 'finch' } as const
+  const result = project.search(query)
+  assert.deepEqual(project.inspect(), { papersInScope: 3, papersWithMarkdown: 2 })
+  assert.deepEqual(result.coverage, project.inspect())
+  assert.equal(result.totalMatchedPapers, 2)
+  assert.deepEqual(result.hits.map(hit => hit.paper.id), [top, other, top, top, top])
+  assert.deepEqual(result.hits.map(hit => hit.locator.section.startLine), [1, 1, 2, 3, 4])
+  assert.equal(result.hits[0].matchedSections, 4)
+  assert.equal(project.search({ ...query, sort: 'date' }).hits[0].paper.id, other)
+  const limited = project.search({ ...query, perPaper: 1 })
+  assert.equal(limited.totalMatched, 5)
+  assert.equal(limited.truncated, true)
+  assert.deepEqual(limited.hits, result.hits.slice(0, 2))
+  assert.throws(() => project.search({ unit: 'section', yearFrom: 2020 }), /requires a query/)
+  assert.throws(() => project.search({ query: 'finch', perPaper: 1 }), /requires section/)
+  assert.throws(() => project.search({ ...query, perPaper: 0 }), /Per-paper/)
 })

@@ -54,6 +54,7 @@ export interface PaperInput {
 }
 
 export interface ImportResult {
+  indexWarning?: string
   status: 'added' | 'updated' | 'unchanged' | 'failed'
   id?: string
   error?: string
@@ -100,6 +101,32 @@ export interface ReadRange {
 
 export interface ReadOptions extends ReadRange {
   notes?: boolean
+  section?: string
+  documentVersion?: string
+  expectedHash?: string
+}
+
+export interface PaperSection {
+  sectionId: string
+  sectionPath: string[]
+  parentId: string | null
+  startLine: number
+  /** Last line owned by this node, excluding subsections. */
+  ownEndLine: number
+  /** Last readable line, including subsections. */
+  endLine: number
+}
+
+export interface SourceLocator {
+  id: string
+  md_path: string
+  contentHash: string
+  documentVersion: string
+  section: PaperSection
+}
+
+export interface PaperOutline extends Omit<SourceLocator, 'section'> {
+  sections: PaperSection[]
 }
 
 export interface WriteNoteOptions {
@@ -107,6 +134,7 @@ export interface WriteNoteOptions {
 }
 
 export interface WriteNoteResult {
+  indexWarning?: string
   id: string
   note_path: string
   notePath: string
@@ -134,6 +162,8 @@ export type SearchSort = 'relevance' | 'date'
 export type SearchMatchMode = 'filter_only' | 'all_terms' | 'partial_fallback'
 
 export interface SearchRequest {
+  unit?: 'paper' | 'section'
+  perPaper?: number
   scope?: SearchScope
   query?: string
   title?: string
@@ -157,6 +187,25 @@ export interface SearchResult {
   totalMatched: number
   matchMode: SearchMatchMode
   truncated: boolean
+}
+
+export interface SectionHit extends PaperHit {
+  snippet: string
+  locator: SourceLocator
+  rangesTruncated: boolean
+  matchedRanges: Array<{ startLine: number; endLine: number }>
+  matchedSections: number
+}
+
+export interface IndexCoverage {
+  papersInScope: number
+  papersWithMarkdown: number
+}
+
+export interface SectionSearchResult extends SearchResult {
+  hits: SectionHit[]
+  totalMatchedPapers: number
+  coverage: IndexCoverage
 }
 
 export interface AddResult {

@@ -1,40 +1,25 @@
-import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { compileQuery, formatFtsPhrase, matchQuery } from '../../search-query/src/query.js';
-import { canonicalPath, containsPath } from './fs-utils.js';
-import { computeDigest } from './model.js';
+import { assertSymlinkContainment, canonicalPath, containsPath, hasErrnoCode, writeAtomicText } from './fs-utils.js';
+import { computeDigest, isValidDomainSlug } from './model.js';
 import { countWeightedPhrase, prepareSearchTopic, shapeSearchHit, tokenizeQuery } from './search.js';
-import { SearchKnowledgeResult } from './types.js';
+import { KnowledgeError, SearchKnowledgeResult } from './types.js';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const BM25_K1 = 1.2;
 const BM25_B = 0.75;
 
-export interface SearchTopicFile {
-  domain: string;
-  topicPath: string;
-  fingerprint: string;
-  read(): string | null;
-}
-
 interface SearchOptions {
   libraryRoot: string;
-  domainsSearched: string[];
-  listTopics(): Iterable<SearchTopicFile>;
+  domainsSearched?: string[];
   limit?: number;
 }
 
-interface StoredTopic {
-  id: number;
-  path: string;
-  fingerprint: string;
-  digest: string;
-}
-
-function cachePath(libraryRoot: string): string | null {
+function cachePath(libraryRoot: string, writing: boolean): string {
   const configured = process.env.XDG_CACHE_HOME;
   const userCache = configured && isAbsolute(configured)
     ? configured
@@ -42,39 +27,27 @@ function cachePath(libraryRoot: string): string | null {
       ? join(homedir(), 'Library', 'Caches')
       : join(homedir(), '.cache');
   const cacheRoot = canonicalPath(userCache);
-  if (containsPath(libraryRoot, cacheRoot)) return null;
   const dir = join(cacheRoot, 'paper-craft');
-  if (containsPath(libraryRoot, dir)) return null;
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (!lstatSync(dir).isDirectory()) return null;
+  if (containsPath(libraryRoot, dir)) throw new Error('Knowledge cache must be outside the library');
+  if (writing) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!lstatSync(dir).isDirectory()) throw new Error('Unsafe cache directory');
 
   const libraryKey = createHash('sha256').update(libraryRoot).digest('hex');
   const path = join(dir, `knowledge-v${SCHEMA_VERSION}-${libraryKey}.sqlite`);
   for (const suffix of ['', '-journal', '-shm', '-wal']) {
     const stat = lstatSync(path + suffix, { throwIfNoEntry: false });
-    if (stat && (!stat.isFile() || stat.nlink !== 1)) return null;
+    if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Unsafe cache file');
   }
   return path;
 }
 
-function cacheUnavailable(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const { code, errcode } = error as NodeJS.ErrnoException & { errcode?: number };
-  if (code && ['EACCES', 'EPERM', 'EROFS', 'ENOTDIR', 'EEXIST', 'ENOSPC', 'ELOOP'].includes(code)) return true;
-  // SQLITE_PERM, BUSY, LOCKED, READONLY, IOERR, CORRUPT, FULL, CANTOPEN, NOTADB.
-  return errcode !== undefined && [3, 5, 6, 8, 10, 11, 13, 14, 26].includes(errcode & 0xff);
-}
-
-function ensureSchema(db: DatabaseSync): boolean {
-  const version = db.prepare('PRAGMA user_version').get()?.user_version;
-  if (version === SCHEMA_VERSION) return true;
-  if (version !== 0) return false;
+function initialize(db: DatabaseSync): void {
   db.exec(`
+    CREATE TABLE snapshot (revision TEXT NOT NULL, domains TEXT NOT NULL);
     CREATE TABLE topics (
       id INTEGER PRIMARY KEY,
       domain TEXT NOT NULL,
       path TEXT NOT NULL UNIQUE,
-      fingerprint TEXT NOT NULL,
       digest TEXT NOT NULL,
       token_count INTEGER NOT NULL,
       topic TEXT NOT NULL
@@ -87,57 +60,174 @@ function ensureSchema(db: DatabaseSync): boolean {
     CREATE VIRTUAL TABLE term_instances USING fts5vocab(topic_terms, instance);
     PRAGMA user_version = ${SCHEMA_VERSION};
   `);
-  return true;
 }
 
-function synchronizeTopics(db: DatabaseSync, domains: string, files: Iterable<SearchTopicFile>): void {
-  const stored = db.prepare(`
-    SELECT id, path, fingerprint, digest FROM topics
-    WHERE domain IN (SELECT value FROM json_each(?))
-  `).all(domains) as unknown as StoredTopic[];
-  const previous = new Map(stored.map((topic) => [topic.path, topic]));
-  const deleteTerms = db.prepare('DELETE FROM topic_terms WHERE rowid = ?');
-  const deleteTopic = db.prepare('DELETE FROM topics WHERE id = ?');
-  const updateFingerprint = db.prepare('UPDATE topics SET fingerprint = ? WHERE id = ?');
-  const saveTopic = db.prepare(`
-    INSERT INTO topics (domain, path, fingerprint, digest, token_count, topic)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT (path) DO UPDATE SET fingerprint = excluded.fingerprint, digest = excluded.digest,
-      token_count = excluded.token_count, topic = excluded.topic
-    RETURNING id
-  `);
-  const insertTerms = db.prepare(`
-    INSERT INTO topic_terms(rowid, title, headings, summary, body, positions)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
+interface Manifest {
+  domains: string[];
+  digests: Record<string, string>;
+}
 
-  for (const file of files) {
-    const path = `${file.domain}/${file.topicPath}`;
-    const existing = previous.get(path);
-    if (existing?.fingerprint === file.fingerprint) {
-      previous.delete(path);
+// A cache location can change between invocations. Keep the confirmed digests
+// with the library and only consult their small revision marker during searches.
+function metadata(root: string, file = 'search-revision.json'): string | null {
+  assertSymlinkContainment(root, root, ['.meta', file]);
+  try {
+    // Invalid UTF-8 in derived metadata must be replaceable by manual refresh.
+    return readFileSync(join(root, '.meta', file), 'utf8');
+  } catch (error) {
+    if (hasErrnoCode(error, 'ENOENT')) return null;
+    throw error;
+  }
+}
+
+function publish(root: string, manifest: Manifest): string {
+  const data = JSON.stringify({ domains: manifest.domains, digests: Object.fromEntries(
+    Object.keys(manifest.digests).sort().map(path => [path, manifest.digests[path]]),
+  ) });
+  const revision = JSON.stringify(computeDigest(data));
+  if (metadata(root) !== revision || metadata(root, 'search-digests.json') !== data) {
+    writeAtomicText(join(root, '.meta', 'search-digests.json'), data, 'digests');
+    writeAtomicText(join(root, '.meta', 'search-revision.json'), revision, 'revision');
+  }
+  return revision;
+}
+
+function topic(path: string): boolean {
+  const slash = path.indexOf('/');
+  return slash > 0 && isValidDomainSlug(path.slice(0, slash)) && path.slice(slash + 1) !== 'README.md';
+}
+
+function manifestFromFiles(files: Map<string, string>, domains: string[]): Manifest {
+  const digests: Record<string, string> = {};
+  for (const [path, content] of files) if (topic(path)) digests[path] = computeDigest(content);
+  return { domains, digests };
+}
+
+function snapshot(db: DatabaseSync) {
+  if (db.prepare('PRAGMA user_version').get()?.user_version !== SCHEMA_VERSION) throw new Error('Incompatible index');
+  return db.prepare('SELECT revision, domains FROM snapshot').get() as { revision: string; domains: string };
+}
+
+function synchronize(
+  db: DatabaseSync, revision: string, manifest: Manifest, files: Map<string, string>, changed?: string[],
+) {
+  const previous = new Map<string, string>();
+  for (const row of db.prepare(changed
+    ? 'SELECT path, digest FROM topics WHERE path IN (SELECT value FROM json_each(?))'
+    : 'SELECT path, digest FROM topics').all(...(changed ? [JSON.stringify(changed)] : []))) {
+    previous.set(String(row.path), String(row.digest));
+  }
+  const remove = db.prepare('DELETE FROM topics WHERE path = ? RETURNING id');
+  const removeTerms = db.prepare('DELETE FROM topic_terms WHERE rowid = ?');
+  const insert = db.prepare('INSERT INTO topics (domain, path, digest, token_count, topic) VALUES (?, ?, ?, ?, ?)');
+  const insertTerms = db.prepare('INSERT INTO topic_terms(rowid, title, headings, summary, body, positions) VALUES (?, ?, ?, ?, ?, ?)');
+  let updated = 0;
+  let removed = 0;
+  for (const path of changed ?? new Set([...previous.keys(), ...Object.keys(manifest.digests)])) {
+    const digest = manifest.digests[path];
+    if (previous.get(path) === digest) continue;
+    if (previous.has(path)) removeTerms.run(remove.get(path)!.id);
+    if (!digest) {
+      removed++;
       continue;
     }
+    const domain = path.slice(0, path.indexOf('/'));
+    const prepared = prepareSearchTopic(domain, path.slice(domain.length + 1), files.get(path)!);
+    const row = insert.run(domain, path, digest, prepared.tokenCount, prepared.topic);
+    insertTerms.run(row.lastInsertRowid, ...prepared.fields, prepared.positionStream);
+    updated++;
+  }
+  if (db.prepare('SELECT revision FROM snapshot').get()?.revision !== revision) {
+    db.exec('DELETE FROM snapshot');
+    db.prepare('INSERT INTO snapshot VALUES (?, ?)').run(revision, JSON.stringify(manifest.domains));
+  }
+  return { updated, removed, total: Object.keys(manifest.digests).length };
+}
 
-    const content = file.read();
-    if (content === null) continue;
-    previous.delete(path);
-    const digest = computeDigest(content);
-    if (existing?.digest === digest) {
-      updateFingerprint.run(file.fingerprint, existing.id);
-      continue;
+function updateCache(
+  root: string, files: Map<string, string>, manifest: Manifest, rebuild: boolean,
+  delta?: { previous: string; paths: string[] },
+) {
+  const revision = publish(root, manifest);
+  const path = cachePath(root, true);
+  if (!rebuild && lstatSync(path, { throwIfNoEntry: false })) {
+    const db = new DatabaseSync(path);
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      const current = snapshot(db);
+      if (delta && current.revision !== delta.previous) throw new Error('Outdated cache');
+      if (!delta) db.exec("INSERT INTO topic_terms(topic_terms) VALUES ('integrity-check')");
+      const result = synchronize(db, revision, manifest, files, delta?.paths);
+      db.exec('COMMIT');
+      return { rebuilt: false, ...result };
+    } catch (error) {
+      if (delta) throw error;
+      // Manual refresh can replace corrupt or incompatible databases from source.
+    } finally {
+      db.close();
     }
-
-    const prepared = prepareSearchTopic(file.domain, file.topicPath, content);
-    const updated = saveTopic.get(file.domain, path, file.fingerprint, digest, prepared.tokenCount, prepared.topic);
-    if (existing) deleteTerms.run(existing.id);
-    insertTerms.run(Number(updated?.id), ...prepared.fields, prepared.positionStream);
   }
-
-  for (const { id } of previous.values()) {
-    deleteTerms.run(id);
-    deleteTopic.run(id);
+  if (delta) throw new Error('Missing cache');
+  const temporary = path + '.' + randomUUID();
+  try {
+    const db = new DatabaseSync(temporary);
+    let result;
+    try {
+      db.exec('BEGIN');
+      initialize(db);
+      result = synchronize(db, revision, manifest, files);
+      db.exec('COMMIT');
+    } finally {
+      db.close();
+    }
+    renameSync(temporary, path);
+    return { rebuilt: true, ...result };
+  } finally {
+    rmSync(temporary, { force: true });
   }
+}
+
+export function refreshKnowledgeIndex(root: string, files: Map<string, string>, domains: string[], rebuild: boolean) {
+  return updateCache(root, files, manifestFromFiles(files, domains), rebuild);
+}
+
+// Called under the library lock after validation. Invalidate before touching
+// Markdown so a crash cannot leave an old cache looking current.
+export function beginKnowledgeWrite(
+  root: string,
+  loaded: { files: Map<string, string>; topLevelDirs: string[] },
+  files: Map<string, string>,
+  changes: Map<string, string | null>,
+) {
+  const previous = metadata(root);
+  writeAtomicText(join(root, '.meta', 'search-revision.json'), 'null', 'revision');
+  return (): string | undefined => {
+    try {
+      const touched = [...changes.keys()];
+      const domains = new Set(touched.filter(path => path.includes('/')).map(path => path.split('/')[0]));
+      if (!previous) {
+        if ([...loaded.files.keys()].some(topic)) throw new Error('Missing knowledge index');
+        for (const domain of loaded.topLevelDirs.filter(isValidDomainSlug)) domains.add(domain);
+        refreshKnowledgeIndex(root, files, [...domains].sort(), true);
+      } else {
+        const data = metadata(root, 'search-digests.json');
+        if (!data || JSON.stringify(computeDigest(data)) !== previous) throw new Error('Unconfirmed knowledge revision');
+        const manifest: Manifest = JSON.parse(data);
+        const paths = touched.filter(topic);
+        for (const path of paths) {
+          const digest = changes.get(path);
+          if (digest) manifest.digests[path] = digest;
+          else delete manifest.digests[path];
+        }
+        for (const domain of manifest.domains) domains.add(domain);
+        manifest.domains = [...domains].sort();
+        updateCache(root, files, manifest, false, { previous, paths });
+      }
+      return undefined;
+    } catch (error) {
+      return `Knowledge saved, index unavailable (${String(error)}). Run /pc-index knowledge`;
+    }
+  };
 }
 
 interface TermPosting {
@@ -154,7 +244,8 @@ interface Candidate {
   score: number;
 }
 
-function rankTopics(db: DatabaseSync, domains: string, clauses: string[][], options: SearchOptions): SearchKnowledgeResult {
+function rankTopics(db: DatabaseSync, domainsSearched: string[], clauses: string[][], limit = 20): SearchKnowledgeResult {
+  const domains = JSON.stringify(domainsSearched);
   const stats = db.prepare(`
     SELECT count(*) AS docs, avg(token_count) AS average_length
     FROM topics WHERE domain IN (SELECT value FROM json_each(?))
@@ -219,51 +310,31 @@ function rankTopics(db: DatabaseSync, domains: string, clauses: string[][], opti
 
   const fetchTopic = db.prepare('SELECT topic FROM topics WHERE id = ?');
   return {
-    hits: selected.slice(0, options.limit ?? 20).map(({ id, matchedClauses, score }) => {
+    hits: selected.slice(0, limit).map(({ id, matchedClauses, score }) => {
       const row = fetchTopic.get(id) as { topic: string };
       return shapeSearchHit(row.topic, matchedClauses, score);
     }),
     totalMatched: selected.length,
-    domainsSearched: options.domainsSearched,
+    domainsSearched,
     matchMode,
   };
 }
 
-function searchIndex(path: string, options: SearchOptions, clauses: string[][]): SearchKnowledgeResult | null {
-  const db = new DatabaseSync(path);
-  try {
-    db.exec('PRAGMA busy_timeout = 10000; BEGIN IMMEDIATE;');
-    if (!ensureSchema(db)) {
-      db.exec('ROLLBACK;');
-      return null;
-    }
-
-    // Discover the source after acquiring the transaction so a waiting search
-    // cannot overwrite a newer snapshot with a file list it took earlier.
-    const domains = JSON.stringify(options.domainsSearched);
-    synchronizeTopics(db, domains, options.listTopics());
-    const result = rankTopics(db, domains, clauses, options);
-    db.exec('COMMIT;');
-    return result;
-  } finally {
-    db.close();
-  }
-}
-
 export function searchKnowledgeIndex(query: string, options: SearchOptions): SearchKnowledgeResult {
   const clauses = compileQuery(query, tokenizeQuery);
-  if (clauses.length === 0) {
-    return { hits: [], totalMatched: 0, domainsSearched: options.domainsSearched, matchMode: 'all_terms' };
-  }
-
   try {
-    const path = cachePath(options.libraryRoot);
-    const result = path && searchIndex(path, options, clauses);
-    if (result) return result;
+    const db = new DatabaseSync(cachePath(options.libraryRoot, false), { readOnly: true });
+    try {
+      db.exec('BEGIN');
+      const current = snapshot(db);
+      if (current.revision !== metadata(options.libraryRoot)) throw new Error('Outdated cache');
+      const domainsSearched: string[] = options.domainsSearched ?? JSON.parse(current.domains);
+      if (!clauses.length) return { hits: [], totalMatched: 0, domainsSearched, matchMode: 'all_terms' };
+      return rankTopics(db, domainsSearched, clauses, options.limit);
+    } finally {
+      db.close();
+    }
   } catch (error) {
-    if (!cacheUnavailable(error)) throw error;
+    throw new KnowledgeError('index_unavailable', `Knowledge index unavailable (${String(error)}). Run /pc-index knowledge`);
   }
-  const transientResult = searchIndex(':memory:', options, clauses);
-  if (!transientResult) throw new Error('Cannot initialize the transient knowledge search index');
-  return transientResult;
 }

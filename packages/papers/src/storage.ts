@@ -1,3 +1,5 @@
+import { withLibraryLock } from '../../search-query/src/library-lock.js'
+import { commitIndexed } from './catalog-index.js'
 import { createHash } from 'node:crypto'
 import {
   closeSync,
@@ -12,15 +14,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
-import {
-  canonicalPath,
-  cleanDoi,
-  containsPath,
-  isId,
-  validCitationKey,
-  withFileLock,
-  writeAtomicText,
-} from './fs-utils.js'
+import { canonicalPath, cleanDoi, containsPath, isId, validCitationKey, writeAtomicText } from './fs-utils.js'
 import type { DocumentInput, PaperMetadata, Reference, SourceRef } from './types.js'
 
 export const emptyMetadata: PaperMetadata = {
@@ -170,12 +164,16 @@ export type CopyDocument = (doc: DocumentInput, destination: string) => void
 
 // New files are exclusively created before atomically publishing the catalog. Never
 // overwrite files referenced by earlier snapshots, even during a merge.
-export function mutate<T>(libraryDir: string, operation: (refs: Reference[], copy: CopyDocument) => T): T {
+export function mutate<T extends { id?: string }>(
+  libraryDir: string,
+  operation: (refs: Reference[], copy: CopyDocument) => T,
+): T & { indexWarning?: string } {
   const root = canonicalPath(libraryDir)
   const path = join(root, 'refs.jsonl')
-  return withFileLock(path + '.lock', () => {
+  return withLibraryLock(root, () => {
     const refs = readCatalog(root)
     const before = JSON.stringify(refs)
+    const previous = refs.map((ref) => ref.id)
     const created: string[] = []
     function copyFile(src: string, dest: string) {
       if (!containsPath(root, dest) || canonicalPath(dest) !== dest || !lstatSync(src).isFile()) {
@@ -213,7 +211,12 @@ export function mutate<T>(libraryDir: string, operation: (refs: Reference[], cop
       })
       if (JSON.stringify(refs) !== before) {
         validateCatalog(root, refs)
-        writeAtomicText(path, refs.map((ref) => JSON.stringify(ref)).join('\n') + '\n', 'refs')
+        const changed = refs.find((ref) => ref.id === result.id)!
+        const removed = previous.filter((id) => changed.aliases.includes(id))
+        return commitIndexed(root, changed, removed, previous.length === 0, () => {
+          writeAtomicText(path, refs.map((ref) => JSON.stringify(ref)).join('\n') + '\n', 'refs')
+          return result
+        })
       }
       return result
     } catch (error) {

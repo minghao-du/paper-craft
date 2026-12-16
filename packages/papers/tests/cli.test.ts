@@ -80,6 +80,55 @@ test('import isolates source failures, copies local documents and preserves pars
   }
 })
 
+test('project section search narrows to a paper, navigates original text and rejects stale locators', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pc-section-cli-'))
+  const library = join(root, 'library')
+  const project = ['--collection-file', join(root, 'refs.jsonl')]
+  const scoped = (...args: string[]) => cli(library, ...args, ...project)
+  const rejected = (...args: string[]) => {
+    const result = executeInProcessCli(() => runLocalCli([...args, ...project, '--library', library]))
+    assert.equal(result.status, 1, result.stdout)
+    return JSON.parse(result.stdout).error
+  }
+  try {
+    const file = join(root, 'paper.md')
+    const headings = Array.from({ length: 101 }, (_, i) => '## Method ' + i)
+    writeFileSync(file, ['# Report', 'Control', ...headings, 'Control condition.'].join('\n'))
+    const [{ id }] = cli(library, 'import', file)
+    const [{ id: other }] = cli(library, 'import', '--metadata', '{"title":"Outside"}')
+    scoped('add', id)
+    assert.deepEqual(scoped('inspect'), { papersInScope: 1, papersWithMarkdown: 1 })
+    const search = ['search', 'control', '--unit', 'section']
+    assert.match(rejected(...search, '--paper', other).message, /scope/)
+    assert.equal(rejected(...search, '--all').code, 'invalid_input')
+    assert.equal(rejected('search', 'control', '--unit', 'unknown').code, 'invalid_input')
+    const result = scoped(...search, '--paper', id, '--per-paper', '1')
+    assert.equal(result.totalMatched, 2)
+    assert.equal(result.hits.length, 1)
+    const outline = scoped('outline', id)
+    const tail = scoped('outline', '--id', id, '--offset', String(outline.nextOffset))
+    assert.equal(tail.nextOffset, null)
+    const last = tail.sections.at(-1)
+    assert.equal(last.startLine, 103)
+    const { locator, paper } = result.hits[0]
+    assert.equal(paper.id, id)
+    assert.equal('abstract' in paper, false)
+    assert.equal('abstract' in scoped('search', 'control').hits[0].paper, true)
+    assert.equal(locator.documentVersion, outline.documentVersion)
+    const read = ['read', id, '--section', last.sectionId, '--document-version', locator.documentVersion]
+    const source = scoped(...read)
+    assert.equal(source.text, '## Method 100\nControl condition.')
+    const verify = ['read', id, '--start', '104', '--end', '104', '--expected-hash', locator.contentHash]
+    assert.equal(scoped(...verify).text, 'Control condition.')
+    writeFileSync(source.mdPath, '# Replacement')
+    assert.equal(rejected(...read).code, 'stale_index')
+    assert.equal(rejected(...verify).code, 'stale_index')
+    assert.notEqual(scoped('outline', id).documentVersion, locator.documentVersion)
+  } finally {
+    rmSync(root, { recursive: true })
+  }
+})
+
 test('manual metadata, attachment, enrichment and merge survive separate CLI sessions', () => {
   const root = mkdtempSync(join(tmpdir(), 'pc-manual-'))
   const library = join(root, 'library')

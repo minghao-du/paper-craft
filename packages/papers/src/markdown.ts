@@ -12,16 +12,17 @@ import {
 } from 'node:fs'
 import { basename, join } from 'node:path'
 import { isId, writeAtomicText } from './fs-utils.js'
-import type { ReadOptions, ReadResult, Reference, WriteNoteOptions, WriteNoteResult } from './types.js'
+import type { PaperSection, PaperOutline, ReadOptions, ReadResult, Reference, WriteNoteOptions, WriteNoteResult } from './types.js'
 
 interface SourceLine {
   start: number
   end: number
 }
 
-export interface SourceBlock {
+interface Heading {
   startLine: number
-  endLine: number
+  depth: number
+  label: string
 }
 
 export interface Document {
@@ -30,7 +31,7 @@ export interface Document {
   searchableText: string
   visibleRawLines: string[]
   lines: SourceLine[]
-  blocks: SourceBlock[]
+  headings: Heading[]
 }
 
 export const MAX_READ_LINES = 200
@@ -149,19 +150,14 @@ function parseMarkdown(
   text: string,
   lines: SourceLine[],
   relativePath: string,
-): Pick<Document, 'title' | 'blocks' | 'searchableText' | 'visibleRawLines'> {
+): Pick<Document, 'title' | 'headings' | 'searchableText' | 'visibleRawLines'> {
   let title: string | undefined
   let fence: string | undefined
   let inComment = false
   let blockStart = 0
-  const blocks: SourceBlock[] = []
+  const headings: Heading[] = []
   const searchableLines: string[] = []
   const visibleRawLines: string[] = []
-
-  function finishBlock(endLine: number): void {
-    if (blockStart) blocks.push({ startLine: blockStart, endLine })
-    blockStart = 0
-  }
 
   for (const [index, line] of lines.entries()) {
     const number = index + 1
@@ -196,52 +192,46 @@ function parseMarkdown(
         !fenceMatch[2].trim()
       ) {
         fence = undefined
-        finishBlock(number)
       }
       continue
     }
     if (fenceMatch) {
-      finishBlock(number - 1)
+      blockStart = 0
       fence = fenceMatch[1]
-      blockStart = number
       continue
     }
     if (!content.trim()) {
-      finishBlock(number - 1)
+      blockStart = 0
       continue
     }
 
     const heading = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/.exec(content)
     if (heading) {
-      finishBlock(number - 1)
-      blockStart = number
-      finishBlock(number)
-      if (title === undefined && heading[1] === '#') {
-        title = (heading[2] ?? '').replace(/(?:^|[ \t]+)#+[ \t]*$/, '').trim()
-      }
+      const depth = heading[1].length
+      const label = (heading[2] ?? '').replace(/(?:^|[ \t]+)#+[ \t]*$/, '').trim()
+      headings.push({ startLine: number, depth, label })
+      if (depth === 1) title ??= label
+      blockStart = 0
       continue
     }
-    if (blockStart && /^ {0,3}=+[ \t]*$/.test(content)) {
-      if (title === undefined) {
-        title = searchableLines
-          .slice(blockStart - 1, index)
-          .join(' ')
-          .trim()
-          .replace(/\s+/g, ' ')
-      }
-      finishBlock(number)
+    const underline = /^ {0,3}(=+|-+)[ \t]*$/.exec(content)
+    if (underline && blockStart) {
+      const depth = underline[1][0] === '=' ? 1 : 2
+      const label = searchableLines.slice(blockStart - 1, index).join(' ').trim().replace(/\s+/g, ' ')
+      headings.push({ startLine: blockStart, depth, label })
+      if (depth === 1) title ??= label
+      blockStart = 0
       continue
     }
     if (!blockStart) blockStart = number
   }
 
-  finishBlock(lines.length)
   const searchableText = searchableLines
     .map((line, index) => line + text.slice(lines[index].end, lines[index + 1]?.start ?? text.length))
     .join('')
   return {
     title: title || basename(relativePath).slice(0, -3),
-    blocks,
+    headings,
     searchableText,
     visibleRawLines,
   }
@@ -251,6 +241,70 @@ export function loadDocument(root: string, relativePath: string): Document {
   const text = readSource(root, relativePath)
   const lines = sourceLines(text)
   return { text, lines, ...parseMarkdown(text, lines, relativePath) }
+}
+
+// Bump when heading interpretation or section boundaries change.
+export const PARSER_VERSION = 1
+
+export class StaleIndexError extends Error {}
+
+export function markdownContentHash(text: string): string {
+  return 'sha256:' + createHash('sha256').update(text).digest('hex')
+}
+
+function versionFor(contentHash: string): string {
+  return markdownContentHash(PARSER_VERSION + ':' + contentHash)
+}
+
+function sourceSections(doc: Document): PaperSection[] {
+  const sections: PaperSection[] = []
+  const stack: { depth: number; section: PaperSection }[] = []
+  const count = doc.lines.length
+  const preambleEnd = doc.headings.length ? doc.headings[0].startLine - 1 : count
+  if (preambleEnd && doc.searchableText.slice(0, doc.lines[preambleEnd - 1].end).trim()) {
+    sections.push({
+      sectionId: 's0',
+      parentId: null,
+      sectionPath: [],
+      startLine: 1,
+      ownEndLine: preambleEnd,
+      endLine: preambleEnd,
+    })
+  }
+
+  for (const [index, heading] of doc.headings.entries()) {
+    const { depth, label, startLine } = heading
+    while (stack.length && stack[stack.length - 1].depth >= depth) {
+      stack.pop()!.section.endLine = startLine - 1
+    }
+    const parent = stack.at(-1)?.section
+    const section: PaperSection = {
+      sectionId: 's' + (index + 1),
+      parentId: parent?.sectionId ?? null,
+      sectionPath: [...(parent?.sectionPath ?? []), label],
+      startLine,
+      ownEndLine: (doc.headings[index + 1]?.startLine ?? count + 1) - 1,
+      endLine: count,
+    }
+    sections.push(section)
+    stack.push({ depth, section })
+  }
+  return sections
+}
+
+export function describeDocument(doc: Document) {
+  const contentHash = markdownContentHash(doc.text)
+  return { contentHash, documentVersion: versionFor(contentHash), sections: sourceSections(doc) }
+}
+
+function primaryPath(ref: Reference): string {
+  if (!ref.md_path) throw new Error(`Paper ${ref.id} has no Markdown. Import or parse the primary text first.`)
+  return ref.md_path
+}
+
+export function outlineMarkdown(root: string, ref: Reference): PaperOutline {
+  const path = primaryPath(ref)
+  return { id: ref.id, md_path: path, ...describeDocument(loadDocument(root, path)) }
 }
 
 export function noteRelativePath(id: string): string {
@@ -310,12 +364,12 @@ export function loadCleanNoteText(libraryDir: string, id: string): string {
   return doc.searchableText.replace(/\s+/g, ' ').trim()
 }
 
-export function writeNoteDocument(
+export function prepareNote(
   libraryDir: string,
   id: string,
   rawContent: string,
   options: WriteNoteOptions = {},
-): WriteNoteResult {
+): () => WriteNoteResult {
   checkSourceRoot(libraryDir)
   if (!isId(id)) {
     throw new Error(`Invalid paper ID: ${id}`)
@@ -348,33 +402,50 @@ export function writeNoteDocument(
   }
 
   const notePath = join(notesDir, 'notes.md')
-  writeAtomicText(notePath, finalContent, 'note')
-
-  return {
-    id,
-    note_path: noteRelativePath(id),
-    notePath,
-    overwritten: existing.exists,
-    lines: lineSpans.length,
-    chars: finalContent.length,
+  return () => {
+    writeAtomicText(notePath, finalContent, 'note')
+    return {
+      id,
+      note_path: noteRelativePath(id),
+      notePath,
+      overwritten: existing.exists,
+      lines: lineSpans.length,
+      chars: finalContent.length,
+    }
   }
 }
 
 export function readMarkdownRange(libraryDir: string, ref: Reference, options: ReadOptions = {}): ReadResult {
   const useNotes = Boolean(options.notes)
-  const path = useNotes ? noteRelativePath(ref.id) : ref.md_path
-  if (!path) throw new Error(`Paper ${ref.id} has no Markdown. Import or parse the primary text first.`)
-  let doc: Document
+  const path = useNotes ? noteRelativePath(ref.id) : primaryPath(ref)
+  if (useNotes) {
+    if (options.section !== undefined || options.documentVersion !== undefined) {
+      throw new Error('Section navigation requires primary Markdown')
+    }
+    if (!inspectNoteFile(libraryDir, ref.id).exists) {
+      throw new Error(`Paper ${ref.id} does not have a summary note`)
+    }
+  }
+  const doc = loadDocument(libraryDir, path)
+  const contentHash = markdownContentHash(doc.text)
+  if (options.expectedHash !== undefined && options.expectedHash !== contentHash) {
+    throw new StaleIndexError('Source content changed. Recheck the original evidence.')
+  }
+  if (options.documentVersion !== undefined && options.documentVersion !== versionFor(contentHash)) {
+    throw new StaleIndexError('Stale document version. Request a fresh outline before reading.')
+  }
+  let section: PaperSection | undefined
+  if (options.section !== undefined) {
+    if (options.documentVersion === undefined) throw new Error('Section reads require a document version')
+    section = sourceSections(doc).find((candidate) => candidate.sectionId === options.section)
+    if (!section) throw new Error(`Unknown section: ${options.section}`)
+  }
   let startLine: number
   let endLine: number
   let maxChars: number
   let longLineLabel: string
 
   if (useNotes) {
-    if (!inspectNoteFile(libraryDir, ref.id).exists) {
-      throw new Error(`Paper ${ref.id} does not have a summary note`)
-    }
-    doc = loadDocument(libraryDir, noteRelativePath(ref.id))
     startLine = options.startLine ?? 1
     endLine = options.endLine ?? Math.max(1, doc.lines.length)
     if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
@@ -383,8 +454,11 @@ export function readMarkdownRange(libraryDir: string, ref: Reference, options: R
     maxChars = MAX_NOTE_READ_CHARS
     longLineLabel = 'Summary note'
   } else {
-    startLine = options.startLine ?? 1
-    endLine = options.endLine ?? Math.min(startLine + MAX_READ_LINES - 1, Number.MAX_SAFE_INTEGER)
+    startLine = options.startLine ?? section?.startLine ?? 1
+    endLine = options.endLine ?? Math.min(startLine + MAX_READ_LINES - 1, section?.endLine ?? Number.MAX_SAFE_INTEGER)
+    if (section && (startLine < section.startLine || startLine > section.endLine || endLine > section.endLine)) {
+      throw new Error('Requested lines are outside the section')
+    }
     if (
       !Number.isSafeInteger(startLine) ||
       !Number.isSafeInteger(endLine) ||
@@ -394,7 +468,6 @@ export function readMarkdownRange(libraryDir: string, ref: Reference, options: R
     ) {
       throw new Error(`Paper read range must contain 1–${MAX_READ_LINES} lines using positive, inclusive line numbers`)
     }
-    doc = loadDocument(libraryDir, path)
     maxChars = MAX_READ_CHARS
     longLineLabel = 'Paper'
   }
@@ -422,11 +495,11 @@ export function readMarkdownRange(libraryDir: string, ref: Reference, options: R
     source: useNotes ? 'notes' : 'paper',
     md_path: path,
     mdPath: join(libraryDir, path),
-    contentHash: 'sha256:' + createHash('sha256').update(text).digest('hex'),
+    contentHash,
     title: ref.title || title,
     text: returnedEnd >= startLine ? text.slice(start, lines[returnedEnd - 1].end) : '',
     startLine,
     endLine: returnedEnd,
-    nextLine: returnedEnd < lines.length ? returnedEnd + 1 : null,
+    nextLine: returnedEnd < (section?.endLine ?? lines.length) ? returnedEnd + 1 : null,
   }
 }

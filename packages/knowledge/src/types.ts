@@ -158,6 +158,7 @@ export interface IntegrityReport {
 }
 
 export interface ApplyResult {
+  indexWarning?: string;
   domain: string;
   changedFiles: Array<{ path: string; digest: string | null }>;
   recordedAssessment: IngestionRecord | null;

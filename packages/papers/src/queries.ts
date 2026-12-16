@@ -1,3 +1,5 @@
+import { withLibraryLock } from '../../search-query/src/library-lock.js'
+import { withCatalog, refreshCatalog, commitIndexed, indexedMarkdownCount } from './catalog-index.js'
 import { lstatSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
@@ -12,8 +14,8 @@ import {
   writeAtomicText,
 } from './fs-utils.js'
 import { citationKey, formatBibtex, validateCitations } from './jsonl-repo.js'
-import { hasReadableNote, readMarkdownRange, writeNoteDocument } from './markdown.js'
-import { executeCatalogSearch } from './search-index.js'
+import { hasReadableNote, outlineMarkdown, readMarkdownRange, prepareNote } from './markdown.js'
+import { executeCatalogSearch, executeSectionSearch } from './search-index.js'
 import { readCatalog, resolveId } from './storage.js'
 import type {
   AddResult,
@@ -24,6 +26,7 @@ import type {
   PaperHit,
   ProjectCheckResult,
   ReadOptions,
+  ReadRange,
   ReadResult,
   Reference,
   ReferenceAuthor,
@@ -31,6 +34,9 @@ import type {
   RemoveResult,
   SearchRequest,
   SearchResult,
+  SourceLocator,
+  SectionSearchResult,
+  IndexCoverage,
   WriteNoteOptions,
   WriteNoteResult,
 } from './types.js'
@@ -106,8 +112,8 @@ export class ScopedQueries {
     }
   }
 
-  protected refs(): Reference[] {
-    return readCatalog(this.context.libraryDir)
+  protected refs(globalRefs = readCatalog(this.context.libraryDir)): Reference[] {
+    return globalRefs
   }
 
   private assertScope(scope?: string) {
@@ -155,8 +161,21 @@ export class ScopedQueries {
     throw new Error(`Unknown paper ID, DOI, or path in this scope: ${key}`)
   }
 
-  read(id: string, options: ReadOptions = {}): ReadResult {
-    return readMarkdownRange(this.context.libraryDir, requireRef(this.refs(), id), options)
+  outline(id: string) {
+    return outlineMarkdown(this.context.libraryDir, requireRef(this.refs(), id))
+  }
+
+  read(id: string, options?: ReadOptions): ReadResult
+  read(locator: SourceLocator, options?: ReadRange): ReadResult
+  read(target: string | SourceLocator, options: ReadOptions = {}): ReadResult {
+    const id = typeof target === 'string' ? target : target.id
+    const ref = requireRef(this.refs(), id)
+    return readMarkdownRange(this.context.libraryDir, ref, typeof target === 'string' ? options : {
+      startLine: options.startLine,
+      endLine: options.endLine,
+      section: target.section.sectionId,
+      documentVersion: target.documentVersion,
+    })
   }
 
   exportBibtex(options: ExportOptions = {}): string {
@@ -165,6 +184,15 @@ export class ScopedQueries {
     return formatBibtex(options.ids ? select(refs, options.ids) : refs)
   }
 
+  inspect(): IndexCoverage {
+    return withCatalog(this.context.libraryDir, (db, indexed) => {
+      const ids = this.refs(indexed).map((ref) => ref.id)
+      return { papersInScope: ids.length, papersWithMarkdown: indexedMarkdownCount(db, ids) }
+    })
+  }
+
+  search(request: SearchRequest & { unit: 'section' }): SectionSearchResult
+  search(request: SearchRequest): SearchResult
   search(request: SearchRequest): SearchResult {
     this.assertScope(request.scope?.kind)
     const limit = request.limit ?? 10
@@ -176,6 +204,11 @@ export class ScopedQueries {
       throw new Error('Paper search query must be nonblank when supplied')
     }
     const query = request.query?.trim()
+    if (request.unit === 'section' && !query) throw new Error('Section search requires a query')
+    if (request.perPaper !== undefined) {
+      if (request.unit !== 'section') throw new Error('perPaper requires section search')
+      positiveLimit(request.perPaper, 50, 'Per-paper')
+    }
 
     if (request.title !== undefined && request.title.trim().length === 0) {
       throw new Error('Paper search title filter must be nonblank when supplied')
@@ -222,73 +255,110 @@ export class ScopedQueries {
       throw new Error('Paper search requires a nonblank query, title, or metadata filter')
     }
 
-    const refs = this.refs()
-    const scopedRefs = request.scope?.kind === 'papers' ? select(refs, request.scope.ids) : refs
-    const candidates = scopedRefs.filter((ref) => {
-      if (authors && !authors.every((filter) => matchesAuthorFilter(ref.authors ?? [], filter))) {
-        return false
-      }
-      if (yearFrom !== undefined || yearTo !== undefined) {
-        if (!ref.published?.year) return false
-        if (yearFrom !== undefined && ref.published.year < yearFrom) return false
-        if (yearTo !== undefined && ref.published.year > yearTo) return false
-      }
-      if (venueFilter !== undefined && !ref.venue?.toLowerCase().includes(venueFilter)) {
-        return false
-      }
-      if (doiFilter !== undefined && cleanDoi(ref.doi).toLowerCase() !== doiFilter) {
-        return false
-      }
-      return true
-    })
+    return withCatalog<SearchResult>(this.context.libraryDir, (db, indexed, notes) => {
+      const refs = this.refs(indexed)
+      const scopedRefs = request.scope?.kind === 'papers' ? select(refs, request.scope.ids) : refs
+      const candidates = scopedRefs.filter((ref) => {
+        if (authors && !authors.every((filter) => matchesAuthorFilter(ref.authors ?? [], filter))) {
+          return false
+        }
+        if (yearFrom !== undefined || yearTo !== undefined) {
+          if (!ref.published?.year) return false
+          if (yearFrom !== undefined && ref.published.year < yearFrom) return false
+          if (yearTo !== undefined && ref.published.year > yearTo) return false
+        }
+        if (venueFilter !== undefined && !ref.venue?.toLowerCase().includes(venueFilter)) {
+          return false
+        }
+        if (doiFilter !== undefined && cleanDoi(ref.doi).toLowerCase() !== doiFilter) {
+          return false
+        }
+        return true
+      })
 
-    if (!query && !title) {
-      const sorted = [...candidates].sort(compareRefsByDateDesc)
-      const hits: PaperHit[] = sorted.slice(0, limit).map((ref) => ({
-        paper: this.toView(ref),
-        score: 0,
+      if (!query && !title) {
+        const sorted = [...candidates].sort(compareRefsByDateDesc)
+        const hits: PaperHit[] = sorted.slice(0, limit).map((ref) => ({
+          paper: this.toView(ref, notes.get(ref.id)),
+          score: 0,
+        }))
+        return {
+          hits,
+          totalMatched: candidates.length,
+          matchMode: 'filter_only',
+          truncated: candidates.length > hits.length,
+        }
+      }
+
+      const candidatesById = new Map(candidates.map((r) => [r.id, r]))
+      const searchOptions = {
+        db,
+        scope: scopedRefs.map((ref) => ref.id),
+        candidateIds: new Set(candidatesById.keys()),
+        ...(title !== undefined ? { title } : {}),
+      }
+      if (request.unit === 'section') {
+        const result = executeSectionSearch({ ...searchOptions, query: query! })
+        const counts = new Map<string, number>()
+        const byDate = (a: string, b: string) => compareRefsByDateDesc(candidatesById.get(a)!, candidatesById.get(b)!)
+        const ranked = result.hits.sort((a, b) =>
+          (sort === 'date' ? byDate(a.id, b.id) : 0) ||
+          b.score - a.score || byDate(a.id, b.id) || a.locator.section.startLine - b.locator.section.startLine,
+        )
+        // Offer the best match from each paper first, then fill spare slots without losing recall.
+        const rounds: Array<typeof ranked> = [[], [], []]
+        for (const hit of ranked) {
+          const n = (counts.get(hit.id) ?? 0) + 1
+          counts.set(hit.id, n)
+          if (request.perPaper !== undefined && n > request.perPaper) continue
+          const round = sort === 'date' || n === 1 ? 0 : n <= 3 ? 1 : 2
+          rounds[round].push(hit)
+        }
+        const hits = rounds.flat().slice(0, limit).map(({ id, passage, ...hit }) => ({
+          ...hit,
+          ...passage(),
+          paper: this.toView(candidatesById.get(id)!, notes.get(id)),
+          matchedSections: counts.get(id)!,
+        }))
+        return {
+          hits,
+          totalMatched: ranked.length,
+          totalMatchedPapers: counts.size,
+          coverage: {
+            papersInScope: scopedRefs.length,
+            papersWithMarkdown: indexedMarkdownCount(db, searchOptions.scope),
+          },
+          matchMode: result.matchMode,
+          truncated: ranked.length > hits.length,
+        } satisfies SectionSearchResult
+      }
+      const catalogResult = executeCatalogSearch({ ...searchOptions, query })
+
+      const matched = catalogResult.hits.map((hit) => ({
+        ref: candidatesById.get(hit.id)!,
+        score: hit.score,
+        ...(hit.snippet !== undefined ? { snippet: hit.snippet } : {}),
       }))
+
+      matched.sort((left, right) =>
+        sort === 'date'
+          ? compareRefsByDateDesc(left.ref, right.ref)
+          : right.score - left.score || compareRefsByDateDesc(left.ref, right.ref),
+      )
+
+      const hits: PaperHit[] = matched.slice(0, limit).map((item) => ({
+        paper: this.toView(item.ref, notes.get(item.ref.id)),
+        score: item.score,
+        ...(item.snippet !== undefined ? { snippet: item.snippet } : {}),
+      }))
+
       return {
         hits,
-        totalMatched: candidates.length,
-        matchMode: 'filter_only',
-        truncated: candidates.length > hits.length,
+        totalMatched: matched.length,
+        matchMode: catalogResult.matchMode,
+        truncated: matched.length > hits.length,
       }
-    }
-
-    const candidatesById = new Map(candidates.map((r) => [r.id, r]))
-    const catalogResult = executeCatalogSearch({
-      libraryDir: this.context.libraryDir,
-      globalRefs: scopedRefs,
-      candidateIds: new Set(candidatesById.keys()),
-      ...(query !== undefined ? { query } : {}),
-      ...(title !== undefined ? { title } : {}),
     })
-
-    const matched = catalogResult.hits.map((hit) => ({
-      ref: candidatesById.get(hit.id)!,
-      score: hit.score,
-      ...(hit.snippet !== undefined ? { snippet: hit.snippet } : {}),
-    }))
-
-    matched.sort((left, right) =>
-      sort === 'date'
-        ? compareRefsByDateDesc(left.ref, right.ref)
-        : right.score - left.score || compareRefsByDateDesc(left.ref, right.ref),
-    )
-
-    const hits: PaperHit[] = matched.slice(0, limit).map((item) => ({
-      paper: this.toView(item.ref, catalogResult.notePresence.get(item.ref.id)),
-      score: item.score,
-      ...(item.snippet !== undefined ? { snippet: item.snippet } : {}),
-    }))
-
-    return {
-      hits,
-      totalMatched: matched.length,
-      matchMode: catalogResult.matchMode,
-      truncated: matched.length > hits.length,
-    }
   }
 }
 
@@ -299,22 +369,28 @@ export class PaperQueries extends ScopedQueries {
 
   writeNote(id: string, content: string, options: WriteNoteOptions = {}): WriteNoteResult {
     const { libraryDir } = this.context
-    return withFileLock(join(libraryDir, 'refs.jsonl.lock'), () =>
-      writeNoteDocument(libraryDir, requireRef(this.refs(), id).id, content, options),
-    )
+    return withLibraryLock(libraryDir, () => {
+      const ref = requireRef(this.refs(), id)
+      const commit = prepareNote(libraryDir, ref.id, content, options)
+      return commitIndexed(libraryDir, ref, [], false, commit)
+    })
+  }
+
+  refreshIndex(options: { rebuild?: boolean } = {}) {
+    const { libraryDir } = this.context
+    return withLibraryLock(libraryDir, () => refreshCatalog(libraryDir, this.refs(), Boolean(options.rebuild)))
   }
 }
 
 type Membership = { id: string; citationKey?: string }
 
 export class ProjectPapers extends ScopedQueries {
-  private snapshot() {
+  private snapshot(globalRefs = super.refs()) {
     const projectRefsFile = this.context.projectRefsFile!
     const stat = lstatSync(projectRefsFile, { throwIfNoEntry: false })
     if (stat && !stat.isFile()) throw new Error('Project refs must be a regular file')
     const text = stat ? readFileSync(projectRefsFile, 'utf8') : ''
     const members = new Map<string, Membership>()
-    const globalRefs = super.refs()
     const check: ProjectCheckResult = {
       exists: !!stat,
       projectRefsFile,
@@ -360,15 +436,15 @@ export class ProjectPapers extends ScopedQueries {
     return this.snapshot().check
   }
 
-  private validated() {
-    const snapshot = this.snapshot()
+  private validated(indexed?: Reference[]) {
+    const snapshot = this.snapshot(indexed)
     if (snapshot.check.parseErrors.length)
       throw new Error(snapshot.check.parseErrors.map((e) => `Line ${e.line}: ${e.message}`).join('; '))
     return snapshot
   }
 
-  protected override refs() {
-    const { members, globalRefs, keys } = this.validated()
+  protected override refs(indexed?: Reference[]) {
+    const { members, globalRefs, keys } = this.validated(indexed)
     return [...members.values()].map((m) => {
       const ref = requireRef(globalRefs, m.id)
       const key = ref.citationKey && !keys.has(ref.citationKey) ? ref.citationKey : null
