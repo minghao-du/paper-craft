@@ -35,6 +35,7 @@ it("binds landing to the current work, preserves replay and verifies only accept
     const work = dispatchTask(request("stage_2_work"));
     const result = { commit, quality_gates: "passed", self_review: "completed", external_compute: "none" };
     settle(work, result);
+    expect(() => dispatchTask(request("stage_3_verify"))).toThrow(/settled delivery sequence/);
     const land = request("stage_2_land");
     expect(() => dispatchTask({ ...land, commit: mergedCommit })).toThrow(/delivery HEAD/);
     expect(() => dispatchTask({ ...land, predecessor_receipts: [plan.receipt_path] })).toThrow(/only the current/);
