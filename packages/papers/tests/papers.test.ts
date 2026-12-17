@@ -151,7 +151,7 @@ test('primary content is searchable independently of metadata, read hashes cover
   assert.equal(project.read(id, { notes: true }).text, 'new')
 })
 
-test('BM25 ranks fields, stems terms, respects phrase adjacency and scopes partial fallback across index rebuilds', ({
+test('BM25 ranks fields, stems terms, requires all clauses within scope and respects phrase adjacency across index rebuilds', ({
   onTestFinished,
 }) => {
   const { library, project, add, libraryDir } = fixture(onTestFinished)
@@ -168,20 +168,22 @@ test('BM25 ranks fields, stems terms, respects phrase adjacency and scopes parti
   const gamma = add({ title: 'Gamma' })
   add({ title: 'Alpha beta gamma' })
   project.add([ids[2], gamma])
-  const partial = project.search({ query: 'alpha beta gamma' })
-  assert.equal(partial.matchMode, 'partial_fallback')
-  assert.equal(partial.totalMatched, 2)
+  const empty = project.search({ query: 'alpha beta gamma' })
+  assert.deepEqual(empty, { hits: [], totalMatched: 0, truncated: false })
+  assert.deepEqual(project.search({ query: '"alpha beta" gamma' }), empty)
+  assert.deepEqual(project.search({ title: '"alpha beta" gamma' }), empty)
+  assert.equal(project.search({ query: '"germinal centers" alpha' }).hits[0].paper.id, ids[2])
   assert.equal(library.search({ query: 'alpha beta gamma' }).totalMatched, 1)
   assert.equal(library.search({ query: '"alpha gamma"' }).totalMatched, 0)
-  assert.equal(library.search({ query: 'germinal OR NOT (center):* ^' }).matchMode, 'partial_fallback')
+  assert.equal(library.search({ query: 'germinal OR NOT (center):* ^' }).totalMatched, 0)
   add({ title: 'Gamma beta gamma' })
-  assert.deepEqual(project.search({ query: 'alpha beta gamma' }), partial)
+  assert.deepEqual(project.search({ query: 'alpha beta gamma' }), empty)
   rmSync(join(libraryDir, '.paper-craft', 'search.sqlite'))
   assert.throws(rank, /pc-index papers/)
   assert.equal(existsSync(join(libraryDir, '.paper-craft', 'search.sqlite')), false)
   assert.equal(library.refreshIndex().rebuilt, true)
   assert.deepEqual(rank(), ids)
-  assert.deepEqual(project.search({ query: 'alpha beta gamma' }), partial)
+  assert.deepEqual(project.search({ query: 'alpha beta gamma' }), empty)
 })
 
 test('paper index CLI reconciles external catalog edits and repairs damaged or outdated indexes', ({
@@ -282,9 +284,18 @@ test('metadata filters and date ordering tolerate incomplete records and paginat
   assert.equal(library.search({ query: 'avian', scope: { kind: 'papers', ids: [id] } }).totalMatched, 1)
   assert.equal(library.search({ doi }).totalMatched, 1)
   assert.throws(() => library.list({ offset: -1 }), /offset/)
+  // U+19B0 is a letter today but a separator for unicode61.
+  for (const query of ['avian\u19b0DNA', 'avian \u19b1', '"avian \u19b1"']) {
+    assert.throws(() => library.search({ query }), /Unsupported search character/)
+  }
+  assert.throws(() => library.search({ query: 'avian "DNA' }), /Unclosed/)
+  assert.throws(() => library.search({ title: 'avian ""' }), /Quoted phrase/)
+  assert.throws(() => library.search({ query: 'avian "..."' }), /Quoted phrase/)
   assert.throws(() => library.search({ query: 'xx', limit: 51 }), /limit/)
   for (const filter of [
     { query: ' ' },
+    { query: '...' },
+    { title: '...' },
     { title: ' ' },
     { venue: ' ' },
     { doi: ' ' },

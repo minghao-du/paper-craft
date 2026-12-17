@@ -27,14 +27,14 @@ node --import "<installation-root>/node_modules/tsx/dist/loader.mjs" \
 - **Local papers (`packages/papers/src/cli.ts`)**:
   - For project-bound work, pass `--project <dir>` to every local lookup, including outline, inspect and reads. Adding `--paper <id>` to a project search narrows it to a member. Never retry a failed scoped lookup globally. Missing full text is an evidence gap.
   - `get <id-doi-or-md-path>` and `list [--project <dir>] [--offset <n>]`: resolve exact records and project membership.
-  - `search [query] (--all | --project <dir> | --paper <id>...)`: rank and filter papers (`--title`, `--author`, `--year`, `--venue`, `--doi`, `--sort relevance|date`); pass quoted consecutive-token phrases (`"..."`) for exact phrase clauses and inspect `totalMatched` plus `matchMode` (`all_terms` | `partial_fallback` | `filter_only`).
+  - `search [query] (--all | --project <dir> | --paper <id>...)`: rank and filter papers (`--title`, `--author`, `--year`, `--venue`, `--doi`, `--sort relevance|date`); all `--title` conditions apply to the title, even without a query. Separate clauses may match across fields of the same paper.
   - Add `--unit section` with a query for ranked Markdown sections. Check `totalMatched` (sections), `totalMatchedPapers`, `truncated` and `coverage`. Use `inspect` for project or global snapshot counts. Papers lacking Markdown cannot produce section hits. Narrow with `--paper` to see other hits in a paper or set a hard cap with `--per-paper <n>`.
   - `outline <id> [--offset <n>]` lists the current hierarchy and line ranges. Follow `nextOffset`. Use it to find related sections, including methods that lack the query terms.
   - From a section hit, use `locator.id`, `locator.section.sectionId` and `locator.documentVersion` for `read <id> --section <sectionId> --document-version <documentVersion>`. This includes descendants. Follow `nextLine` with `--start` and the same section and version. Outline supplies the same version and section IDs.
   - For a specific `matchedRanges` passage, use `read <id> --start <n> --end <n> --expected-hash <locator.contentHash>` (1-based inclusive). When `rangesTruncated` is true, inspect the full section for additional matches. Use plain `read <id>` and follow `nextLine` for full text or `--notes` for a summary. On `stale_index`, discard the expired locator and use a fresh outline. Report stale search coverage if the indexed version differs from the source. Original reads and outline work independently of the index.
 - **Domain knowledge (`packages/knowledge/src/cli.ts`)**:
   - `inspect [--project <dir>] [--domain <slug>...] [--topic <domain/path.md>]`: inspect domain scopes, topic maps, or a topic's `.meta/ingestion.jsonl` provenance `sources`.
-  - `search [query] (--domain <slug>... | --project <dir> | --all)`: rank topics; pass quoted phrases (`"..."`) and inspect `matchMode`.
+  - `search [query] (--domain <slug>... | --project <dir> | --all)`: rank topics. Knowledge accepts ASCII letters and digits for search terms.
   - `read <domain/path.md> [--section <headingOrSlug>]`: read a full topic or semantic section.
 - **External adapter**: Delegate all external discovery, metadata lookup, and passage retrieval exclusively through [pc-asta](../pc-asta/SKILL.md).
 
@@ -52,7 +52,9 @@ Honor any caller-passed scope strictly without silently widening it; default to 
 ## Query & Ranking Discipline
 
 - Resolve known IDs, DOIs, or paths directly via `get` or `read` (if a DOI misses locally, verify by author + title keywords before concluding absent).
-- Query with concise English technical terms and quoted consecutive-token phrases (`"..."`). Inspect `totalMatched`, truncation, and `matchMode`: treat `partial_fallback` as broadened OR matching and verify mandatory phrases explicitly.
+- Local search requires every clause within one paper, section, or topic according to the selected unit. Use concise English terms and double quotes (`"..."`) for consecutive tokens. Keep the double quotes in the CLI argument (e.g. `search '"bias variance" latency' --all` within global scope). Paper and section searches use stemming, so verify literal wording against the source when needed.
+- Check `totalMatched`, truncation, and available coverage. Zero hits apply only to the searchable scope. Invalid queries (including malformed quotes and unsupported letters or digits) and index failures leave the question unresolved. Correct the input or report the gap.
+- Keep user-required conditions and scope fixed. When useful, revise your own exploratory terms, try synonyms, or run separate searches. Verify candidates against the original requirements before presenting them as matches. Report any unmet requirements explicitly.
 - Keep BM25 scores local to each ranking (knowledge, papers or sections). Merge candidates by paper identity while retaining distinct passages. Reconcile duplicate papers across local and external hits by normalized DOI or verified bibliographic identity plus version (preprint vs journal).
 - **Batch discipline:** Formulate concise queries per question (never concatenating distinct questions into one combined AND query). Deduplicate candidates across questions by canonical identity (`paper_id`, normalized DOI plus preprint-vs-journal version, or `domain/topic.md#section`), reuse inspected notes, sections, and line ranges across all questions they inform, and skip re-reading caller-supplied verified locators unless checking adjacent context or contested conditions.
 
@@ -66,7 +68,7 @@ Select the branch matching the caller or user intent and complete it to its crit
 2. When recommending additions to a project, omit current `.paper-craft/refs.jsonl` members (`list --project <dir>`).
 3. Inspect top local hits (`knowledge read --section` or `papers read --notes`) to verify relevance without modifying any collection file.
 
-**Done when:** deduplicated candidates are returned with stable IDs/DOIs, source locations, availability (`in_project` | `in_local_library` | `external_only`), `matchMode` notes (when `partial_fallback`), relevance reasons, and coverage gaps.
+**Done when:** deduplicated candidates are returned with stable IDs/DOIs, source locations, availability (`in_project` | `in_local_library` | `external_only`), relevance reasons, and coverage gaps.
 
 ### 2. Answer
 

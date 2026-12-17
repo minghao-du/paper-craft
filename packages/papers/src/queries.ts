@@ -285,7 +285,6 @@ export class ScopedQueries {
         return {
           hits,
           totalMatched: candidates.length,
-          matchMode: 'filter_only',
           truncated: candidates.length > hits.length,
         }
       }
@@ -301,7 +300,7 @@ export class ScopedQueries {
         const result = executeSectionSearch({ ...searchOptions, query: query! })
         const counts = new Map<string, number>()
         const byDate = (a: string, b: string) => compareRefsByDateDesc(candidatesById.get(a)!, candidatesById.get(b)!)
-        const ranked = result.hits.sort((a, b) =>
+        const ranked = result.sort((a, b) =>
           (sort === 'date' ? byDate(a.id, b.id) : 0) ||
           b.score - a.score || byDate(a.id, b.id) || a.locator.section.startLine - b.locator.section.startLine,
         )
@@ -328,13 +327,12 @@ export class ScopedQueries {
             papersInScope: scopedRefs.length,
             papersWithMarkdown: indexedMarkdownCount(db, searchOptions.scope),
           },
-          matchMode: result.matchMode,
           truncated: ranked.length > hits.length,
         } satisfies SectionSearchResult
       }
       const catalogResult = executeCatalogSearch({ ...searchOptions, query })
 
-      const matched = catalogResult.hits.map((hit) => ({
+      const matched = catalogResult.map((hit) => ({
         ref: candidatesById.get(hit.id)!,
         score: hit.score,
         ...(hit.snippet !== undefined ? { snippet: hit.snippet } : {}),
@@ -355,7 +353,6 @@ export class ScopedQueries {
       return {
         hits,
         totalMatched: matched.length,
-        matchMode: catalogResult.matchMode,
         truncated: matched.length > hits.length,
       }
     })

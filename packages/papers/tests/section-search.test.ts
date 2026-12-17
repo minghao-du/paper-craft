@@ -57,7 +57,8 @@ test('section matches use local text and preserve scoped scores and multiline ev
       .contentHash,
     locator.contentHash,
   )
-  assert.equal(search('baseline estimates').matchMode, 'partial_fallback')
+  assert.equal(search('baseline estimates').totalMatched, 0)
+  assert.equal(search('"signal estimate" baseline').totalMatched, 0)
   assert.equal(search('methods').hits.length, 1)
   assert.equal(search('zebras birds hidden').hits.length, 0)
   assert.equal(search('signal', 'fish').hits.length, 0)
@@ -69,6 +70,20 @@ test('section matches use local text and preserve scoped scores and multiline ev
   assert.equal(long.matchedRanges.at(-1)?.endLine, 222)
   assert.deepEqual(search('"signal estimate"', 'Birds'), signal)
   assert.equal(library.search({ unit: 'section', query: '"signal estimate"' }).hits.length, 2)
+})
+
+test('Porter stemming runs once for matching, scoring and passage locations', ({ onTestFinished }) => {
+  const { library, add } = fixture(onTestFinished)
+  const id = add('Diffusion models', '## Methods\nDiffusion models in α diversity')
+  const query = '"diffusion model"'
+  const result = library.search({ query, title: query })
+  assert.equal(result.hits[0].paper.id, id)
+  assert.ok(result.hits[0].score > 0.0001)
+  assert.deepEqual(library.search({ query: query + ' "diffusion models"', title: query }), result)
+  const [section] = library.search({ query: query + ' α', title: query, unit: 'section' }).hits
+  assert.deepEqual(section.matchedRanges, [{ startLine: 2, endLine: 2 }])
+  assert.match(section.snippet, /Diffusion models/)
+  assert.equal(library.search({ query: query + ' β' }).totalMatched, 0)
 })
 
 test('snapshot locators track masked-only edits and parser migrations; removed text stops matching', ({

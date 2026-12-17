@@ -444,7 +444,15 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     ).toBe(false);
   });
 
-  it('searches across topics excluding .meta and supports all_terms and partial_fallback', () => {
+  it('rejects broken phrases and unsupported letters or numbers even when the library is absent', () => {
+    const store = new KnowledgeStore({ libraryDir: join(makeTempDir('pc-know-query-'), 'missing') });
+    for (const query of ['"bias', 'bias ""', 'bias "---"', '---', 'α diversity', '"扩散 model"', 'model２']) {
+      expect(() => store.search(query)).toThrow(expect.objectContaining({ code: 'invalid_input' }));
+    }
+    expect(store.search('diversity')).toEqual({ hits: [], totalMatched: 0, domainsSearched: [] });
+  });
+
+  it('requires all terms in the same topic and excludes .meta', () => {
     const libraryDir = makeTempDir('pc-know-search-');
     const store = new KnowledgeStore({ libraryDir });
 
@@ -481,22 +489,19 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     const metaSearch = store.search('metametaonlytoken', { all: true });
     expect(metaSearch.hits).toHaveLength(0);
 
-    // all_terms ranks title match above body match and populates section + bounded snippet
     const allTerms = store.search('adam momentum', { domains: ['ml'] });
-    expect(allTerms.matchMode).toBe('all_terms');
+    expect(allTerms).not.toHaveProperty('matchMode');
     expect(allTerms.hits).toHaveLength(1);
     expect(allTerms.hits[0].fullRelPath).toBe('ml/optimizers.md');
     expect(allTerms.hits[0].section).toBe('Momentum Decay');
     expect(allTerms.hits[0].snippet.length).toBeLessThanOrEqual(240);
 
-    // partial_fallback when no doc matches every term
-    const partial = store.search('adam quantum', { domains: ['ml'] });
-    expect(partial.matchMode).toBe('partial_fallback');
-    expect(partial.hits.length).toBe(2);
-    expect(partial.hits[0].fullRelPath).toBe('ml/optimizers.md');
+    const ranked = store.search('adam', { domains: ['ml'] });
+    expect(ranked.hits.map((hit) => hit.fullRelPath)).toEqual(['ml/optimizers.md', 'ml/regularization.md']);
+    expect(store.search('adam quantum', { domains: ['ml'] })).toMatchObject({ totalMatched: 0, hits: [] });
   });
 
-  it('keeps positional phrases intact in scoped matching, fallback, and excerpts', () => {
+  it('keeps positional phrases mandatory in scoped matching and intact in excerpts', () => {
     const libraryDir = makeTempDir('pc-know-phrase-search-');
     for (const [domain, topics] of [
       ['stats', {
@@ -522,16 +527,13 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     const query = '"bias-variance tradeoff" latency';
     const scope = { domains: ['stats'] };
     expect(store.search(query, { all: true })).toMatchObject({
-      matchMode: 'all_terms',
       totalMatched: 1,
       hits: [{ fullRelPath: 'systems/pipeline.md' }],
     });
-    const scoped = store.search(query, scope);
-    expect(scoped).toMatchObject({ matchMode: 'partial_fallback', totalMatched: 2 });
-    expect(scoped.hits.map(({ fullRelPath }) => fullRelPath).sort()).toEqual([
-      'stats/latency.md', 'stats/tradeoff.md',
-    ]);
-    const exact = scoped.hits.find(({ fullRelPath }) => fullRelPath === 'stats/tradeoff.md');
+    expect(store.search(query, scope)).toMatchObject({ hits: [], totalMatched: 0 });
+    const { hits } = store.search('"bias-variance tradeoff"', scope);
+    expect(hits.map(({ fullRelPath }) => fullRelPath)).toEqual(['stats/tradeoff.md']);
+    const [exact] = hits;
     expect(exact?.section).toBe('Model Selection');
     expect(exact?.snippet).toContain('BIAS-variance tradeoff');
     expect(store.search('"canary canary"', scope).hits.map(({ fullRelPath }) => fullRelPath))
@@ -609,7 +611,7 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     ]);
   });
 
-  it('keeps scoped fallback local and ranks greater query-term coverage first when the cache cannot be written', () => {
+  it('keeps scoped misses local and distinguishes an unavailable cache from zero hits', () => {
     const libraryDir = makeTempDir('pc-know-search-uncached-');
     mkdirSync(join(libraryDir, 'stats'));
     writeFileSync(join(libraryDir, 'stats', 'README.md'), validDomainReadme('Statistics'));
@@ -621,10 +623,9 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     store.refreshIndex();
     const scoped = store.search(query, scope);
     expect(scoped).toMatchObject({
-      matchMode: 'partial_fallback',
       domainsSearched: ['stats'],
-      totalMatched: 2,
-      hits: [{ fullRelPath: 'stats/resampling.md' }],
+      totalMatched: 0,
+      hits: [],
     });
 
     mkdirSync(join(libraryDir, 'systems'));
@@ -635,7 +636,6 @@ Chinchilla scaling balances tokens and parameter count proportionally with compu
     );
     store.refreshIndex();
     expect(store.search(query, { all: true })).toMatchObject({
-      matchMode: 'all_terms',
       totalMatched: 1,
       hits: [{ fullRelPath: 'systems/pipeline.md' }],
     });
