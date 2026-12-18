@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="260" viewBox="0 0 1100 260">
+<rect width="1100" height="260" rx="24" fill="#f5f8fd"/>
+<circle cx="110" cy="61" r="36" fill="#e2ebfc"/>
+<path transform="translate(110 62) scale(1.16)" d="M-15 -16 Q-7 -18 0 -13 Q7 -18 15 -16 V9 Q7 7 0 12 Q-7 7 -15 9 Z M0 -13V12 M-10 -9L-5 -8 M-10 -3L-5 -2 M10 -9L5 -8 M10 -3L5 -2" fill="none" stroke="#173a72" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M163 61h114m-8 -7 8 7 -8 7" stroke="#7797c9" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="110" y="133" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="24" font-weight="700" fill="#0c192d">阅读文献</text>
+<text x="110" y="163" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#41536e">查阅相关证据</text>
+<circle cx="330" cy="61" r="36" fill="#e2ebfc"/>
+<path transform="translate(330 62) scale(1.16)" d="M-5 7 C-5 1 -12 0 -12 -7 A12 12 0 1 1 12 -7 C12 0 5 1 5 7 Z M-4 12H4 M-2 16H2 M0 7V-1 M-4 -5L0 -1 4 -5" fill="none" stroke="#173a72" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M383 61h114m-8 -7 8 7 -8 7" stroke="#7797c9" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="330" y="133" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="24" font-weight="700" fill="#0c192d">提出假设</text>
+<text x="330" y="163" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#41536e">选定研究问题</text>
+<circle cx="550" cy="61" r="36" fill="#dce7ff"/>
+<path transform="translate(550 62) scale(1.16)" d="M-5 -14H-11Q-14 -14 -14 -11V13Q-14 16 -11 16H11Q14 16 14 13V-11Q14 -14 11 -14H5 M-5 -18H5V-10H-5Z M-7 3L-2 8 8 -2" fill="none" stroke="#165cff" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M603 61h114m-8 -7 8 7 -8 7" stroke="#7797c9" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="550" y="133" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="24" font-weight="700" fill="#0c192d">明确任务</text>
+<text x="550" y="163" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#41536e">创建 GitHub Issue</text>
+<circle cx="770" cy="61" r="36" fill="#dce7ff"/>
+<path transform="translate(770 62) scale(1.16)" d="M-5 -16V-6L-15 10Q-18 16 -11 16H11Q18 16 15 10L5 -6V-16 M-8 -16H8 M-9 2Q-5 0 0 2T9 2 M-3 8h.5 M4 11h.5" fill="none" stroke="#165cff" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M823 61h114m-8 -7 8 7 -8 7" stroke="#7797c9" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="770" y="133" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="24" font-weight="700" fill="#0c192d">执行与验证</text>
+<text x="770" y="163" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#41536e">实现、测试与审查</text>
+<circle cx="990" cy="61" r="36" fill="#e2ebfc"/>
+<path transform="translate(990 62) scale(1.16)" d="M-13 -17H4L13 -8V16H-13Z M4 -17V-8H13 M-7 4L-2 -1 2 2 7 -3 M-7 10H7" fill="none" stroke="#173a72" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="990" y="133" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="24" font-weight="700" fill="#0c192d">更新手稿</text>
+<text x="990" y="163" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#41536e">解释并记录结果</text>
+<path d="M990 184V197Q990 218 969 218H680 M420 218H131Q110 218 110 197V184m-7 8 7 -8 7 8" stroke="#7797c9" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="550" y="225" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="600" fill="#164fc9">从结果中发现新问题</text>
+</svg>

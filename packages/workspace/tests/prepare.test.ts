@@ -651,7 +651,7 @@ describe('Workspace Preparation (prepare)', () => {
   });
 
   it('enforces environment hygiene against local virtualenvs and cross-worktree editable .pth/__editable__ installs', () => {
-    fs.writeFileSync(path.join(ctx.repoDir, '.gitignore'), '.paper-craft/\n.venv\n.conda\n', 'utf-8');
+    fs.writeFileSync(path.join(ctx.repoDir, '.gitignore'), '.paper-craft/\n.venv\n.conda\n.pixi\n', 'utf-8');
     runGit(ctx.repoDir, 'add', '.gitignore');
     runGit(ctx.repoDir, 'commit', '-m', 'Ignore .venv and .conda');
     runGit(ctx.repoDir, 'push', 'origin', 'main');
@@ -705,6 +705,16 @@ describe('Workspace Preparation (prepare)', () => {
       }),
     ).toThrow(/contains an editable install pointing to disposable worktree/);
     fs.unlinkSync(path.join(sitePackages, 'editable.pth'));
+
+    const pixiPackages = path.join(ctx.repoDir, '.pixi', 'envs', 'analysis', 'lib', 'python3.12', 'site-packages');
+    fs.mkdirSync(pixiPackages, { recursive: true });
+    fs.writeFileSync(path.join(ctx.repoDir, '.pixi', 'envs', 'CACHEDIR.TAG'), 'cache');
+    const binding = path.join(pixiPackages, 'project.pth');
+    fs.writeFileSync(binding, path.join(issueRes.path, 'src'));
+    expect(() => prepare({
+      sourceCheckout: ctx.repoDir, target: { kind: 'issue', issue: 721 },
+    })).toThrow(/.pixi\/envs\/analysis.*editable install/);
+    fs.unlinkSync(binding);
 
     // Poisoned __editable__*.py in Lib/site-packages pointing into worktree_container_resolved (unregistered dir) must block
     const unregWorktreeTarget = path.join(ctx.tempDir, 'worktrees', 'unregistered-wt', 'src');

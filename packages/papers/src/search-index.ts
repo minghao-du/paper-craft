@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PaperSection, SourceLocator } from './types.js'
 import { DatabaseSync } from 'node:sqlite'
-import { compileQuery, formatFtsPhrase, matchQuery } from '../../search-query/src/query.js'
+import { compileFtsQuery } from '../../search-query/src/query.js'
 const FIELD_WEIGHTS = {
   title: 10.0,
   authors_text: 4.0,
@@ -37,11 +37,6 @@ export interface CatalogHit {
   id: string
   score: number
   snippet?: string
-}
-
-export interface CatalogSearchResult {
-  hits: CatalogHit[]
-  matchMode: 'all_terms' | 'partial_fallback'
 }
 
 function clipped(value: string, limit: number): string {
@@ -80,9 +75,13 @@ function createTokenizerProbe(): TokenizerProbe {
   }
 }
 
-function compileSearchClauses(probe: TokenizerProbe, raw: string, kind: 'query' | 'title'): string[][] {
-  const clauses = compileQuery(raw, probe.tokenize, { unquoted: 'phrase' })
-  if (clauses.length === 0) {
+function compileSearchClauses(probe: TokenizerProbe, raw: string, kind: 'query' | 'title') {
+  // unicode61 predates some Unicode letter classifications. Check non-ASCII
+  // letters and numbers in isolation so adjacent searchable words cannot hide a loss.
+  const clauses = compileFtsQuery(raw, probe.tokenize, {
+    supportsCharacter: (char) => char.charCodeAt(0) < 128 || probe.tokenize(char).length > 0,
+  })
+  if (!clauses.expression) {
     throw new Error(
       kind === 'query'
         ? 'Paper search query must contain at least one searchable word'
@@ -90,6 +89,7 @@ function compileSearchClauses(probe: TokenizerProbe, raw: string, kind: 'query' 
     )
   }
 
+  if (kind === 'title') clauses.expression = `title : (${clauses.expression})`
   return clauses
 }
 
@@ -245,36 +245,20 @@ export function executeCatalogSearch(options: {
   candidateIds: Set<string>
   query?: string
   title?: string
-}): CatalogSearchResult {
+}): CatalogHit[] {
   const probe = createTokenizerProbe()
   try {
-    const queryClauses =
-      options.query !== undefined ? compileSearchClauses(probe, options.query, 'query') : []
-    const titleClauses =
-      options.title !== undefined ? compileSearchClauses(probe, options.title, 'title') : []
+    const { db, scope, candidateIds, query, title } = options
+    const text = query === undefined ? undefined : compileSearchClauses(probe, query, 'query')
+    const filter = title === undefined ? undefined : compileSearchClauses(probe, title, 'title')
+    const expression = [text?.expression, filter?.expression].filter(Boolean).join(' AND ')
+    const matchedRows = runFtsQuery(db, expression, candidateIds)
+    if (!matchedRows.length) return []
 
-    const { db, scope } = options
-    if (!options.candidateIds.size) return { hits: [], matchMode: 'all_terms' }
-
-    const titleConditions = titleClauses.map((clause) => `title : ${formatFtsPhrase(clause)}`)
-    const conditions = queryClauses.length > 0 ? queryClauses.map(formatFtsPhrase) : titleConditions
-    const requiredTitle = queryClauses.length > 0 ? titleConditions.join(' AND ') : ''
-    const { matches: matchedRows, matchMode } = matchQuery(
-      conditions.length,
-      (join) => {
-        const expression = conditions.join(` ${join} `)
-        const match = requiredTitle ? `(${requiredTitle}) AND (${expression})` : expression
-        return runFtsQuery(db, match, options.candidateIds)
-      },
-      { reportEmptyFallback: true },
-    )
-
-    if (matchedRows.length === 0) {
-      return { hits: [], matchMode }
-    }
-
+    const queryClauses = text?.terms ?? []
+    const titleClauses = filter?.terms ?? []
     const stats = rankingStats(db, scope, [...queryClauses, ...titleClauses])
-    const hits: CatalogHit[] = matchedRows.map((row) => {
+    return matchedRows.map((row) => {
       const score = scoreMatchedRow(row, probe, queryClauses, titleClauses, stats)
       const snippet = extractSnippet(row.note_snip, row.abs_snip) ?? extractSnippet(row.body_snip, '')
       return {
@@ -283,8 +267,6 @@ export function executeCatalogSearch(options: {
         ...(snippet !== undefined ? { snippet } : {}),
       }
     })
-
-    return { hits, matchMode }
   } finally {
     probe.close()
   }
@@ -388,14 +370,8 @@ export function executeSectionSearch(options: {
   const { db, scope, candidateIds, query, title } = options
   const probe = createTokenizerProbe()
   try {
-    const clauses = compileSearchClauses(probe, query, 'query')
-    const conditions = clauses.map(formatFtsPhrase)
-    const titleFilter =
-      title === undefined
-        ? ''
-        : compileSearchClauses(probe, title, 'title')
-            .map((clause) => `title : ${formatFtsPhrase(clause)}`)
-            .join(' AND ')
+    const { expression, terms: clauses } = compileSearchClauses(probe, query, 'query')
+    const titleFilter = title === undefined ? '' : compileSearchClauses(probe, title, 'title').expression
     const marker = randomUUID()
     const statement = db.prepare(`
       SELECT s.id, json_extract(d.reference_json, '$.md_path') AS md_path, d.content_hash,
@@ -407,16 +383,7 @@ export function executeSectionSearch(options: {
         ${titleFilter ? 'AND d.rowid IN (SELECT rowid FROM refs_fts WHERE refs_fts MATCH ?)' : ''}
     `)
     const ids = JSON.stringify([...candidateIds])
-    const { matches, matchMode } = matchQuery(
-      conditions.length,
-      (join) =>
-        statement.all(
-          conditions.join(` ${join} `),
-          ids,
-          ...(titleFilter ? [titleFilter] : []),
-        ) as unknown as SectionRow[],
-      { reportEmptyFallback: true },
-    )
+    const matches = statement.all(expression, ids, ...(titleFilter ? [titleFilter] : [])) as unknown as SectionRow[]
     const { tokens, idf, average } = sectionStats(db, scope, clauses)
     // Only render the selected page. Both passes run inside withCatalog's pinned snapshot.
     const render = db.prepare(`
@@ -424,14 +391,13 @@ export function executeSectionSearch(options: {
         snippet(section_fts, 0, '', '', '…', 32) AS snippet
       FROM section_fts WHERE rowid = ? AND section_fts MATCH ?
     `)
-    const expression = conditions.join(matchMode === 'all_terms' ? ' AND ' : ' OR ')
     const bonuses = new Map<string, number>()
     const bonus = (text: string) => {
       if (!bonuses.has(text))
         bonuses.set(text, scoreFieldClauses(probe.tokenize(text), 1, 1, 1, clauses, idf))
       return bonuses.get(text)!
     }
-    const hits = matches.map((row) => {
+    return matches.map((row) => {
       const section = JSON.parse(row.section_json) as PaperSection
       const locator: SourceLocator = {
         id: row.id,
@@ -454,7 +420,6 @@ export function executeSectionSearch(options: {
       }
       return { id: row.id, score, locator, passage }
     })
-    return { hits, matchMode }
   } finally {
     probe.close()
   }

@@ -10,13 +10,22 @@ In the project checklist record which uses and source roots each command covers,
 
 ## Configure the approved targets
 
-Use the [mixed-project justfile](../templates/justfile) when the project lacks a runner. Install Just in each execution environment (e.g. `uv tool install rust-just` or Conda Forge `just`). For a single language delete the other language's commands, removing the `typecheck` recipe and dependency for R alone. Replace the example roots with actual project paths including workflow scripts, shared modules and tests. Use explicit source roots to avoid walking private data, generated outputs and environments. Configure separate targets where scopes or routes differ.
+### New research projects
 
-Keep `just` as task help, `just format` as the opt-in writer and `just check-static` and `just test` as independent checks. Use `just check` only where both may run together. For hybrid projects expose only authorized static tasks locally and route tests via the platform skill. Remote-only projects provision and verify remotely. Keep the runner free of transport or scheduler logic.
+Start with the [mixed-project Pixi manifest](../templates/pixi.toml). Set the project name, retain only applicable languages, tasks and dependencies, and include the expected analysis tools supported by the research plan or actual imports. Remove the typecheck task and its dependency for R alone. Replace the example roots with actual project paths including workflow scripts, shared modules and tests. Use explicit source roots to avoid walking private data, generated outputs and environments.
+
+- Use one root `pixi.toml` and commit `pixi.lock`. Prefer conda-forge, adding bioconda for relevant tools and `[pypi-dependencies]` for Python gaps. Resolve unavailable packages explicitly with the project owner before adding another manager.
+- Default to `osx-arm64` and `linux-64`, adjusting to actual execution routes. Start with `default`. Add named environments only for demonstrated conflicts or platform-specific workloads. Restrict Linux-only requirements to Linux targets or feature platforms. Check the lock for every declared target and test each route where authorized.
+- Apply [runtime management](../../pc-workspace/references/runtime.md). Ignore `/.pixi` and keep it out of `shared_paths` and delivery. Use the prepared primary manifest on each host without linking the environment directory. Keep only disposable caches in `cleanable_ignored`. During authorized maintenance only, generate the lock with `pixi lock` in the primary checkout. For later additions use `pixi add --no-install` there and review the lock diff. Follow the configured base branch policy for delivery. Prepare environments through the runtime owner before use. Never install project sources into shared environments.
+- Use `pixi task list` for help and `pixi run --as-is --manifest-path "$MANIFEST" <task>` under the assigned runtime. Use the returned `manifest_path` as `MANIFEST`. Require `same_manifest` and a verified `cd "$INIT_CWD" &&` prefix on each executable task so the assigned source tree is checked. Otherwise use the equivalent authorized executable with `pixi run --as-is --manifest-path "$MANIFEST" -x <executable>` from the assigned checkout or report a blocker. Keep `format` opt-in. Keep `check-static` and `test` independent and expose `check` only where both may run together. For hybrid projects authorize specific static tasks locally and route tests via the platform skill. Remote-only projects provision and verify remotely. Keep transport and scheduler logic outside quality tasks.
+
+### Existing projects
+
+Keep existing manifests, lockfiles, runners (including Just), package environments and rule deployment unless migration is requested. Extend existing tasks in place. For existing uv projects retain locked non-editable installs in the primary checkout. For existing renv projects restore from `renv.lock` there, point worktrees at that library and verify package resolution. If a legacy project needs a runner, adapt the [Just example](../templates/justfile) to its current tools. For requested migrations verify the new gates and execution routes before retiring any old ones.
 
 ### Python
 
-For a new analysis project, initialize a minimal `pyproject.toml` with `uv init --bare` when absent. In the primary checkout run `uv add --dev --no-sync ruff mypy pytest` then `uv sync --locked --no-install-project`. Track `uv.lock`, ignore and share the primary `.venv`, and resolve project code from the current checkout. Merge the following settings into existing tables, adjusting import roots for the actual layout.
+Keep tool settings in `pyproject.toml` when needed. Resolve project imports from the current checkout using the working directory or `PYTHONPATH`. Merge the following settings into existing tables, adjusting import roots for the actual layout.
 
 ```toml
 [tool.ruff.lint]
@@ -34,9 +43,7 @@ Ruff owns formatting and import checks. Require annotations on formal analysis c
 
 ### R
 
-For a new script project initialize renv with `renv::init(bare = TRUE)` from the project root, then install `renv::install(c("lintr", "testthat"))` in the activated project. Include development packages in the snapshot (for an isolated project library use `renv::snapshot(type = "all")`). Track `renv.lock` and renv bootstrap files, ignore installed libraries, restore with `renv::restore()` in the designated environment. Install Air separately (e.g. `uv tool install air-formatter` where uv is available). Record standalone runner and formatter versions in the existing environment instructions or manifest.
-
-Install and restore only in the primary checkout on each authorized host. For linked worktrees point R at the primary project's resolved library (for example, set `R_LIBS` to the absolute library from the activated primary session and run `Rscript --vanilla` to skip local bootstrap). Verify `find.package("lintr")` and `find.package("testthat")` resolve there from the worktree, with project code loaded from that worktree. Recheck against the requested lock before reusing the library.
+For new projects use Pixi packages `r-base`, `air`, `r-lintr` and `r-testthat`. Verify `find.package("lintr")` and `find.package("testthat")` resolve in the selected environment, with project scripts loaded from the current checkout.
 
 Use Air defaults and this `.lintr` setting to focus on defects. Preserve additional project rules compatible with Air.
 

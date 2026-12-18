@@ -50,7 +50,9 @@ lifecycle for each execution attempt.
    directory.
 
    Bind shared environments explicitly in the staged working directory using the platform
-   procedure. For uv project commands using a prebuilt environment, set
+   procedure. For managed Pixi, follow [runtime acquisition and recovery](runtime.md#remote-execution-and-recovery)
+   on each backend before submission. Retain the runtime through queueing and all child jobs.
+   For existing uv project commands using a prebuilt environment, set
    `UV_PROJECT_ENVIRONMENT` to its resolved absolute path and use `uv run --no-sync`
    after confirming the environment exists. Setting `PATH` or `VIRTUAL_ENV` alone does
    not select uv's project environment. Keep shared environments unchanged during execution.
@@ -64,6 +66,8 @@ lifecycle for each execution attempt.
    consumers are done. Fixes that require changing code use a fresh allocation.
 5. Record each backend job ID or process identifier as soon as the platform returns it.
    Add terminal state, payload exit status, and artifact evidence to the same log or receipt.
+   Release acquired runtimes only after confirmed termination of all consumers. Keep recovery
+   controls if job status or release is uncertain.
    If the platform only reports process liveness, have the launcher record the payload's
    final exit status in `control`. A stopped PID alone leaves success unverified.
    After an interrupted submission or lost response, recover the recorded allocation and

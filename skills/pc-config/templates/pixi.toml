@@ -1,0 +1,25 @@
+# Mixed analysis project. Remove unused languages, tools and tasks before locking.
+[workspace]
+name = "research-project"
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "linux-64"]
+
+[dependencies]
+python = ">=3.11"
+ruff = "*"
+mypy = "*"
+pytest = "*"
+r-base = "*"
+air = "*"
+r-lintr = "*"
+r-testthat = "*"
+
+# Pixi resolves named tasks in the manifest directory. Run them in the caller checkout.
+[tasks]
+format = 'cd "$INIT_CWD" && ruff format src tests && air format R tests/testthat'
+format-check = 'cd "$INIT_CWD" && ruff format --check src tests && air format --check R tests/testthat'
+lint = """cd "$INIT_CWD" && ruff check src tests && LINTR_ERROR_ON_LINT=true Rscript --vanilla -e 'lintr::lint_dir("R"); lintr::lint_dir("tests/testthat")'"""
+typecheck = 'cd "$INIT_CWD" && mypy src tests'
+test = """cd "$INIT_CWD" && python -m pytest tests && Rscript --vanilla -e 'testthat::test_dir("tests/testthat", stop_on_failure = TRUE)'"""
+check-static = { depends-on = ["format-check", "lint", "typecheck"] }
+check = { depends-on = ["check-static", "test"] }

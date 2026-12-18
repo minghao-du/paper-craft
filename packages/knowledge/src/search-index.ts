@@ -3,10 +3,10 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { compileQuery, formatFtsPhrase, matchQuery } from '../../search-query/src/query.js';
+import { formatFtsPhrase } from '../../search-query/src/query.js';
 import { assertSymlinkContainment, canonicalPath, containsPath, hasErrnoCode, writeAtomicText } from './fs-utils.js';
 import { computeDigest, isValidDomainSlug } from './model.js';
-import { countWeightedPhrase, prepareSearchTopic, shapeSearchHit, tokenizeQuery } from './search.js';
+import { countWeightedPhrase, prepareSearchTopic, shapeSearchHit } from './search.js';
 import { KnowledgeError, SearchKnowledgeResult } from './types.js';
 
 const SCHEMA_VERSION = 3;
@@ -240,7 +240,7 @@ interface TermPosting {
 interface Candidate {
   id: number;
   path: string;
-  matchedClauses: string[][];
+  matches: number;
   score: number;
 }
 
@@ -289,20 +289,17 @@ function rankTopics(db: DatabaseSync, domainsSearched: string[], clauses: string
     for (const row of rows) {
       let candidate = candidates.get(row.id);
       if (!candidate) {
-        candidate = { id: row.id, path: row.path, matchedClauses: [], score: 0 };
+        candidate = { id: row.id, path: row.path, matches: 0, score: 0 };
         candidates.set(row.id, candidate);
       }
       const norm = BM25_K1 * (1 - BM25_B + BM25_B * row.token_count / averageLength);
       candidate.score += idf * (row.weighted_count * (BM25_K1 + 1)) / (row.weighted_count + norm);
-      candidate.matchedClauses.push(clause);
+      candidate.matches++;
     }
   }
 
-  const { matches: selected, matchMode } = matchQuery(clauses.length, (join) =>
-    [...candidates.values()].filter(({ matchedClauses }) => join === 'OR' || matchedClauses.length === clauses.length),
-  );
+  const selected = [...candidates.values()].filter(({ matches }) => matches === clauses.length);
   selected.sort((a, b) =>
-    b.matchedClauses.length - a.matchedClauses.length ||
     b.score - a.score ||
     a.path.localeCompare(b.path) ||
     (a.path < b.path ? -1 : Number(a.path > b.path)),
@@ -310,18 +307,16 @@ function rankTopics(db: DatabaseSync, domainsSearched: string[], clauses: string
 
   const fetchTopic = db.prepare('SELECT topic FROM topics WHERE id = ?');
   return {
-    hits: selected.slice(0, limit).map(({ id, matchedClauses, score }) => {
+    hits: selected.slice(0, limit).map(({ id, score }) => {
       const row = fetchTopic.get(id) as { topic: string };
-      return shapeSearchHit(row.topic, matchedClauses, score);
+      return shapeSearchHit(row.topic, clauses, score);
     }),
     totalMatched: selected.length,
     domainsSearched,
-    matchMode,
   };
 }
 
-export function searchKnowledgeIndex(query: string, options: SearchOptions): SearchKnowledgeResult {
-  const clauses = compileQuery(query, tokenizeQuery);
+export function searchKnowledgeIndex(clauses: string[][], options: SearchOptions): SearchKnowledgeResult {
   try {
     const db = new DatabaseSync(cachePath(options.libraryRoot, false), { readOnly: true });
     try {
@@ -329,7 +324,6 @@ export function searchKnowledgeIndex(query: string, options: SearchOptions): Sea
       const current = snapshot(db);
       if (current.revision !== metadata(options.libraryRoot)) throw new Error('Outdated cache');
       const domainsSearched: string[] = options.domainsSearched ?? JSON.parse(current.domains);
-      if (!clauses.length) return { hits: [], totalMatched: 0, domainsSearched, matchMode: 'all_terms' };
       return rankTopics(db, domainsSearched, clauses, options.limit);
     } finally {
       db.close();

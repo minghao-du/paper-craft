@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { withRuntimeSafeUpdate } from './runtime.js';
 import { loadWorkspaceConfig, parseRepoFromUrl } from './config.js';
 import {
   fetchRef,
@@ -207,7 +208,9 @@ export function reconcilePrimaryCheckout(request: ReconcilePrimaryRequest): Reco
       if (commit === remoteCommit || isAncestor(directory, remoteCommit, commit)) {
         sync = { status: 'synced' };
       } else if (isAncestor(directory, commit, remoteCommit)) {
-        const mergeResult = runGit(directory, 'merge', '--ff-only', remoteCommit);
+        const mergeResult = withRuntimeSafeUpdate(directory, remoteCommit, () =>
+          runGit(directory, 'merge', '--ff-only', remoteCommit),
+        );
         if (mergeResult.code === 0) {
           commit = getHeadCommit(directory).toLowerCase();
           sync = { status: 'synced' };

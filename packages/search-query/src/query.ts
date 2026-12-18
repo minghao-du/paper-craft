@@ -1,44 +1,48 @@
-export function compileQuery(
-  raw: string,
-  tokenize: (segment: string, quoted: boolean) => string[],
-  options?: { unquoted?: 'phrase' | 'terms' },
-): string[][] {
-  const conditions: string[][] = []
+type Tokenize = (segment: string, quoted: boolean) => string[]
+type QueryOptions = { supportsCharacter: (character: string) => boolean }
+
+// Every distinct clause is required. Preserve the source for backends that
+// tokenize MATCH expressions themselves, and use normalized terms for equality.
+function clauses(raw: string, tokenize: Tokenize, unquoted: 'phrase' | 'terms', options: QueryOptions) {
+  const conditions: { text: string; terms: string[] }[] = []
   const seen = new Set<string>()
+  for (const character of new Set(raw.match(/[\p{L}\p{N}]/gu))) {
+    if (!options.supportsCharacter(character)) throw new Error(`Unsupported search character: ${character}`)
+  }
 
-  // Closed double quotes bind a phrase. An unmatched quote acts as a separator.
-  for (const [segment, phrase] of raw.matchAll(/"([^"]*)"|[^\s"]+/g)) {
+  for (const [segment, phrase] of raw.matchAll(/"([^"]*)"|[^\s"]+|"/g)) {
+    if (segment === '"') throw new Error('Unclosed double quote in search query')
     const quoted = phrase !== undefined
-    const terms = tokenize((phrase ?? segment).trim(), quoted)
-    if (terms.length === 0) continue
+    const text = (phrase ?? segment).trim()
+    const terms = tokenize(text, quoted)
+    if (terms.length === 0) {
+      if (quoted) throw new Error('Quoted phrase must contain at least one searchable word')
+      continue
+    }
 
-    const parts = quoted || options?.unquoted === 'phrase' ? [terms] : terms.map((term) => [term])
+    const parts = quoted || unquoted === 'phrase' ? [terms] : terms.map((term) => [term])
     for (const part of parts) {
       const key = part.join('\u0000')
       if (seen.has(key)) continue
       seen.add(key)
-      conditions.push(part)
+      conditions.push({ text, terms: part })
     }
   }
-
   return conditions
+}
+
+export function compileQuery(raw: string, tokenize: Tokenize, options: QueryOptions): string[][] {
+  return clauses(raw, tokenize, 'terms', options).map(({ terms }) => terms)
 }
 
 export function formatFtsPhrase(terms: readonly string[]): string {
   return `"${terms.join(' ').replaceAll('"', '""')}"`
 }
 
-export function matchQuery<T>(
-  conditionCount: number,
-  run: (join: 'AND' | 'OR') => T[],
-  options?: { reportEmptyFallback?: boolean },
-): { matches: T[]; matchMode: 'all_terms' | 'partial_fallback' } {
-  const all = run('AND')
-  if (all.length > 0 || conditionCount < 2) return { matches: all, matchMode: 'all_terms' }
-
-  const partial = run('OR')
+export function compileFtsQuery(raw: string, tokenize: Tokenize, options: QueryOptions) {
+  const required = clauses(raw, tokenize, 'phrase', options)
   return {
-    matches: partial,
-    matchMode: partial.length > 0 || options?.reportEmptyFallback ? 'partial_fallback' : 'all_terms',
+    expression: required.map(({ text }) => formatFtsPhrase([text])).join(' AND '),
+    terms: required.map(({ terms }) => terms),
   }
 }

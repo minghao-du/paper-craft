@@ -44,7 +44,8 @@ Disclosed reference for configuring structured `compute` settings in `.paper-cra
 - Update project-owned guidance to use the canonical policy for routing while preserving checks and platform references.
 - Keep authorized local static-check exceptions (lint, format, typecheck, build) in `.paper-craft/workspace-config.json` under `compute.local_checks` rather than in `.paper-craft/compute.md`.
 - If the project explicitly git-ignores `.paper-craft/compute.md`, preserve the ignore rule (without a trailing slash), require `.paper-craft/compute.md` in `workspace-config.json` `shared_paths` so linked worktrees retain access, and report that it will not travel with the project.
-- When a local Python `.venv` is shared via `shared_paths`, require configuring it in `primary_checkout` only (`uv sync --no-install-project` + CWD/`PYTHONPATH` module resolution; never install editable worktree paths into the primary `.venv` or create local `.venv` directories inside linked worktrees).
+- For Pixi projects apply [runtime management](../../pc-workspace/references/runtime.md) on each authorized host. Transfer the manifest and lock with code. Never copy an installed environment between platforms. Keep the staged checkout as the source for commands, tasks and project imports.
+- When a legacy local Python `.venv` is shared via `shared_paths`, require configuring it in `primary_checkout` only (`uv sync --no-install-project` + CWD/`PYTHONPATH` module resolution; never install editable worktree paths into the primary `.venv` or create local `.venv` directories inside linked worktrees).
 - Ensure every `shared_paths` and `output_paths` entry (such as `processed`, `results`, `logs`, `research-state`) has a non-trailing-slash `.gitignore` entry and zero Git-tracked files.
 
 ## 4. Verification & Bounded Connectivity Checks

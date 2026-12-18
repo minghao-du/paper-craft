@@ -1,5 +1,5 @@
 # Illustrative rules showing six-plane isomorphism, Hive leaf partitioning,
-# contract consumption, and explicit-CLI 3-track script execution.
+# contract consumption, and explicit-CLI execution in the prepared environment.
 # Size threads and resources for the workload and site limits.
 
 RAW = config["raw_data_dir"]
@@ -13,7 +13,7 @@ def _raw_reads_path(wildcards):
     return f"{RAW}/reads/{wildcards.sample}.fastq.gz"
 
 
-# --- Example A: workflow/rules/alignment.smk (Track C: Conda binary rule) ---
+# --- Example A: workflow/rules/alignment.smk (samtools in default) ---
 rule alignment_sort_reads:
     input:
         reads=_raw_reads_path,
@@ -29,8 +29,6 @@ rule alignment_sort_reads:
     resources:
         mem_mb=4096,
         runtime=30,
-    conda:
-        "../envs/alignment.yaml"
     shell:
         """
         mkdir -p "$(dirname {output.bam})" "$(dirname {log})"
@@ -38,7 +36,7 @@ rule alignment_sort_reads:
         """
 
 
-# --- Example B: workflow/rules/quantification.smk (Track B: PEP 723 uv script) ---
+# --- Example B: workflow/rules/quantification.smk (Polars in default) ---
 rule quantification_summarize_counts:
     input:
         bam=alignment_bam(),
@@ -62,7 +60,7 @@ rule quantification_summarize_counts:
         mkdir -p "$(dirname {output.counts})" "$(dirname {output.summary})" "$(dirname {log})"
         export OMP_NUM_THREADS={threads} OPENBLAS_NUM_THREADS={threads} MKL_NUM_THREADS={threads}
         export NUMEXPR_NUM_THREADS={threads} POLARS_MAX_THREADS={threads}
-        uv run {params.script} \
+        PYTHONPATH=src python {params.script} \
             --input {input.bam} \
             --modality {wildcards.modality} \
             --sample {wildcards.sample} \
@@ -71,7 +69,3 @@ rule quantification_summarize_counts:
             --output-summary {output.summary} \
             > {log} 2>&1
         """
-
-# Track A (root uv env with src/<pkg>): uv run python workflow/scripts/<stage>/step.py ...
-# Track B (PEP 723 + src/<pkg>):     uv run --with-editable . workflow/scripts/<stage>/step.py ...
-# Track C (conda + stdlib src/<pkg>): PYTHONPATH=src python workflow/scripts/<stage>/step.py ...

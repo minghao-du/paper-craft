@@ -159,7 +159,6 @@ export interface ReadResult {
 export type SearchScope = { kind: 'all' } | { kind: 'project' } | { kind: 'papers'; ids: string[] }
 
 export type SearchSort = 'relevance' | 'date'
-export type SearchMatchMode = 'filter_only' | 'all_terms' | 'partial_fallback'
 
 export interface SearchRequest {
   unit?: 'paper' | 'section'
@@ -185,7 +184,6 @@ export interface PaperHit {
 export interface SearchResult {
   hits: PaperHit[]
   totalMatched: number
-  matchMode: SearchMatchMode
   truncated: boolean
 }
 

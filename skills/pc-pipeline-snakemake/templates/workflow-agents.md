@@ -2,9 +2,9 @@
 
 ## Stage Registry
 
-| Module (`<stage>[/<substage>]`) | Domain contract | Rule file | Aggregate target | Env / Track | Upstream contracts |
+| Module (`<stage>[/<substage>]`) | Domain contract | Rule file | Aggregate target | Environment | Upstream contracts |
 | --- | --- | --- | --- | --- | --- |
-| `<stage>` | `<core entity or question>` | `workflow/rules/<stage>.smk` | `<stage>` | `<Track A/B/C>` | `—` |
+| `<stage>` | `<core entity or question>` | `workflow/rules/<stage>.smk` | `<stage>` | `<default or assigned environment>` | `—` |
 
 ## Global Hive Partition Axis Order
 

@@ -94,7 +94,7 @@ All gates must pass before finalizing the refactor (delete this ledger file at `
 
 - [ ] **Layout Validator**: `python3 <skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py --repo-dir <repo-root>` exits 0 with zero violations.
 - [ ] **Small-Data Tests**: Affected-target dry-runs, executions with `config/test.yaml`, and relevant unit/smoke tests pass with representative fixtures covering the changed paths and dependencies.
-- [ ] **Native Cluster Execution**: Verified cluster DAG resolution via `uv run snakemake --profile config/profiles/slurm -n`; zero standalone step `.sbatch` scripts or duplicate `*-slurm` profiles remain.
+- [ ] **Native Cluster Execution**: Verified cluster DAG resolution via the project runner with `snakemake --profile config/profiles/slurm -n`; zero standalone step `.sbatch` scripts or duplicate `*-slurm` profiles remain.
 - [ ] **Production Paths**: Actual local/remote mappings and input locations match the ledger; active references use the intended paths.
 - [ ] **Cutover**: Legacy paths are absent locally and on remote HPC, no compatibility symlinks remain at legacy paths, and repository search confirms zero shims (no aliased/dual-read config keys, forwarding rules, re-export/import shims, old/new path fallbacks, or `test-*.yaml` / `*-slurm` aliases).
 - [ ] **Production DAG Checks**: Record any risk requiring expanded checks, their targets and results, or why none are needed in `verificationEvidence`. Required checks pass; unfinished checks and uncovered production behavior are explicit.

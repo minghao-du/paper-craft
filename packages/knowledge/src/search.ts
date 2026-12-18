@@ -1,14 +1,26 @@
+import { compileQuery } from '../../search-query/src/query.js';
 import { parseMarkdownTopic, scanMarkdownLines } from './model.js';
-import { HeadingOutline, SearchHit, TopicOverview } from './types.js';
+import { HeadingOutline, KnowledgeError, SearchHit, TopicOverview } from './types.js';
 
 const TERM_RE = /[a-z0-9]+(?:-[a-z0-9]+)*/g;
 const POSITION_RE = /[a-z0-9]+/gi;
 const SNIPPET_LIMIT = 240;
 
-export function tokenizeQuery(segment: string, quoted: boolean): string[] {
+function tokenizeQuery(segment: string, quoted: boolean): string[] {
   return quoted
     ? (segment.match(POSITION_RE) ?? []).map((term) => term.toLowerCase())
     : segment.toLowerCase().match(TERM_RE) ?? [];
+}
+
+export function compileKnowledgeQuery(query: string): string[][] {
+  let clauses: string[][];
+  try {
+    clauses = compileQuery(query, tokenizeQuery, { supportsCharacter: (char) => /[a-zA-Z0-9]/.test(char) });
+  } catch (error) {
+    throw new KnowledgeError('invalid_input', (error as Error).message);
+  }
+  if (!clauses.length) throw new KnowledgeError('invalid_input', 'Search query must contain at least one searchable word');
+  return clauses;
 }
 
 function* fieldTerms(text: string): Generator<{ term: string; offset: number }> {

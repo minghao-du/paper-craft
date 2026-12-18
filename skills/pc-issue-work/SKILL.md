@@ -35,6 +35,9 @@ At **any** `blocked` or `failed` exit, including early stops, complete the [work
 
 Verify that all external prerequisite dependencies and requirements are satisfied before modifying any files.
 
+Before project execution, follow [the runtime contract](../pc-workspace/references/runtime.md).
+Report missing dependencies for primary maintenance. Do not install them in the feature worktree.
+
 #### External dependency verification
 Inspect the issue requirements for required external inputs — trained models, weights, data tables, or external files.
 - When `.paper-craft/compute.md` or configured `compute` settings exist (resolve via `packages/workspace/src/config-cli.ts compute resolve`), use the resolved backend (`remote_workspace`, `environment_paths`), `.paper-craft/compute.md` policy, and project guidance to determine where each input is consumed and its expected path. Otherwise, use the environment and paths specified in the issue.

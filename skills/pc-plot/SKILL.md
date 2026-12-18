@@ -7,6 +7,8 @@ description: Draw or revise single- and multi-panel quantitative research figure
 
 For a review request, return findings. For a request to draw, redraw, or fix a figure, produce a reproducible plot and inspect the exported result.
 
+For interactive exploration, marimo requests, or an existing marimo notebook, use [pc-marimo](../pc-marimo/SKILL.md) for the notebook and session. Apply the figure criteria below to the same plotting code. Ordinary static requests need no notebook or running server.
+
 ## Draw from evidence
 
 Identify the comparison the reader needs to make and trace each panel to its input data, units, filters, and observational unit. Reuse project definitions, colors, panel conventions, and existing Python plotting code. Use Matplotlib by default. Decouple plotting from expensive simulation or inference by reading saved summary or detail tables directly so layout iterations rerun without recomputing. Keep the plotting script and outputs in the locations used by the project or specified by the caller.

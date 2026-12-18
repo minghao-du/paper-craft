@@ -2,24 +2,71 @@
 
 [简体中文](README.zh.md)
 
-Manuscript-driven agent development platform, rewritten in TypeScript.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pc-dark.svg">
+    <img src="docs/assets/pc.svg" width="310" alt="paper-craft">
+  </picture>
+</p>
 
-paper-craft connects research ideas and implementation: manuscript sessions turn findings into scoped issues, and autonomous workers implement, test, and review them, keeping human involvement as small as possible.
+**Manuscript-driven research with AI agents.**
 
-The ideas, workflow design and orchestration patterns originate from Erick Matsen's [bipartite](https://github.com/matsen/bipartite) (MIT). Paper-craft delivers these capabilities as agent skills rather than a CLI tool; TypeScript brings shared types, testable skill modules and access to the JavaScript ecosystem.
+What evidence would make you revise a claim in your manuscript? Use paper-craft to explore that question in the literature, turn a proposed experiment into a GitHub issue, and have agents implement and verify the analysis. Bring the results back to the manuscript and decide what to investigate next.
 
-Run managed workflows with [`pc-orchestrator`](skills/pc-orchestrator/SKILL.md) inside Codex or Antigravity (`agy`). The skill selects the current session's native subagent adapter automatically. Implementation stages require a worker with permission and capacity to launch independent reviewers.
+<img src="docs/assets/workflow.svg" alt="From literature and a hypothesis to a GitHub issue, a verified experiment, and a revised manuscript. New findings raise new questions." width="100%">
 
-## Skills
-Skills remain English-only. See the [skill directory](skills/) for the complete execution guidance.
+## Design philosophy
 
-Use [pc-method-trial](skills/pc-method-trial/SKILL.md) to try a method, compare candidates on a subset, or adopt a selected method in the formal analysis.
+**Skills first, scripts for determinism.**
 
-## Guides
-- [Bilingual documentation maintenance](docs/i18n/documentation.md#navigation)
+Skills guide agents as they weigh evidence and interpret results. Wherever the rules are clear, skills call scripts to validate inputs, track workflow state, and check pull requests before merging. These steps are repeatable and easy to test.
 
-## Status and license
+## Capabilities
 
-The project is in an early stage; architecture and core modules are being rewritten.
+| What you want to do | Skills to call |
+| --- | --- |
+| Set up or audit a research project | [pc-config](skills/pc-config/SKILL.md) |
+| Organize papers and curate domain knowledge | [pc-papers](skills/pc-papers/SKILL.md), [pc-knowledge](skills/pc-knowledge/SKILL.md) |
+| Find evidence or check a claim | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
+| Challenge an idea and plan a study | [pc-research-ideas](skills/pc-research-ideas/SKILL.md), [pc-research-plan](skills/pc-research-plan/SKILL.md) |
+| Publish an issue draft and coordinate delivery | [pc-issue-file](skills/pc-issue-file/SKILL.md), [pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
+| Plot results and record findings | [pc-plot](skills/pc-plot/SKILL.md), [pc-research-state](skills/pc-research-state/SKILL.md) |
 
-MIT, consistent with upstream bipartite. See Matsen's [workflow introduction](https://matsen.group/general/2026/06/06/bipartite.html) for background.
+## Quick start
+
+paper-craft is in early development. To install the skills for Codex, use Node.js 22 or later and the pnpm version pinned in [package.json](package.json).
+
+```sh
+git clone https://github.com/minghao-du/paper-craft.git
+cd paper-craft
+pnpm install
+bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
+```
+
+Keep the checkout in place. The installer links the skills to it. Start a new Codex session in **your research repository** and ask for a read-only audit.
+
+> Use pc-config to audit this repository. Tell me what needs setting up before I run an analysis. Leave all files unchanged.
+
+### Explore a question
+
+Select a few papers and give the agent a specific claim to examine.
+
+> Use pc-research-ideas to examine my claim that adding an attention layer improves accuracy. Based on the selected papers, could the extra parameters explain the gain? Propose a controlled comparison.
+
+### Work from a GitHub issue
+
+For a configured project, give [pc-orchestrator](skills/pc-orchestrator/SKILL.md) the root issue and a goal. Replace the example number with your own.
+
+> Use pc-orchestrator to deliver issue #42. Compare models with and without attention at the same parameter count. Use identical data splits and report the accuracy difference across five random seeds.
+
+The default workflow can open and merge pull requests. Use Codex or Antigravity (`agy`) with GitHub access and enough subagent capacity for workers to launch independent reviewers.
+
+For contributors, see [Bilingual documentation maintenance](docs/i18n/documentation.md#navigation).
+
+## Acknowledgements
+
+The manuscript-driven workflow draws on Erick Matsen’s [bipartite](https://github.com/matsen/bipartite) and his [workflow introduction](https://matsen.group/general/2026/06/06/bipartite.html).
+
+## License
+
+MIT.

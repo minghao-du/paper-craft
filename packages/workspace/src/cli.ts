@@ -10,6 +10,7 @@ import { parseArgs } from 'node:util';
 import { finishWork, inspectWork, resumeWork, suspendWork, type HandoffContext } from './handoff.js';
 import { fileURLToPath } from 'node:url';
 import { verifyLayoutGate } from './layout-gate.js';
+import { runtime } from './runtime.js';
 import { cleanup } from './cleanup.js';
 import { runNonInteractiveCli } from './config-cli.js';
 import { boundedCleanupReason } from './ignored-policy.js';
@@ -180,11 +181,12 @@ function parseCliArgs(argv: string[]): { args: CliArgs; help: boolean } {
 }
 
 function printHelp(): void {
-  console.log(`Usage: pc-workspace <prepare|cleanup|verify|layout-gate|handoff|init|show|validate|audit|artifact-policy|compute|remote-plan> [options]
+  console.log(`Usage: pc-workspace <prepare|cleanup|verify|runtime|layout-gate|handoff|init|show|validate|audit|artifact-policy|compute|remote-plan> [options]
 
 Lifecycle Subcommands:
   prepare                   Prepare or validate a feature or detached worktree
   cleanup                   Clean explicitly assigned worktrees and merged branches
+  runtime <install|acquire|release> --repo-dir <path> [--primary <remote-root>] [--environment <name>] [--token <id>]
   layout-gate --repo-dir <path> --base <ref> --commit <sha> [--integration] [--layout-report <absolute path>]
   handoff                   Inspect, suspend, resume, finish or abandon interrupted feature work
   verify                    Verify the assigned checkout using local, read-only Git checks
@@ -558,6 +560,27 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       argv[0] === 'remote-plan')
   ) {
     return runNonInteractiveCli(argv);
+  }
+
+  if (argv[0] === 'runtime' && !argv.includes('--help') && !argv.includes('-h')) {
+    try {
+      const { values } = parseArgs({
+        args: argv.slice(2),
+        options: {
+          'repo-dir': { type: 'string' }, primary: { type: 'string' },
+          environment: { type: 'string' }, token: { type: 'string' },
+        },
+      });
+      if (!values['repo-dir']) throw new Error('runtime requires --repo-dir');
+      console.log(JSON.stringify(runtime({
+        operation: argv[1], directory: values['repo-dir'], primary: values.primary,
+        environment: values.environment, token: values.token,
+      })));
+      return 0;
+    } catch (error) {
+      console.error((error as Error).message);
+      return 1;
+    }
   }
 
   if (argv[0] === 'layout-gate' && !argv.includes('--help') && !argv.includes('-h')) {

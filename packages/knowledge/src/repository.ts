@@ -24,6 +24,7 @@ import {
   validateVirtualSnapshot,
 } from './model.js';
 import { withLibraryLock } from '../../search-query/src/library-lock.js';
+import { compileKnowledgeQuery } from './search.js';
 import { beginKnowledgeWrite, refreshKnowledgeIndex, searchKnowledgeIndex } from './search-index.js';
 import {
   ApplyResult,
@@ -485,6 +486,7 @@ export class KnowledgeStore {
       throw new KnowledgeError('invalid_input', 'Search limit must be a positive integer');
     }
 
+    const clauses = compileKnowledgeQuery(query);
     const canonicalRoot = this.ensureLibraryDirOrNull();
     let domainsSearched: string[] | undefined;
     if (!options.all && options.domains?.length) {
@@ -509,11 +511,10 @@ export class KnowledgeStore {
         hits: [],
         totalMatched: 0,
         domainsSearched: domainsSearched ?? [],
-        matchMode: 'all_terms',
       };
     }
 
-    return searchKnowledgeIndex(query, {
+    return searchKnowledgeIndex(clauses, {
       libraryRoot: canonicalRoot,
       domainsSearched,
       limit: options.limit,

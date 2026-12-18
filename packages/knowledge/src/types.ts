@@ -89,7 +89,6 @@ export interface SearchKnowledgeResult {
   hits: SearchHit[];
   totalMatched: number;
   domainsSearched: string[];
-  matchMode: 'all_terms' | 'partial_fallback';
 }
 
 export interface AssessStatusResult {
