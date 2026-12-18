@@ -25,7 +25,7 @@ node --import "<installation-root>/node_modules/tsx/dist/loader.mjs" \
 ```
 
 - **Local papers (`packages/papers/src/cli.ts`)**:
-  - For project-bound work, pass `--project <dir>` to every local lookup, including outline, inspect and reads. Adding `--paper <id>` to a project search narrows it to a member. Never retry a failed scoped lookup globally. Missing full text is an evidence gap.
+  - For project-bound work, pass `--project <dir>` to every paper lookup, including outline, inspect and reads. Adding `--paper <id>` to a project search narrows it to a member. Never retry a failed scoped lookup globally. Missing full text is an evidence gap.
   - `get <id-doi-or-md-path>` and `list [--project <dir>] [--offset <n>]`: resolve exact records and project membership.
   - `search [query] (--all | --project <dir> | --paper <id>...)`: rank and filter papers (`--title`, `--author`, `--year`, `--venue`, `--doi`, `--sort relevance|date`); all `--title` conditions apply to the title, even without a query. Separate clauses may match across fields of the same paper.
   - Add `--unit section` with a query for ranked Markdown sections. Check `totalMatched` (sections), `totalMatchedPapers`, `truncated` and `coverage`. Use `inspect` for project or global snapshot counts. Papers lacking Markdown cannot produce section hits. Narrow with `--paper` to see other hits in a paper or set a hard cap with `--per-paper <n>`.
@@ -42,20 +42,24 @@ Local search uses indexed snapshots. External edits require [pc-index](../pc-ind
 
 ## Scope Contract
 
-Honor any caller-passed scope strictly without silently widening it; default to `open` only for unrestricted direct human questions:
+Resolve scope before searching or delegating. Respect all user and caller restrictions. When the user names materials, default to `explicit-targets` unless they request a wider search. For project-only requests use `project-bound`. Apply both limits when both are specified. Otherwise default to `local-global` for research skills and `open` for unrestricted direct human questions. Pass the specified or unambiguous current project directory when available.
 
-1. `explicit-targets`: inspect only named paper IDs, DOIs, user-provided file paths, or named `--domain <slug>`.
-2. `project-bound`: restrict strictly to the target project's `.paper-craft/refs.jsonl` papers and `.paper-craft/knowledge.json` domains; unbound domains, unbound global `~/papers`, and `pc-asta` remain closed. When `inspect --topic` reveals an unbound `.meta/ingestion.jsonl` provenance `paper_id` needed for formal citation or contested detail, report it as an `out_of_scope_lead` rather than opening it.
-3. `local-global`: search global `~/knowledge` and `~/papers` (`--all`), staying local without `pc-asta`.
-4. `open`: search relevant `~/knowledge` -> project/global `~/papers` -> [pc-asta](../pc-asta/SKILL.md) for remaining gaps (or query [pc-asta](../pc-asta/SKILL.md) directly alongside local identity deduplication for recent or explicitly external requests). Send only minimal public scientific terms or public identifiers externally.
+1. `explicit-targets` covers only the named papers, DOIs, files, sections or domains. Keep any lookup needed to identify them within the same limits.
+2. `project-bound` covers only papers in `.paper-craft/refs.jsonl` and domains in `.paper-craft/knowledge.json`. Check domain membership before a knowledge `read` or `inspect --topic`. Report out-of-scope primary sources as `out_of_scope_lead`s.
+3. `local-global` searches both local libraries using the procedure below. Stay offline.
+4. `open` uses the same local search and adds [pc-asta](../pc-asta/SKILL.md) for remaining gaps. For recent or explicitly external requests, query it directly alongside local identity deduplication. Send only minimal public scientific terms or public identifiers externally.
+
+For `local-global` and `open`, search project papers and bound knowledge domains first (`--project <dir>`), then search **both** full local libraries (`--all` in separate commands) even when project hits suffice. With no project or no bindings for a library, search that library globally. Report invalid bindings as a coverage gap. Use `--project` for project paper reads and omit it for global-only papers.
+
+Merge overlapping results by paper ID or topic path, retaining distinct passages. Check project membership against the project list and domain bindings when ranking or labeling global hits. Judge relevance, directness and comparable conditions before using project membership to break ties. Include stronger evidence and counterexamples from any allowed source. If project hits fill a truncated global result, refine the search and report any remaining coverage limits.
 
 ## Query & Ranking Discipline
 
 - Resolve known IDs, DOIs, or paths directly via `get` or `read` (if a DOI misses locally, verify by author + title keywords before concluding absent).
 - Local search requires every clause within one paper, section, or topic according to the selected unit. Use concise English terms and double quotes (`"..."`) for consecutive tokens. Keep the double quotes in the CLI argument (e.g. `search '"bias variance" latency' --all` within global scope). Paper and section searches use stemming, so verify literal wording against the source when needed.
-- Check `totalMatched`, truncation, and available coverage. Zero hits apply only to the searchable scope. Invalid queries (including malformed quotes and unsupported letters or digits) and index failures leave the question unresolved. Correct the input or report the gap.
+- Check `totalMatched`, truncation, and available coverage. For knowledge, compare the hit count with `totalMatched` to detect truncation. Zero hits apply only to the searchable scope. Invalid queries (including malformed quotes and unsupported letters or digits) and index failures leave the question unresolved. Correct the input or report the gap.
 - Keep user-required conditions and scope fixed. When useful, revise your own exploratory terms, try synonyms, or run separate searches. Verify candidates against the original requirements before presenting them as matches. Report any unmet requirements explicitly.
-- Keep BM25 scores local to each ranking (knowledge, papers or sections). Merge candidates by paper identity while retaining distinct passages. Reconcile duplicate papers across local and external hits by normalized DOI or verified bibliographic identity plus version (preprint vs journal).
+- Compare BM25 scores only within the same scope, query and unit. Reconcile duplicate papers across local and external hits by normalized DOI or verified bibliographic identity plus version (preprint vs journal).
 - **Batch discipline:** Formulate concise queries per question (never concatenating distinct questions into one combined AND query). Deduplicate candidates across questions by canonical identity (`paper_id`, normalized DOI plus preprint-vs-journal version, or `domain/topic.md#section`), reuse inspected notes, sections, and line ranges across all questions they inform, and skip re-reading caller-supplied verified locators unless checking adjacent context or contested conditions.
 
 ## Branches
@@ -81,7 +85,7 @@ Select the branch matching the caller or user intent and complete it to its crit
 ### 3. Verify
 
 1. Decompose load-bearing claims, formulas, parameters, or design choices into individually checkable items.
-2. Use section search and outline for local papers unless a precise locator is available. Inspect primary text, tables, figures, supplements, or bound domain rules in context within scope; present conflicting findings side by side with their conditions rather than averaging them.
+2. Use section search and outline for local papers unless a precise locator is available. Inspect primary text, tables, figures, supplements, or domain rules in context within scope; present conflicting findings side by side with their conditions rather than averaging them.
 
 **Done when:** every item carries a verdict (`supported` | `qualified` | `not_supported` | `unverified`) with source location, qualifying conditions, conflicts, and explicit gaps or `out_of_scope_lead`s.
 

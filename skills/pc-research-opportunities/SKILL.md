@@ -12,7 +12,7 @@ Answer in the user's language, read-only and in chat. A manuscript, research pla
 
 Identify what the project has actually established. Inspect relevant data summaries, results, figures, code and the [designated research entry](../pc-research-state/references/convention.md) when available. Separate observations from interpretations and work still planned. State the strongest claim the evidence supports and what, if anything, keeps it from standing alone as a paper.
 
-Use [pc-retrieval](../pc-retrieval/SKILL.md) for the selected literature (`explicit-targets`) or the project's bound papers and knowledge (`project-bound`). Widen only with user approval. Cite the specific result or file and relevant paper passage behind a judgment. Explain consequential gaps in access and qualify novelty to the material examined.
+Use [pc-retrieval](../pc-retrieval/SKILL.md#scope-contract) with the project directory and any user restrictions. Default to `local-global`. Widen only with user approval. Cite the specific result or file and relevant paper passage behind a judgment. Explain consequential gaps in access and qualify novelty to the material examined.
 
 ## Decide what would change the paper
 

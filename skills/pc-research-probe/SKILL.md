@@ -18,7 +18,7 @@ On a remote backend, use the configured route and platform procedures only where
 
 ## Follow the evidence
 
-Identify the uncertainty that matters and what would count for or against the idea. Choose an informative approach freely. Existing results, a derivation, an estimate or [literature retrieval](../pc-retrieval/SKILL.md) may suffice. Use `explicit-targets` for selected papers or `project-bound` otherwise. Expand only with user approval. When useful, write temporary code, draw plots, sample data, simulate, or compare candidates on comparable inputs.
+Identify the uncertainty that matters and what would count for or against the idea. Choose an informative approach freely. Existing results, a derivation, an estimate or [literature retrieval](../pc-retrieval/SKILL.md#scope-contract) may suffice. For retrieval, pass the project directory and any user restrictions. Default to `local-global`. Expand only with user approval. When useful, write temporary code, draw plots, sample data, simulate, or compare candidates on comparable inputs.
 
 Size the work to reveal a meaningful signal. Adapt and iterate autonomously within a moderate **cumulative** budget, including retries and side findings. Before substantial computation, present estimated cost, time, resources and expected information gain and wait for user approval. Respect any stricter project limits.
 
