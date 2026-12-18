@@ -38,4 +38,4 @@ In this example, the overlay sets absolute input paths and the three writable ro
 
 ## Different computation
 
-For additional steps or environments, use the topic's `Snakefile` in `scratch/<stage>/<topic>/` or `experiments/<stage>/<topic>/` as the explicit entry and declare its targets. Import just the required formal rules or invoke the existing pure CLI scripts. Keep trial rules out of the default workflow. Adoption moves the selected implementation and dependencies into the ordinary stage, then runs the formal target, dataset and report checks specified by [pc-method-trial](../../pc-method-trial/SKILL.md).
+For additional steps or environments, use the topic's `Snakefile` in `scratch/<stage>/<topic>/` or `experiments/<stage>/<topic>/` as the explicit entry and declare its targets. Import just the required formal rules or invoke the existing pure CLI scripts. Keep trial rules out of the default workflow. Adoption moves the selected implementation and dependencies into the ordinary stage, then runs the formal target, dataset and report checks specified by [method adoption](../../pc-issue-work/references/method-adoption.md).

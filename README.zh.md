@@ -28,6 +28,7 @@
 | 配置或检查科研项目 | [pc-config](skills/pc-config/SKILL.md) |
 | 管理论文，整理领域知识 | [pc-papers](skills/pc-papers/SKILL.md)、[pc-knowledge](skills/pc-knowledge/SKILL.md) |
 | 查找证据或核实论断 | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
+| 判断现有工作还缺什么，试探新想法 | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md)、[pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | 推敲研究想法，制定研究计划 | [pc-research-ideas](skills/pc-research-ideas/SKILL.md)、[pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | 发布 Issue 草稿，协调任务执行 | [pc-issue-file](skills/pc-issue-file/SKILL.md)、[pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
 | 绘制图表，记录研究发现 | [pc-plot](skills/pc-plot/SKILL.md)、[pc-research-state](skills/pc-research-state/SKILL.md) |
@@ -49,7 +50,13 @@ bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
 
 ### 探讨研究问题
 
-选几篇论文，给智能体一个具体的论断。
+根据当前问题任选一个入口。还没写论文也可以先判断已有工作是否充分。
+
+> 用 pc-research-opportunities 结合现有结果和项目文献，判断投稿前还缺什么。如果已经足够，请直接说明。适合下一篇的想法单独列出。
+
+> 用 pc-research-probe 试试看，准确率的提升是否集中在少数几个类别？
+
+每个想法的探索文件和简短的 `NOTES.md` 都保存在 `_ignore/research-probes/<idea>/`。探索不会自动启动正式流程。准备设计实验时，可以直接提出具体论断。
 
 > 用 pc-research-ideas 帮我推敲“加入注意力层能提高准确率”这个论断。结合我选的论文，判断参数量增加能否解释这一提升，并设计一组对照实验。
 

@@ -99,5 +99,5 @@ A pinned `conda:` definition documents dependencies. Select deployment per backe
 ## Workspace Roots and Sandbox Hygiene
 
 - **`data/` immutability**: `data/<source>/` stores strictly read-only external/uncomputable raw inputs and external databases. Code-built reference indexes, pruned trees, and background universes belong in `processed/<stage>/`, never in `data/` or a top-level `resources/` directory.
-- **Exploration** uses `scratch/<stage>/<topic>/` for quick runs and `experiments/<stage>/<topic>/` for retained evidence. The formal workflow and its tests run independently of both. The user-private `_ignore/` is outside workflow operations.
+- **Workflow evaluation** uses `scratch/<stage>/<topic>/` for quick runs and `experiments/<stage>/<topic>/` for retained evidence. The formal workflow and its tests run independently of both. The user-private `_ignore/` is outside workflow operations.
 - **`scripts/` vs. `workflow/scripts/`**: top-level `scripts/` holds repository engineering and gate helpers only (e.g., `check_quality_gates.sh`); pipeline step scripts live in `workflow/scripts/`.
