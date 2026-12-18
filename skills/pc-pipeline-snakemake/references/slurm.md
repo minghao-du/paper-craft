@@ -1,6 +1,6 @@
 # Slurm Executor Profiles
 
-Use the [Slurm executor plugin](https://snakemake.github.io/snakemake-plugin-catalog/plugins/executor/slurm.html) with a compatible Snakemake version. Add `snakemake-executor-plugin-slurm` to root `pyproject.toml` and `uv.lock`. Snakemake submits every compute rule directly to Slurm; compute nodes require access to rule environments and workflow inputs.
+Use the [Slurm executor plugin](https://snakemake.github.io/snakemake-plugin-catalog/plugins/executor/slurm.html) with a compatible Snakemake version. Add `snakemake-executor-plugin-slurm` to the locked controller environment on Linux. Snakemake submits every compute rule directly to Slurm; compute nodes require access to rule environments and workflow inputs.
 
 ## Native Orchestration
 
@@ -32,10 +32,10 @@ default-resources:
 
 ## Controller placement
 
-Apply [deployment selection](architecture.md#deployment-selection) and the platform's node requirements. Run the controller from the staged project root with the resolved environment, profile and tool overrides. For example, with a prepared uv project environment and no extra deployment flags:
+Apply [deployment selection](architecture.md#deployment-selection) and the platform's node requirements. Run the controller from the staged project root with the resolved environment, profile and tool overrides. For example, with the [prepared Pixi environments](architecture.md#project-environments) and no extra deployment flags:
 
 ```bash
-uv run --no-sync snakemake --profile config/profiles/slurm <target>
+pixi run --as-is --manifest-path "$MANIFEST" pipeline --profile config/profiles/slurm <target>
 ```
 
 If site policy requires a controller job, request one CPU for orchestration and follow site memory and walltime rules. A tracked controller template may live at `config/profiles/slurm/controller.sbatch`. For isolated runs, prepare and submit the actual launcher from the run's `control/` directory with logs there, then enter `code/` inside the job. Follow the [run lifecycle](../../pc-workspace/references/remote-delivery.md) for child environment checks. Keep analytical steps in their own executor jobs.

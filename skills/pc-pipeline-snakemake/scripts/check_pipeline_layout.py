@@ -40,7 +40,7 @@ FORBIDDEN_SMOKE_SUFFIXES = (
     ".npy",
     ".npz",
 )
-IGNORED_WALK_DIRS = {".git", ".snakemake", ".venv", "_ignore", "scratch", "experiments", "__pycache__", ".pytest_cache"}
+IGNORED_WALK_DIRS = {".git", ".snakemake", ".pixi", ".venv", "_ignore", "scratch", "experiments", "__pycache__", ".pytest_cache"}
 IGNORED_PLANE_ENTRIES = {"AGENTS.md", "__pycache__", ".pytest_cache"}
 ALLOWED_ROOT_DIR_KEYS = {
     "processed_dir": "processed",

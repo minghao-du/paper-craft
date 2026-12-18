@@ -57,7 +57,8 @@ prepare for the [workspace check](../pc-workspace/references/environment.md#work
 
 ### Tier 1: Engineering Sanity & Quality Gates
 Validate the assigned integrated checkout against the expected commit before checks. Record that
-fixed SHA as `evaluatedHead` throughout verification. Return environment conflicts to the caller.
+fixed SHA as `evaluatedHead` throughout verification. For project execution, acquire a [compatible runtime](../pc-workspace/references/runtime.md)
+for this revision. Return environment conflicts to the caller without updating the checkout or shared environment.
 Verify repository integrity and automated checks on the integrated commit:
 - Inspect Git HEAD commit SHA (`git rev-parse HEAD`).
 - Apply the [project quality assessment](../lib/project-quality.md) to the integrated scope and current use, including promotion of existing results with no code changes. Reconcile engineering and scientific reviews with the delivered inputs. Fill gaps read-only where permitted and report unresolved gaps. This verification owns objective acceptance in Tier 3.

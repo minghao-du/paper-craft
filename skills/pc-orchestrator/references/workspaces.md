@@ -122,6 +122,10 @@ supported by the platform adapter. If the platform exposes only a prompt, requir
 or `cd "<absolute-directory>" && ...` for each command, plus absolute file paths.
 Inject [the environment contract](../../pc-workspace/references/environment.md) into every dispatch.
 Require entry validation (skipping redundant `packages/workspace` `verify` only when launched from a kernel-prepared envelope) and the same binding for every nested agent, including read-only reviewers.
+Git preparation covers checkout identity and hygiene only. Callers that execute project commands follow
+[the runtime contract](../../pc-workspace/references/runtime.md). A queued job can outlive the dispatch.
+Preserve its runtime and private recovery controls across stage boundaries. A runtime conflict
+returns to the orchestrator for maintenance or rescheduling. Keep the assigned verification SHA fixed.
 A request for another environment returns to the orchestrator. Missing or conflicting environment
 state blocks professional execution and follows the fail-fast halt protocol.
 

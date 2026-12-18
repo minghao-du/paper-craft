@@ -39,7 +39,7 @@ function setupTestEnvironment(): TestContext {
   runGit(repoDir, 'config', 'user.email', 'primary@example.com');
   runGit(repoDir, 'config', 'commit.gpgsign', 'false');
 
-  fs.writeFileSync(path.join(repoDir, '.gitignore'), '.paper-craft/\n', 'utf-8');
+  fs.writeFileSync(path.join(repoDir, '.gitignore'), '.paper-craft/\n/.pixi\n', 'utf-8');
   fs.writeFileSync(path.join(repoDir, 'README.md'), '# Test Project\n', 'utf-8');
   runGit(repoDir, 'add', '.gitignore', 'README.md');
   runGit(repoDir, 'commit', '-m', 'Initial commit');
@@ -92,6 +92,29 @@ describe('Primary Checkout Synchronization (reconcilePrimaryCheckout)', () => {
     expect(result.commit).toBe(advancedCommit);
     expect(result.sync).toEqual({ status: 'synced' });
     expect(fs.readFileSync(path.join(ctx.repoDir, 'integrated.txt'), 'utf-8')).toBe('merged content\n');
+  });
+
+  it('allows unrelated advances but protects the primary Pixi manifest through queue and execution', () => {
+    const users = path.join(ctx.repoDir, '.pixi', 'pc-runtime', 'gpu', 'users');
+    fs.mkdirSync(users, { recursive: true });
+    const job = path.join(users, 'queued');
+    fs.writeFileSync(job, '{}');
+    const sync = () => reconcilePrimaryCheckout({ workingDirectory: ctx.repoDir });
+    const advance = (file: string) => {
+      fs.writeFileSync(path.join(ctx.otherClone, file), 'updated');
+      runGit(ctx.otherClone, 'add', file);
+      runGit(ctx.otherClone, 'commit', '-m', 'advance');
+      runGit(ctx.otherClone, 'push', 'origin', 'main');
+    };
+    advance('README.md');
+    expect(sync().sync.status).toBe('synced');
+    advance('pixi.toml');
+    expect(sync().sync).toMatchObject({ status: 'skipped', reason: expect.stringContaining('Active runtime') });
+    const manifest = path.join(ctx.repoDir, 'pixi.toml');
+    expect(fs.existsSync(manifest)).toBe(false);
+    fs.unlinkSync(job);
+    expect(sync().sync.status).toBe('synced');
+    expect(fs.readFileSync(manifest, 'utf8')).toBe('updated');
   });
 
   it('skips cleanly in best-effort mode when primary checkout is dirty or on a non-base branch', () => {

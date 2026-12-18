@@ -5,6 +5,7 @@
  */
 
 export * from './types.js';
+export { runtime, type RuntimeRequest } from './runtime.js';
 export { prepare } from './prepare.js';
 export { cleanup } from './cleanup.js';
 export { reconcilePrimaryCheckout } from './primary.js';

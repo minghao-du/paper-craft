@@ -8,6 +8,9 @@
 # Snakemake runtime cache and metadata
 .snakemake/
 
+# Pixi runtime in the primary checkout
+/.pixi
+
 # Python virtual environment, editable builds & bytecode cache
 .venv
 __pycache__/

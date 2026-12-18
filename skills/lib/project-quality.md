@@ -4,6 +4,8 @@
 
 Read the project's `PRE-MERGE-CHECKLIST.md`, falling back to the pre-merge or pre-PR section in root `AGENTS.md` or `CLAUDE.md`. This is the project policy maintained by [pc-config](../pc-config/SKILL.md). Use its named commands, scopes and project-specific requirements. Respect applicable nested guidance and the issue's acceptance criteria. For an unconfigured project, use existing checks and the defaults below, identify missing capabilities, and route setup gaps to pc-config.
 
+For managed Pixi projects use the [assigned runtime](../pc-workspace/references/runtime.md) for the full check. Record the execution platform, environment and lock identity with the source revision. Report an unavailable or incompatible environment separately from a failed project check. Preserve fixed verification revisions.
+
 Identify the revision or working tree, affected behavior, delivery purpose, specific claims and supporting inputs. Include reused artifacts and their producing code even with an empty diff. Reassess when purpose changes. Infer purpose from actual use, using paths only as hints. Apply all relevant requirements to mixed deliveries.
 
 | Use | Default engineering requirements |

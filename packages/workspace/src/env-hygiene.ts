@@ -165,8 +165,17 @@ export function assertEnvironmentHygiene(
     addEnvCandidate(dirent.name, path.join(primary, dirent.name));
   }
 
+  for (const envAbs of primaryEnvCandidates.keys()) {
+    if (!fs.existsSync(path.join(envAbs, 'pyvenv.cfg'))) primaryEnvCandidates.delete(envAbs);
+  }
+  const pixi = path.join(primary, '.pixi', 'envs');
+  if (fs.existsSync(pixi)) {
+    for (const entry of fs.readdirSync(pixi, { withFileTypes: true })) {
+      if (entry.isDirectory()) addEnvCandidate(`.pixi/envs/${entry.name}`, path.join(pixi, entry.name));
+    }
+  }
+
   for (const [envAbs, envRel] of primaryEnvCandidates.entries()) {
-    if (!fs.existsSync(path.join(envAbs, 'pyvenv.cfg'))) continue;
     for (const sitePackages of collectSitePackagesDirs(envAbs)) {
       const badPath = findEditableWorktreeLeak(
         sitePackages,
@@ -177,7 +186,7 @@ export function assertEnvironmentHygiene(
       if (badPath) {
         throw new WorkspaceError(
           'WORKTREE_CONFLICT',
-          `Shared virtual environment '${envRel}' contains an editable install pointing to disposable worktree '${badPath}'. Install shared dependencies without editable worktree bindings (e.g. 'uv sync --no-install-project').`,
+          `Shared virtual environment '${envRel}' contains an editable install pointing to disposable worktree '${badPath}'. Install shared dependencies without editable worktree bindings.`,
         );
       }
     }

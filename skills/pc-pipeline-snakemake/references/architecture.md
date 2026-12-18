@@ -56,20 +56,29 @@ Run the **4-Axis Future-Perturbation Pre-Check** before creating any stage or mo
 - **Single contract registry (`workflow/rules/_contracts.smk`)**: abolish `common.smk` and redundant `get_<stage>_cfg()` wrappers. Stage-private input helpers live inside `<stage>[/<substage>].smk`. Cross-stage public outputs live solely in `_contracts.smk` as a thin path-resolution table with zero business logic. See [contracts.smk](../templates/contracts.smk).
 - **Dual-mode resolution**:
   - **Default mode**: `contract_input(producer, relpath)` resolves to `{PROCESSED}/{producer}/{relpath}` (or `{RESULTS}` for terminal inputs). Apply `protected()` on expensive frozen upstream outputs, and use `--omit-from` or `--allowed-rules` when executing downstream stages independently without upstream recomputation.
-  - **Isolated stage mode (`isolated_stage=<stage>`)**: running `uv run snakemake <stage> --configfile config/test.yaml --config isolated_stage=<stage>` resolves upstream cross-stage inputs from `tests/data/smoke/contracts/<upstream>/`. Any stage can therefore be smoke-tested on a single-environment node (e.g., a CPU workstation without GPU PyTorch).
+  - **Isolated stage mode (`isolated_stage=<stage>`)**: running `pixi run --as-is --manifest-path "$MANIFEST" pipeline <stage> --configfile config/test.yaml --config isolated_stage=<stage>` resolves upstream cross-stage inputs from `tests/data/smoke/contracts/<upstream>/`. Any stage can therefore be smoke-tested on a single-environment node (e.g., a CPU workstation without GPU PyTorch).
 - **Rule and target naming**:
   - Rule names bind 1:1 to their `.smk` path: `<stage>[_<substage>]_<action>` (e.g., `g2p_linear_fit_cv`).
   - Aggregate targets in `workflow/Snakefile`: `all`, `<stage>`, and `<stage>__<substage>`.
 
-## Environments, Shared Package, and 3-Track Script Execution
+## Project environments
 
-- **Minimal controller `.venv`**: root `pyproject.toml` and `uv.lock` hold only orchestration and shared light tooling (controller dependencies and [project quality tools](../../pc-config/SKILL.md)). Resolve project sources from the current checkout via CWD or `PYTHONPATH`. Heavy or conflicting stage dependencies (PyTorch, R, bioinformatics binaries) stay isolated in `workflow/envs/<stage>[_<substage>].yaml` or PEP 723 script headers.
-- **Shared domain package (`src/<pkg>/`)**: extract pure domain logic shared across stages into an editable package under `src/<pkg>/` with zero Snakemake imports or `config/*.yaml` parsing.
-- **Pure explicit CLI scripts**: every script in `workflow/scripts/` receives 100% of its inputs, outputs, and parameters through CLI flags (`argparse`). Scripts never load `config/*.yaml` directly and never guess the repo root via `Path(__file__).parents`.
-- **3-Track script invocation** (select one per rule):
-  - **Track A (root uv environment)**: `uv run python workflow/scripts/<stage>/...py` — inherits root `.venv` and editable `src/<pkg>`.
-  - **Track B (PEP 723 isolated script)**: `uv run --with-editable . workflow/scripts/<stage>/...py` when importing `src/<pkg>`, or `uv run workflow/scripts/<stage>/...py` when standalone.
-  - **Track C (`conda:` rule environment)**: `PYTHONPATH=src python workflow/scripts/<stage>/...py` when importing lightweight stdlib helpers from `src/<pkg>`, or `python workflow/scripts/<stage>/...py` when standalone.
+New projects follow [Pixi setup](../../pc-config/references/quality-toolchains.md). Include `snakemake`, `snakefmt` and required worker tools in the project lock (use conda-forge then bioconda). Merge these tasks into the root manifest, keeping the independent [source layout gate](../../lib/project-quality.md#snakemake-source-layout) separate.
+
+```toml
+[tasks]
+check-layout = 'cd "$INIT_CWD" && python "$PC_ROOT/skills/pc-pipeline-snakemake/scripts/check_pipeline_layout.py" --repo-dir . --json'
+pipeline = 'cd "$INIT_CWD" && snakemake'
+pipeline-format-check = 'cd "$INIT_CWD" && snakefmt --check workflow/'
+pipeline-lint = 'cd "$INIT_CWD" && snakemake --lint'
+```
+
+Export `PC_ROOT` as the absolute Paper Craft installation on the execution host. For `check-layout` append `--baseline <base> --source-only` or `--baseline <base> --tree <candidate>` per the gate. On Git-free hosts use the transferred source pair with `--snapshot <directory>`. Set `MANIFEST` to the acquired `manifest_path` on the execution host. Named tasks require `same_manifest` and verified checkout-relative execution as in [Pixi setup](../../pc-config/references/quality-toolchains.md). Pass the manifest path explicitly to child launchers. Choose an environment for the controller and each active rule before submission.
+
+- Prefer the prepared default environment. Workers may use `python`, `Rscript` and binaries directly when the executor propagates the assigned environment. Verify this on a representative child job.
+- For conflicts or hardware requirements, select a locked named environment, e.g. `pixi run --as-is --manifest-path "$MANIFEST" -e gpu -x python workflow/scripts/train/model.py`. Ensure the worker has Pixi, the staged manifest and the correct project root. Include all required environments in [runtime acquisition](../../pc-workspace/references/runtime.md) before submitting the DAG and retain them through all pending and running jobs.
+- Preserve existing uv, PEP 723 and pinned Conda deployments. Reserve new rule-specific Conda definitions for independent deployment needs that project environments cannot meet. Keep one dependency declaration per workload.
+- Resolve shared domain code from the assigned source tree (e.g. `PYTHONPATH=src`). Keep shared modules free of Snakemake imports and configuration parsing. Every script receives inputs, outputs and parameters through CLI flags and never guesses repository roots or reads workflow YAML.
 
 ### Deployment selection
 

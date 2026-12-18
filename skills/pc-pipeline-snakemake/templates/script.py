@@ -1,20 +1,7 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "polars>=1.0.0,<2",
-#     "pyarrow>=15.0.0,<20",
-# ]
-# ///
-"""Pure CLI stage script following explicit-argument and PEP 723 conventions.
+"""Pure CLI stage script. Declare Polars in the assigned project environment.
 
-Receive 100% of inputs, outputs, and parameters via CLI flags; never read
-config/*.yaml directly or infer repository roots via Path(__file__).parents.
-
-Invocation tracks:
-- Track A (root uv env + src/<pkg>):  uv run python workflow/scripts/<stage>/<script>.py ...
-- Track B (PEP 723 standalone):       uv run workflow/scripts/<stage>/<script>.py ...
-- Track B (PEP 723 + src/<pkg>):      uv run --with-editable . workflow/scripts/<stage>/<script>.py ...
-- Track C (conda + stdlib src/<pkg>): PYTHONPATH=src python workflow/scripts/<stage>/<script>.py ...
+Receive inputs, outputs, and parameters via CLI flags. Never read config/*.yaml
+directly or infer repository roots via Path(__file__).parents.
 """
 
 from __future__ import annotations
