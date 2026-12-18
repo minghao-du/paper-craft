@@ -2,26 +2,71 @@
 
 [English](README.md)
 
-以论文手稿驱动的智能体开发平台，使用 TypeScript 重写。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pc-dark.svg">
+    <img src="docs/assets/pc.svg" width="310" alt="paper-craft">
+  </picture>
+</p>
 
-paper-craft 将研究想法与实现连接起来：手稿会话将发现转化为范围明确的 issue，自主工作智能体负责实现、测试和审查，尽可能减少人类参与。
+**以论文手稿为起点，与 AI 智能体一起做科研。**
 
-本项目的思想、工作流设计和编排模式源自 Erick Matsen 的 [bipartite](https://github.com/matsen/bipartite)（MIT）。paper-craft 以智能体技能（skills）的形式交付这些能力而非命令行工具；TypeScript 带来了共享类型、可测试的技能模块，以及 JavaScript 生态的丰富资源。
+什么样的证据会让你修改论文中的一个论断？用 paper-craft 查阅文献，设计能检验这一论断的实验，再把实验方案写成 GitHub Issue，交给智能体实现并验证。拿到结果后，回到手稿，决定下一步研究什么。
 
-在 Codex 或 Antigravity（`agy`）会话中运行 [`pc-orchestrator`](skills/pc-orchestrator/SKILL.md) 即可启动托管工作流。该技能会自动选择当前会话的原生子智能体适配器。实施阶段的执行者需要有权限及可用名额来启动独立审查者。
+<img src="docs/assets/workflow.zh.svg" alt="从阅读文献、提出假设，到创建 GitHub Issue、执行与验证实验、更新手稿，再从结果中发现新问题。" width="100%">
 
-## 技能
+## 设计理念
 
-技能仅使用英文。完整的执行指引见[技能目录](skills/)。
+**以 Skills 为中心，确定性操作交给脚本。**
 
-使用 [pc-method-trial](skills/pc-method-trial/SKILL.md) 可以试用一种方法、在数据子集上比较候选方法，或将选定的方法用于正式分析。
+哪些证据与问题相关、如何解读结果，这些判断由 Skills 引导智能体完成。对于输入校验、工作流状态记录、合并前的 PR 检查等规则明确的操作，Skills 尽可能调用脚本执行，减少不确定性，方便测试和复现。
 
-## 指南
+## 核心能力
 
-- [双语文档维护](docs/i18n/documentation.zh.md#navigation)
+| 你想做什么 | 调用哪些 Skills |
+| --- | --- |
+| 配置或检查科研项目 | [pc-config](skills/pc-config/SKILL.md) |
+| 管理论文，整理领域知识 | [pc-papers](skills/pc-papers/SKILL.md)、[pc-knowledge](skills/pc-knowledge/SKILL.md) |
+| 查找证据或核实论断 | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
+| 推敲研究想法，制定研究计划 | [pc-research-ideas](skills/pc-research-ideas/SKILL.md)、[pc-research-plan](skills/pc-research-plan/SKILL.md) |
+| 发布 Issue 草稿，协调任务执行 | [pc-issue-file](skills/pc-issue-file/SKILL.md)、[pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
+| 绘制图表，记录研究发现 | [pc-plot](skills/pc-plot/SKILL.md)、[pc-research-state](skills/pc-research-state/SKILL.md) |
 
-## 状态与许可证
+## 快速开始
 
-项目处于早期阶段，架构与核心模块正在重写。
+paper-craft 仍处于早期开发阶段。以 Codex 为例，安装前请准备 Node.js 22 或更高版本，以及 [package.json](package.json) 中指定版本的 pnpm。
 
-采用 MIT，与上游 bipartite 一致。背景介绍见 Matsen 的[工作流文章](https://matsen.group/general/2026/06/06/bipartite.html)。
+```sh
+git clone https://github.com/minghao-du/paper-craft.git
+cd paper-craft
+pnpm install
+bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
+```
+
+安装脚本会创建指向源码目录的符号链接，请保留该目录。在自己的科研项目仓库中新开一个 Codex 会话，先做一次只读检查。
+
+> 用 pc-config 检查当前仓库，告诉我开始分析前还需要做哪些配置。请勿修改任何文件。
+
+### 探讨研究问题
+
+选几篇论文，给智能体一个具体的论断。
+
+> 用 pc-research-ideas 帮我推敲“加入注意力层能提高准确率”这个论断。结合我选的论文，判断参数量增加能否解释这一提升，并设计一组对照实验。
+
+### 从 GitHub Issue 开始执行
+
+项目配置完成后，把根 Issue 和目标交给 [pc-orchestrator](skills/pc-orchestrator/SKILL.md)。使用时请替换示例中的编号。
+
+> 用 pc-orchestrator 完成 Issue #42。在参数量相同的条件下，比较带注意力层和不带注意力层的两个模型。使用相同的数据划分，报告五个随机种子下的准确率差异。
+
+默认工作流可以创建并合并 PR。请在 Codex 或 Antigravity（`agy`）中配置好 GitHub 访问权限，并确保执行任务的智能体有权限和足够的子智能体名额来启动独立审查。
+
+参与文档维护请参阅[双语文档维护指南](docs/i18n/documentation.zh.md#navigation)。
+
+## 致谢
+
+以论文手稿驱动科研的工作流借鉴了 Erick Matsen 的 [bipartite](https://github.com/matsen/bipartite)，背景可参阅他的[工作流介绍](https://matsen.group/general/2026/06/06/bipartite.html)。
+
+## 许可证
+
+MIT。

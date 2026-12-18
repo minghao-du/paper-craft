@@ -1,18 +1,34 @@
 {
   "/paper-craft": {
-    "en": "07e1b0c1a67a8b6e",
-    "zh": "74d470758ed81de2"
+    "en": "6d1cda092f1c2e24",
+    "zh": "5b565ea448ababb0"
   },
-  "/paper-craft/skills": {
-    "en": "ee6c9c60d0bce19c",
-    "zh": "6f64664a97972dc3"
+  "/paper-craft/design-philosophy": {
+    "en": "b53091d190a4ae80",
+    "zh": "dca49e9170e2f90b"
   },
-  "/paper-craft/guides": {
-    "en": "a413a92309666a9d",
-    "zh": "fab884e79c34fa11"
+  "/paper-craft/capabilities": {
+    "en": "7a0bd2dbea231c24",
+    "zh": "78d485342a3c3a2c"
   },
-  "/paper-craft/status-and-license": {
-    "en": "80b05372e72be3aa",
-    "zh": "7f606be54dbce85d"
+  "/paper-craft/quick-start": {
+    "en": "afdf8d4076ab39f5",
+    "zh": "a4ef6feca2646d75"
+  },
+  "/paper-craft/quick-start/explore-a-question": {
+    "en": "e28a95490a8d7232",
+    "zh": "d291210f23422b61"
+  },
+  "/paper-craft/quick-start/work-from-a-github-issue": {
+    "en": "f8a5254448662750",
+    "zh": "53f2ada8874344df"
+  },
+  "/paper-craft/acknowledgements": {
+    "en": "3428749252402d24",
+    "zh": "bf947563fd4a226b"
+  },
+  "/paper-craft/license": {
+    "en": "9db496a6586aee8e",
+    "zh": "cbdcfb013b5d04bb"
   }
 }
