@@ -1,6 +1,6 @@
 ---
 name: pc-issue-work
-description: Implement GitHub issue requirements in an isolated worktree, follow TDD and code standards, and deliver verified changes
+description: Implement GitHub issues in an isolated worktree, including formal method evaluation and authorized adoption
 allowed-tools: Bash, Read, Edit, Write, Glob, Grep, Task
 ---
 
@@ -8,6 +8,8 @@ allowed-tools: Bash, Read, Edit, Write, Glob, Grep, Task
 
 Authoritative instructions for implementing GitHub issue requirements in the designated working directory.
 This skill can be invoked directly by a human or agent with an ordinary task prompt.
+
+For a request to adopt a method without a governing issue, use [pc-issue-next](../pc-issue-next/SKILL.md) to draft one. File only with explicit authorization. Resume implementation once the issue exists.
 
 ## Task Inputs
 
@@ -70,6 +72,8 @@ The issue's **Decisions** and **Constraints & preferences** bind the implementat
 - An **Assumption** proven false: return `blocked` when it affects acceptance; otherwise record it in the receipt (for the PR body) and proceed.
 
 Record a user's mid-implementation clarification in the receipt (for the PR body). Rewrite the issue body through `/pc-issue-file` update only when a user directly states a new scope or acceptance criterion in the current session, writing the final state without history; when the caller is another skill or agent, return `blocked` and leave the issue update to the caller.
+
+For an issue evaluating or comparing analysis methods, apply [method evaluation](references/method-evaluation.md). For an authorized change to the official method, apply [method adoption](references/method-adoption.md) from the decision check through activation and readback. Evaluation alone grants no deployment authority. Keep private probe files outside issue work.
 
 ### Step 2: Implementation via TDD red-green loop
 

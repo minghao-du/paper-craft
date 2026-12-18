@@ -28,7 +28,7 @@ Provide a skill entry point for every user-facing task. Users may also run CLI c
 
 ## Project paths
 
-`_ignore/` is user-private. Skip it during discovery, audits, execution, and cleanup. Access only a path the user explicitly names for the current task. For managed project layout, use the [project path contract](skills/pc-config/templates/project-paths.md).
+`_ignore/` is user-private. Skip it during discovery, audits, execution, and cleanup. Access only a path the user explicitly names for the current task or the narrow research skill exceptions in the [project path contract](skills/pc-config/templates/project-paths.md).
 
 ## Code layout
 

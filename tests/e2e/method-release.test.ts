@@ -5,7 +5,7 @@ import { createTestDir, REPO_ROOT, runPython } from "../support/index.js";
 
 const SCRIPT = path.join(
   REPO_ROOT,
-  "skills/pc-method-trial/scripts/activate_release.py",
+  "skills/pc-issue-work/scripts/activate_release.py",
 );
 
 function makeRelease(root: string, name: string): string {

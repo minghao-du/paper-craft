@@ -28,6 +28,7 @@ Skills guide agents as they weigh evidence and interpret results. Wherever the r
 | Set up or audit a research project | [pc-config](skills/pc-config/SKILL.md) |
 | Organize papers and curate domain knowledge | [pc-papers](skills/pc-papers/SKILL.md), [pc-knowledge](skills/pc-knowledge/SKILL.md) |
 | Find evidence or check a claim | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
+| Decide what is worth doing next or try an idea | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md), [pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | Challenge an idea and plan a study | [pc-research-ideas](skills/pc-research-ideas/SKILL.md), [pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | Publish an issue draft and coordinate delivery | [pc-issue-file](skills/pc-issue-file/SKILL.md), [pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
 | Plot results and record findings | [pc-plot](skills/pc-plot/SKILL.md), [pc-research-state](skills/pc-research-state/SKILL.md) |
@@ -49,7 +50,13 @@ Keep the checkout in place. The installer links the skills to it. Start a new Co
 
 ### Explore a question
 
-Select a few papers and give the agent a specific claim to examine.
+Choose the entry point that fits your question. You can assess the work before drafting a manuscript.
+
+> Use pc-research-opportunities to review our results and project papers. What is missing before submission? Say if we have enough and set aside any ideas for a separate paper.
+
+> Use pc-research-probe to see whether a few classes account for most of the accuracy gain.
+
+Each idea gets its own files and brief `NOTES.md` under `_ignore/research-probes/<idea>/`. Probing leaves the formal workflow idle. When you want an experiment design, you can start directly from a claim.
 
 > Use pc-research-ideas to examine my claim that adding an attention layer improves accuracy. Based on the selected papers, could the extra parameters explain the gain? Propose a controlled comparison.
 
