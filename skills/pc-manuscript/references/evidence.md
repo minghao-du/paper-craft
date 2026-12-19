@@ -1,0 +1,23 @@
+# From evidence to claims
+
+## Project results
+
+For each principal comparison, trace the statement back to the specific output and the analysis that produced it. In the author's review, give a compact source locator such as the run, file, row and column, or figure panel. Keep private paths and working notes out of the paper.
+
+- Match data version, exclusions, baseline, evaluation split, experimental unit and aggregation. Check code and execution settings for the actual method. A default parameter or a proposed analysis may differ from the run.
+- Recompute reported differences from existing values before rounding. Check denominators, units, signs, interval definitions and whether repeated measurements are independent. For example, a rise from 80% to 82% is 2 percentage points or 2.5% relative. Five seeds on a single split measure variation across seeds on that split.
+- Compare tables with plotted values and captions. Check exceptions, negative outcomes and sensitivity analyses that limit the conclusion. If sources disagree, isolate the differing conditions. Withhold the disputed statement until resolved. Ask for the exact missing result if it matters to the argument. Do not run new experiments or infer precise values from pixels.
+
+Reuse figures that match the verified results. For a missing plot, use [pc-plot](../../pc-plot/SKILL.md) on the completed data within the current section. Place publication assets under the manuscript's figure directory with portable relative paths. Check panel order and labels at print size. Preserve the source data.
+
+## Literature
+
+Use [pc-retrieval](../../pc-retrieval/SKILL.md) to find the closest comparable work, original methods and contrary evidence. Request `open` scope for unrestricted literature gaps, respecting narrower author or project limits. Send only public search terms or identifiers externally. Follow the [paper evidence rules](../../lib/paper-evidence.md) for primary verification and locators.
+
+Check the exact passage or table for each attributed claim, including the population, task and assumptions. Keep citation keys next to the clauses they support. Distinguish a cited observation from the paper's interpretation. If access or verification fails, omit or qualify the unsupported assertion and tell the author what remains unknown. Search coverage alone cannot establish priority.
+
+## Citations during drafting
+
+- Respect the template's bibliography engine. Match existing entries by identifier and version, check metadata against the original, and reuse the matching key.
+- For project-managed references, use [pc-papers](../../pc-papers/SKILL.md) to pin each new citation with `cite <id> --project <dir>` and use the returned key. This writes the project catalog. Resolve missing membership or conflicting keys with the author before changing the collection. Export project BibTeX separately and merge only needed entries, preserving manual fields.
+- For a standalone bibliography, add verified metadata under unique keys in the manuscript's `.bib`. Keep library imports separate from manuscript edits. Check that every new key resolves to the intended work.
