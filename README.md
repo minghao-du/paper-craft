@@ -32,6 +32,7 @@ Skills guide agents as they weigh evidence and interpret results. Wherever the r
 | Challenge an idea and plan a study | [pc-research-ideas](skills/pc-research-ideas/SKILL.md), [pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | Publish an issue draft and coordinate delivery | [pc-issue-file](skills/pc-issue-file/SKILL.md), [pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
 | Plot results and record findings | [pc-plot](skills/pc-plot/SKILL.md), [pc-research-state](skills/pc-research-state/SKILL.md) |
+| Write a LaTeX paper from completed research | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
 
 ## Quick start
 
@@ -67,6 +68,12 @@ For a configured project, give [pc-orchestrator](skills/pc-orchestrator/SKILL.md
 > Use pc-orchestrator to deliver issue #42. Compare models with and without attention at the same parameter count. Use identical data splits and report the accuracy difference across five random seeds.
 
 The default workflow can open and merge pull requests. Use Codex or Antigravity (`agy`) with GitHub access and enough subagent capacity for workers to launch independent reviewers.
+
+### Write the paper
+
+> Use pc-manuscript to write a paper from the final five-seed comparison. Check the results against the tables and look up the closest prior work. Show me the argument and figure plan first.
+
+After you approve the plan, review one section at a time, starting with Results and finishing with the title and abstract. The skill uses your LaTeX template or starts an English article in `manuscript/main.tex`. It checks the assembled paper and builds the PDF with a local TeX installation.
 
 For contributors, see [Bilingual documentation maintenance](docs/i18n/documentation.md#navigation).
 

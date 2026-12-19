@@ -32,6 +32,7 @@
 | 推敲研究想法，制定研究计划 | [pc-research-ideas](skills/pc-research-ideas/SKILL.md)、[pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | 发布 Issue 草稿，协调任务执行 | [pc-issue-file](skills/pc-issue-file/SKILL.md)、[pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
 | 绘制图表，记录研究发现 | [pc-plot](skills/pc-plot/SKILL.md)、[pc-research-state](skills/pc-research-state/SKILL.md) |
+| 根据已完成的研究撰写 LaTeX 论文 | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
 
 ## 快速开始
 
@@ -67,6 +68,12 @@ bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
 > 用 pc-orchestrator 完成 Issue #42。在参数量相同的条件下，比较带注意力层和不带注意力层的两个模型。使用相同的数据划分，报告五个随机种子下的准确率差异。
 
 默认工作流可以创建并合并 PR。请在 Codex 或 Antigravity（`agy`）中配置好 GitHub 访问权限，并确保执行任务的智能体有权限和足够的子智能体名额来启动独立审查。
+
+### 撰写论文
+
+> 用 pc-manuscript 根据五个随机种子的最终对比结果写一篇论文。对照表格核实结果，查找最相关的前人工作。先给我看论文主线和图表安排。
+
+确认方案后，从结果部分开始逐节审阅，最后确定标题和摘要。这个 Skill 会沿用你的 LaTeX 模板。没有模板时，默认在 `manuscript/main.tex` 中撰写英文论文。全文完成后，它会核查整篇论文，并用本地 TeX 环境编译 PDF。
 
 参与文档维护请参阅[双语文档维护指南](docs/i18n/documentation.zh.md#navigation)。
 
