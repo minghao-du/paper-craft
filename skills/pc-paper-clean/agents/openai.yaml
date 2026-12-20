@@ -1,0 +1,4 @@
+interface:
+  display_name: "Clean Paper Markdown"
+  short_description: "Clean paper Markdown and recover figures from source PDFs"
+  default_prompt: "Clean a paper Markdown file in place after creating a sibling backup, and extract/link figures when a source PDF is available."
