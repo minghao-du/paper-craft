@@ -18,7 +18,7 @@ Under the [project path contract](../pc-config/templates/project-paths.md), read
 ## Task Inputs
 
 Before starting the dialogue, ensure the following inputs are available:
-1. **Paper corpus:** Selected papers, reading lists, or repository documents.
+1. **Paper corpus:** Use the default local search or the materials the user specifies.
 2. **Research topic or proposed idea:** The hypothesis, question, or method under evaluation.
 3. **Project research state:** The project's existing shared research entry, when available (`research-state/`).
 
@@ -29,11 +29,9 @@ Before starting the dialogue, ensure the following inputs are available:
 Read [the research-state convention](../pc-research-state/references/convention.md), resolve the project’s designated entry from agent/startup guidance, and read it plus relevant detailed records.
 If the entry is missing, identify the gap and continue from the selected sources.
 
-Route paper corpus discovery, screening, passage retrieval, and reusable domain-knowledge checks (methods, assumptions, failure modes) through [/pc-retrieval](../pc-retrieval/SKILL.md) within the established evidence boundary:
-- Use `explicit-targets` scope when the user selects specific files, papers, sections, DOIs, or domains; read user-selected non-catalog repository files directly only within that explicit boundary.
-- Otherwise, use `project-bound` scope on the specified project directory (or the current project when unambiguous), restricting strictly to the target project's bound `.paper-craft/refs.jsonl` papers and `.paper-craft/knowledge.json` domains while keeping unbound domains, unbound global papers, and external sources closed unless the user explicitly approves widening the scope.
+Route discovery, screening, passage retrieval and domain-knowledge checks through [/pc-retrieval](../pc-retrieval/SKILL.md#scope-contract). Pass the project directory and any user restrictions. Default to `local-global`. Read user-selected non-catalog repository files directly within the selection.
 
-State which corpus files/papers and bound domains this discussion uses; ask for a choice when the project or selection is ambiguous. For a large corpus, issue initial corpus screening and topic-bearing passage retrieval as one unified `/pc-retrieval` request so bulk screening stays out of the dialogue context. Distinguish **screened** material from material **examined in detail**, report unreadable or missing sources and their effect on coverage, and carry those verified findings and exact locators forward so later steps do not re-screen the corpus.
+State which papers, files and domains inform the discussion. Clarify ambiguous project or material selections. For a large corpus, issue initial corpus screening and topic-bearing passage retrieval as one unified `/pc-retrieval` request so bulk screening stays out of the dialogue context. Distinguish **screened** material from material **examined in detail**, report unreadable or missing sources and their effect on coverage, and carry those verified findings and exact locators forward so later steps do not re-screen the corpus.
 
 **Ready when:** the corpus is explicit, reading gaps are visible, and there is enough source evidence to begin the user's research question. If no papers are readable, resolve access before making paper-grounded claims.
 
@@ -61,7 +59,7 @@ Maintain unresolved questions alongside already-verified evidence (findings, qua
 4. Revise the answer and carry newly exposed dependencies into the next round.
 
 Cite paper-grounded claims with the file and page, section, figure, or table.
-Distinguish demonstrated findings, authors' interpretations, and new hypotheses from this discussion. A gap in the selected corpus establishes only a local gap; global novelty remains unverified. Keep incidental `out_of_scope_lead`s noted without interrupting the round; propose widening the corpus—naming the specific lead and the minimal scope expansion needed (such as named local papers, `local-global`, or `open`)—only when it could change a scientific judgment, resolve conflicting evidence, or supply a missing methodological or parameter basis, and obtain the user's explicit agreement before widening.
+Distinguish demonstrated findings, authors' interpretations, and new hypotheses. A gap in the examined sources leaves global novelty unverified. Record incidental `out_of_scope_lead`s without interrupting the round. Propose widening only if it could change a judgment, resolve a conflict or supply a missing method or parameter basis. Name the lead and the smallest necessary expansion, and obtain explicit user agreement before proceeding.
 
 Design the smallest experiment that answers the empirical question by following the field's standard workflow for the task. Take it from the closest paper in the corpus; if none applies, use the mainstream tool's official standard workflow. Cite the source for the workflow. When several standard workflows exist, use the most common and simplest one in full without combining parts of different workflows; ask the user only when the choice would change the conclusion. Specify the data, baseline, measurement, and resources. For a hypothesis test, identify outcomes that would support or undermine the hypothesis; for a characterization study, state the conditions to vary. Include only the controls and quality checks the standard workflow itself contains. Do not add sensitivity analyses, robustness checks, extra controls, extra preprocessing, or other defensive steps beyond it: such steps are rarely used, their soundness is unestablished, and they invite reviewer objections that the common workflow avoids. An experiment plan addresses how to find out; the scientific answer remains open until evidence exists.
 

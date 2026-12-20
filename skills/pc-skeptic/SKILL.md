@@ -9,7 +9,7 @@ Assess whether the supplied evidence supports each computational claim for its i
 
 ## Core Audit Checklist
 
-State each claim precisely. Record the expected result and its basis in a mathematical bound, comparable benchmark, or prior run. Identify any uncertainty about whether the expectation applies. Use [/pc-retrieval](../pc-retrieval/SKILL.md) in project-bound scope to check documented domain failure modes, calibration pitfalls, and simulator biases when relevant.
+State each claim precisely. Record the expected result and its basis in a mathematical bound, comparable benchmark, or prior run. Identify any uncertainty about whether the expectation applies. When relevant, check documented failure modes, calibration pitfalls and simulator biases through [/pc-retrieval](../pc-retrieval/SKILL.md#scope-contract). Pass the project directory and any source restrictions. Default to `local-global` and keep the audit local.
 
 Work through the checks in order. Close a claim early when evidence establishes that the evaluation cannot support it, as when test-label leakage invalidates an estimate of generalization to unseen samples. For a suspected numerical bias, use a corrected comparison or justified bound to assess its impact. If a correction changes the magnitude but leaves a difference, record both and continue auditing any claim about the remaining difference.
 
