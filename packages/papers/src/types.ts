@@ -45,6 +45,18 @@ export interface SourceRef {
 export interface DocumentInput {
   kind: 'pdf' | 'markdown' | 'attachment'
   path: string
+  /** External documents are referenced in place and never copied into the library. */
+  external?: ExternalDocumentRef
+}
+
+export interface ExternalDocumentRef {
+  provider: 'zotero'
+  profile: string
+  library: string
+  itemKey: string
+  attachmentKey: string
+  location: 'storage' | 'base'
+  relativePath: string
 }
 
 export interface PaperInput {
@@ -69,6 +81,8 @@ export interface Reference extends PaperMetadata {
   md_path: string | null
   pdf_path: string | null
   attachments: string[]
+  external_pdf: ExternalDocumentRef | null
+  external_pdfs: ExternalDocumentRef[]
 }
 
 export interface PaperContext {

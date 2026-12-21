@@ -319,7 +319,7 @@ function readJsonlRaw(filePath: string): Array<Record<string, unknown>> {
 }
 
 // 1. Real node:sqlite Zotero 7 + WAL adapter & field extraction
-test('optional Zotero importer reads a WAL snapshot and copies both linked and stored PDFs', async () => {
+test('optional Zotero importer reads a WAL snapshot and references PDFs in place', async () => {
   const f = createFixture()
   let openDb: DatabaseSync | undefined
   try {
@@ -452,12 +452,16 @@ test('optional Zotero importer reads a WAL snapshot and copies both linked and s
     assert.equal(article.arxiv_id, '2301.01234')
     assert.deepEqual(article.published, { year: 2023, month: 1 })
     assert.equal(article.md_path, null)
-    assert.equal(readFileSync(article.pdfPath, 'utf8'), 'linked')
+    assert.equal(article.external_pdf.provider, 'zotero')
+    assert.equal(article.external_pdf.attachmentKey, 'ATT_PDF1')
+    assert.equal(existsSync(join(f.libraryDir, 'files', article.id, 'paper.pdf')), false)
     const book = cli(f.libraryDir, 'list').papers.find((p: { citationKey: string }) => p.citationKey === 'doe2018book')
     assert.equal(book.item_type, 'book')
     assert.equal(book.isbn, '978-0-306-40615-7')
     assert.deepEqual(book.published, { year: 2018 })
-    assert.equal(readFileSync(book.pdfPath, 'utf8'), 'stored')
+    assert.equal(book.external_pdf.provider, 'zotero')
+    assert.equal(book.external_pdf.attachmentKey, 'ATT_STOR1')
+    assert.equal(existsSync(join(f.libraryDir, 'files', book.id, 'paper.pdf')), false)
   } finally {
     openDb?.close()
     f.close()

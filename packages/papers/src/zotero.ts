@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, realpathSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { cleanDoi, containsPath } from './fs-utils.js'
 import type { PaperInput, PublicationDate, ReferenceAuthor } from './types.js'
@@ -277,6 +277,11 @@ function resolvePdf(raw: string, key: string, storageDir: string, baseDir?: stri
   return existsSync(path) && containsPath(realpathSync(root), realpathSync(path)) ? path : undefined
 }
 
+function relativePathFromBase(baseDir: string, path: string): string | undefined {
+  const value = relative(baseDir, path).replace(/\\/g, '/')
+  return value && !value.split('/').some((part) => !part || part === '.' || part === '..') ? value : undefined
+}
+
 export function zoteroInputs(dir: string): PaperInput[] {
   const zoteroDir = resolve(expandTilde(dir))
   const dbPath = join(zoteroDir, 'zotero.sqlite')
@@ -375,7 +380,7 @@ export function zoteroInputs(dir: string): PaperInput[] {
       })
     }
 
-    const attachmentsByItemId = new Map<number, string[]>()
+    const attachmentsByItemId = new Map<number, Array<{ path: string; key: string; location: 'storage' | 'base'; relativePath: string }>>()
     const attDeletedFilter = hasDeletedItems ? 'AND att.itemID NOT IN (SELECT itemID FROM deletedItems)' : ''
     const attRows = db
       .prepare(
@@ -400,7 +405,11 @@ export function zoteroInputs(dir: string): PaperInput[] {
         attachmentsByItemId.set(parentId, list)
       }
       const pdf = resolvePdf(rawPath, attKey, join(zoteroDir, 'storage'), pdfBaseDir)
-      if (pdf) list.push(pdf)
+      if (pdf) {
+        const storage = rawPath.startsWith('storage:')
+        const relativePath = storage ? rawPath.slice('storage:'.length).replace(/\\/g, '/') : pdfBaseDir ? relativePathFromBase(pdfBaseDir, pdf) : undefined
+        if (relativePath) list.push({ path: pdf, key: attKey, location: storage ? 'storage' : 'base', relativePath })
+      }
     }
 
     const bbt = loadBbtCitekeys(zoteroDir, snapDir)
@@ -458,12 +467,54 @@ export function zoteroInputs(dir: string): PaperInput[] {
           arxiv_id: extractArxivId(extraMeta.arxivId, doi, url) ?? null,
           url: url ?? null,
         },
-        documents: paths.map((path, i) => ({ kind: i ? 'attachment' : 'pdf', path })),
+        documents: paths.map((entry) => ({
+          kind: 'pdf' as const,
+          path: entry.path,
+          external: {
+            provider: 'zotero' as const,
+            profile: 'default',
+            library: library + ':' + String(row.libraryID ?? 1),
+            itemKey,
+            attachmentKey: entry.key,
+            location: entry.location,
+            relativePath: entry.relativePath,
+          },
+        })),
       })
     }
     return items
   } finally {
     db?.close()
     rmSync(snapDir, { recursive: true, force: true })
+  }
+}
+
+export function resolveExternalPdf(ref: {
+  provider: 'zotero'
+  profile: string
+  location: 'storage' | 'base'
+  relativePath: string
+}): string | undefined {
+  if (ref.provider !== 'zotero') return undefined
+  let dir: string | undefined
+  if (ref.profile === 'default') dir = process.env.PC_PAPERS_ZOTERO_DIR
+  if (!dir && process.env.PC_PAPERS_ZOTERO_PROFILES) {
+    try {
+      const profiles = JSON.parse(process.env.PC_PAPERS_ZOTERO_PROFILES) as Record<string, unknown>
+      const configured = profiles[ref.profile]
+      if (typeof configured === 'string') dir = configured
+    } catch {
+      return undefined
+    }
+  }
+  if (!dir) return undefined
+  const root = resolve(expandTilde(dir))
+  const base = ref.location === 'storage' ? join(root, 'storage') : parseBaseAttachmentPathFromPrefs(join(root, 'prefs.js'))
+  if (!base) return undefined
+  const path = join(base, ref.relativePath)
+  try {
+    return existsSync(path) && containsPath(realpathSync(base), realpathSync(path)) ? path : undefined
+  } catch {
+    return undefined
   }
 }

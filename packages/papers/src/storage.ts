@@ -95,11 +95,14 @@ function validateCatalog(root: string, refs: Reference[]): void {
     seen.add(key)
   }
   for (const ref of refs) {
-    const { id, aliases, sources, attachments, md_path, pdf_path, ...metadata } = ref
+    const { id, aliases, sources, attachments, md_path, pdf_path, external_pdf, external_pdfs, ...metadata } = ref
     if (
       !Array.isArray(aliases) ||
       !Array.isArray(sources) ||
       !Array.isArray(attachments) ||
+      (external_pdf !== undefined && external_pdf !== null &&
+        (typeof external_pdf !== 'object' || external_pdf.provider !== 'zotero')) ||
+      (external_pdfs !== undefined && !Array.isArray(external_pdfs)) ||
       !Object.keys(emptyMetadata).every((key) => Object.hasOwn(metadata, key))
     ) {
       throw new Error('Invalid paper record in refs.jsonl')
