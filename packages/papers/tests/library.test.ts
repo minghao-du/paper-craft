@@ -98,6 +98,57 @@ test('import fills gaps, preserves conflicting values, reports similar titles an
   assert.equal(library.get(result.id!).citationKey, null)
 })
 
+test('external Zotero PDFs stay linked, deduplicate by locator, and survive merges without copying', () => {
+  const { library, libraryDir, catalog } = fixture()
+  const first = {
+    kind: 'pdf' as const,
+    path: '/unresolved/zotero.pdf',
+    external: {
+      provider: 'zotero' as const,
+      profile: 'default',
+      library: 'library-1',
+      itemKey: 'ITEM1',
+      attachmentKey: 'ATT1',
+      location: 'storage' as const,
+      relativePath: 'ATT1/paper.pdf',
+    },
+  }
+  const id = library.import([{ metadata: { title: 'External paper' }, documents: [first] }])[0].id!
+  const duplicate = library.import([{ documents: [first] }])[0]
+  assert.equal(duplicate.status, 'unchanged')
+  const ref = library.get(id)
+  assert.equal(ref.external_pdf?.attachmentKey, 'ATT1')
+  assert.deepEqual(ref.external_pdfs.map((item) => item.attachmentKey), ['ATT1'])
+  assert.equal(ref.pdf_path, null)
+  assert.equal(existsSync(join(libraryDir, 'files', id)), false)
+  const second = {
+    ...first,
+    external: { ...first.external, attachmentKey: 'ATT2', relativePath: 'ATT2/other.pdf' },
+  }
+  const alternateId = library.import([{ metadata: { title: 'Alternate' }, documents: [second] }])[0].id!
+  library.merge([id, alternateId])
+  assert.deepEqual(library.get(id).external_pdfs.map((item) => item.attachmentKey), ['ATT1', 'ATT2'])
+  const third = {
+    ...first,
+    external: { ...first.external, attachmentKey: 'ATT3', relativePath: 'ATT3/other.pdf' },
+  }
+  const overlapping = library.import([{ metadata: { title: 'Overlapping' }, documents: [third, second] }])[0].id!
+  library.merge([id, overlapping])
+  assert.deepEqual(library.get(id).external_pdfs.map((item) => item.attachmentKey), ['ATT1', 'ATT2', 'ATT3'])
+  const legacyId = library.import([{ metadata: { title: 'Legacy' } }])[0].id!
+  const legacyRecords = readFileSync(catalog, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+  delete legacyRecords.find((record) => record.id === legacyId)!.external_pdfs
+  writeFileSync(catalog, legacyRecords.map((record) => JSON.stringify(record)).join('\n') + '\n')
+  const reopened = new PaperLibrary({ libraryDir })
+  reopened.merge([id, legacyId])
+  const invalid = library.import([{ documents: [{ ...first, kind: 'markdown' as const }] }])[0]
+  assert.equal(invalid.status, 'failed')
+  assert.match(invalid.error!, /Only external PDF documents are supported/)
+})
+
 test('merge preserves chains of historical IDs and notes and does not drop alternate documents', () => {
   const { root, library, libraryDir } = fixture()
   const inputs = ['a', 'b', 'c'].map((title) => {

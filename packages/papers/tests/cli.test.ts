@@ -432,6 +432,14 @@ test('optional Zotero importer reads a WAL snapshot and references PDFs in place
       assert.equal(String(rec.pdf_path).startsWith('/'), false)
     }
 
+    const previousZoteroDir = process.env.PC_PAPERS_ZOTERO_DIR
+    process.env.PC_PAPERS_ZOTERO_DIR = f.zoteroDir
+    const linkedArticle = cli(f.libraryDir, 'get', 'https://doi.org/10.1038/s41559-023-0001')
+    assert.equal(linkedArticle.pdfPath, join(f.pdfBaseDir, 'biology', 'smith2023.pdf'))
+    assert.equal(cli(f.libraryDir, 'get', linkedArticle.pdfPath).id, linkedArticle.id)
+    if (previousZoteroDir === undefined) delete process.env.PC_PAPERS_ZOTERO_DIR
+    else process.env.PC_PAPERS_ZOTERO_DIR = previousZoteroDir
+
     openDb.close()
     openDb = undefined
     rmSync(f.zoteroDir, { recursive: true })
