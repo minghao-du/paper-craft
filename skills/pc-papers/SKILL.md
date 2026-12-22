@@ -43,11 +43,19 @@ update <id> --metadata '{"title":"Corrected title"}'
 merge <keep-id> <other-id>
 ```
 
-1. Import authorized inputs. Use Zotero only when explicitly selected. Treat it as a read-only source. Imported records and copied documents remain available independently. Identifier-only input need not include full text. Never guess missing metadata.
+1. Import authorized inputs. Direct file imports create managed copies. Use Zotero only when explicitly selected and treat it as read-only. Identifier-only input need not include full text. Never guess missing metadata.
 2. Inspect each result, including individual failures on a successful batch response. Use the returned stable ID for subsequent operations. Review possible duplicates using identifiers, versions and original documents. Merge only confirmed duplicates, preserving distinct preprint and publication versions.
 3. To attach another representation or fill missing fields on a known paper, use `enrich` with that ID. When external lookup is in scope, obtain verified metadata through [pc-asta](../pc-asta/SKILL.md). Use `update` only for intentional corrections or explicit clearing with `null`. Verify changes with `get`.
 4. For a paper with several files, import one primary document and attach additional representations using `enrich <id>`. For example, add the parsed Markdown of a PDF this way. Preserve relative images alongside the input Markdown.
 5. Use `list` with pagination, `get` for metadata and document locations, and `search` with an explicit scope (`--all`, `--project` or `--paper`). For passages use `search <query> --unit section`, then `outline <id>` and `read <id> --section <sectionId> --document-version <documentVersion>`. Preserve any project restriction on all commands, including searches narrowed with `--paper`. See [pc-retrieval](../pc-retrieval/SKILL.md) for evidence checks and stale locator recovery.
+
+### Zotero PDFs
+
+`import --zotero <dir>` reads the directory containing `zotero.sqlite`. PDFs stay in place. Verify the saved references (`external_pdfs`) with `get <id>`. A managed PDF takes precedence over the primary external reference (`external_pdf`) in `pdfPath`.
+
+For later reads, set `PC_PAPERS_ZOTERO_DIR` to the same data directory. It takes precedence for `default` over the JSON name-to-directory map in `PC_PAPERS_ZOTERO_PROFILES`. Stored PDFs use `storage/`. Relative linked PDFs use `extensions.zotero.baseAttachmentPath` from `<dir>/prefs.js`, with a fallback on macOS to a matching Zotero profile.
+
+If a saved reference is unavailable, restore the directory mapping, preferences or file access and retry `get`. If an expected reference was missing at import, fix access and repeat the authorized import from the same directory.
 
 ## Summarize a paper
 
