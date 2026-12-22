@@ -31,6 +31,7 @@ Skills guide agents as they weigh evidence and interpret results. Wherever the r
 | Decide what is worth doing next or try an idea | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md), [pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | Challenge an idea and plan a study | [pc-research-ideas](skills/pc-research-ideas/SKILL.md), [pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | Publish an issue draft and coordinate delivery | [pc-issue-file](skills/pc-issue-file/SKILL.md), [pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
+| Find previous project results and explore them interactively | [pc-artifacts](skills/pc-artifacts/SKILL.md), [pc-marimo](skills/pc-marimo/SKILL.md) |
 | Plot results and record findings | [pc-plot](skills/pc-plot/SKILL.md), [pc-research-state](skills/pc-research-state/SKILL.md) |
 | Write a LaTeX paper from completed research | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
 

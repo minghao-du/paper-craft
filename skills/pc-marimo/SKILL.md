@@ -1,36 +1,30 @@
 ---
 name: pc-marimo
-description: Create, revise or run marimo .py notebooks, explore research results with interactive Python plots, export reproducible figures from a notebook, or connect a local browser to a remote marimo session.
+description: Explore saved results interactively across groups, batches or thresholds, diagnose anomalies, create or revise marimo .py notebooks, reproduce analyses headlessly, export figures or HTML, or open a local or remote marimo session.
 ---
 
-# Interactive research figures
+# Explore research results with marimo
 
-## Choose the deliverable and runtime
+## Choose the question and inputs
 
-Reuse the project's notebook and plotting functions. For quantitative figures apply [pc-plot](../pc-plot/SKILL.md) for scientific interpretation, rendering and review. A static export from an existing notebook needs no server. A request to write a notebook alone needs no live session. For interactive viewing use `marimo run`. Reserve `marimo edit` for trusted notebooks when the user wants to edit code.
+Use a direct lookup or short script for a single value and [pc-plot](../pc-plot/SKILL.md) for ordinary static figures. Prefer a notebook for repeated comparisons, interactive diagnostics or reusable analyses. Reuse one notebook per coherent question across batches.
 
-Check project guidance and [project paths](../pc-config/templates/project-paths.md). Keep the formal pipeline independently runnable. Use the project environment and its existing launcher for every Python and marimo command. Resolve any managed compute policy before checks or execution. For remote data or execution read [remote sessions](references/remote.md) first. Keep computation near the approved inputs.
+Accept a supplied file directly. To find previous project results, use [pc-artifacts](../pc-artifacts/SKILL.md) where available. Read local metadata, reports and source first. For reproduction, identify the exact input batch, source revision, environment and saved parameters. Report inaccessible evidence or mismatches before claiming reproduction. Keep large results at their durable location.
 
-## Build a reactive notebook
+Follow project guidance and [project paths](../pc-config/templates/project-paths.md). Resolve managed compute policy before any checks. Use the approved launcher in the project's [optional exploration environment](../pc-config/references/quality-toolchains.md#optional-notebook-environment) or a compatible prepared environment for standalone work. For remote data or execution read [remote sessions](references/remote.md) before acting.
 
-Start from [figure.py](examples/figure.py) for the file structure, control, plot and explicit export. Replace its demonstration data and parameters. Preserve the project's marimo version and metadata. Keep the `app.run()` main guard.
+## Build the analysis
 
-- Load saved tables independently of controls. Keep expensive analysis upstream. Validate columns, units and input identity before drawing.
-- Give each shared name one defining cell. Return downstream names as a tuple, list them as consuming cell arguments and prefix cell-local names with `_`. Keep dependencies acyclic.
-- Create a widget in one cell and read its `.value` in another. Show units, current selection and sample size. Handle empty selections explicitly. Display the figure as the final expression before the generated return.
-- Share one figure builder between preview and export. Keep reactive updates free of writes. Record chosen settings in saved defaults or explicit configuration before final export. A new Python process uses those settings, independent of the live browser.
+Start from [exploration.py](examples/exploration.py) for batch selection, filtering and numerical summaries or [figure.py](examples/figure.py) for explicit figure export. Keep retained source under version control (typically `notebooks/`). Keep datasets, embedded binary payloads, exports and `__marimo__/` outside Git. Preserve the project's marimo metadata and `app.run()` guard.
 
-## Verify the requested result
+- Bind inputs and output destinations through project configuration or explicit parameters. Check input identity, schema, units and sample coverage. Display selections, counts and empty results. Keep the numerical summary accessible without a browser.
+- Keep inexpensive exploration in cells. Extract reusable, complex or consequential methods into independently testable modules. Run heavy or repeated preparation upstream, including small summaries or partitioned tables for interactive queries. Formal pipelines must run independently of marimo.
+- Budget for repeated execution, memory, I/O and library threads even on one CPU. Read only needed partitions and columns. Load data independently of controls. Separate filtering from presentation. Gate slow queries behind explicit submission and key caches by input version and analysis settings.
+- Give each shared name one defining cell. Return shared names as a tuple, pass them as consuming cell arguments and prefix cell-local names with `_`. Keep dependencies acyclic. Read widget values in downstream cells. Display the result as the last expression before the generated return.
+- Keep reactive updates free of writes. Share calculations across interactive, headless and export paths. For quantitative figures use one figure builder and apply pc-plot's scientific and rendering criteria.
 
-Check the notebook and execute it with approved inputs. For the example, run the relevant commands inside a prepared environment. Set `output` to a fresh directory, `port` to a free local port and `token_file` to a private file containing a random token.
+## Verify and hand off
 
-```sh
-marimo check --strict figure.py
-MPLBACKEND=Agg FIGURE_DIR="$output" python figure.py
-marimo -q run --headless --no-sandbox --host 127.0.0.1 --port "$port" \
-  --token --token-password-file "$token_file" figure.py
-```
+Apply [verification](references/verification.md) for the changed behavior. Open a server only for live interaction. Return the source, input identity, settings, reproduction command, inspected outputs and any unchecked behavior. For live sessions include the local URL, private authentication procedure, ownership, expiry and exact stop procedure. Close validation-only sessions.
 
-Inspect the rendered files and compare values with the source per pc-plot. For interaction, open the app, change a meaningful control, verify the plotted result against the selected data and restore the default. Report any untested interaction. For an HTML snapshot use `marimo export html figure.py -o "$output/figure.html"` only when requested and safe to include its data. Keep generated HTML outside Git.
-
-Return the source and input locations, saved settings, reproduction command and requested artifacts. For a running app include its local URL, private authentication instructions, verified state and exact stop procedure. Keep a requested live session available. Close validation-only sessions.
+For retained project analyses, follow pc-artifacts to prepare provenance before delivery and register only verified outputs. For research updates provide the caller with evidence, selection rationale, limitations and validation status for [pc-research-state](../pc-research-state/SKILL.md). Label post-hoc findings exploratory and identify needed robustness checks, multiple-comparison adjustments or independent confirmation.

@@ -1,0 +1,32 @@
+# Verify the requested behavior
+
+Use the approved exploration launcher for all commands. Run trusted notebooks only. Use fresh output paths. A missing runtime or input leaves the affected check pending.
+
+- On creation or edit run `marimo check --strict "$notebook"`. For analysis changes, execute headlessly and compare counts and key values with independently selected source records. For consequential results repeat on the target data.
+- For a control change or live request, open the authenticated app, change a meaningful control, check the updated result against the selected data and restore the default. For local viewing use a free port and a private file containing a random token. Reserve `marimo edit` for explicit code editing.
+
+  ```sh
+  marimo -q run --headless --no-sandbox --host 127.0.0.1 --port "$port" \
+    --token --token-password-file "$token_file" "$notebook"
+  ```
+
+- For a milestone or substantial analysis backing a research report, default to a static HTML snapshot when data disclosure, size and project policy permit. For temporary work or a single figure, export HTML only on request. Review embedded data and code before sharing.
+- Persist the selected settings first. HTML export executes the notebook afresh. Re-run headlessly with those settings, export with the same inputs, check exit status and inspect the actual HTML for errors, selections and matching values. Record the settings alongside the input and source versions and environment. A static snapshot cannot rerun Python.
+
+## Exercise the examples
+
+Work in a disposable directory with copies of the example sources. The exploration example uses marimo alone. Its input is a small UTF-8 CSV with one unitless score per observation.
+
+```sh
+set -e
+printf 'batch,score\nA,1\nA,2\nA,6\nB,10\n' > scores.csv
+export SCORES_CSV="$PWD/scores.csv" BATCH=A MIN_SCORE=2
+marimo check --strict exploration.py
+python exploration.py
+MIN_SCORE=7 python exploration.py
+marimo export html exploration.py -o report.html
+```
+
+Expect 2 of 3 observations with mean 4, then 0 of 3 with a null mean. The snapshot should show the first selection. Switching to B at threshold 2 should give 1 of 1 with mean 10.
+
+For the Matplotlib example run `marimo check --strict figure.py` and `MPLBACKEND=Agg FIGURE_DIR="$output" python figure.py`. Verify the line ends at (2, 4) with the default slope and inspect the PNG, SVG and PDF per [pc-plot](../../pc-plot/SKILL.md).
