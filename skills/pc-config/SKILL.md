@@ -1,6 +1,6 @@
 ---
 name: pc-config
-description: Initialize, audit, or update a managed project's configuration, Python/R quality gates, Git hygiene, compute policy and AGENTS.md contracts.
+description: Initialize, audit, or update a managed project's configuration, Pixi notebook launchers, Python/R quality gates, Git hygiene, compute policy and AGENTS.md contracts.
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Unified configuration, Git hygiene, compute policy, and `AGENTS.md` contract manager for paper-craft-managed research projects.
 
-Resolve `<skill-dir>` to the real absolute directory containing this `SKILL.md` (follow installation symlinks) and `<paper-craft-root>` to its checkout root two levels above. Run every helper script with:
+Resolve `<skill-dir>` to the real absolute directory containing this `SKILL.md` (follow installation symlinks) and `<paper-craft-root>` to its checkout root two levels above. Run TypeScript helpers with:
 
 ```bash
 node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/<helper-path>" ...
@@ -36,7 +36,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
    - Require non-trailing-slash `.gitignore` entries and zero Git-tracked files for: `/.paper-craft/workspace-config.json` (migrate out of `.git/info/exclude`), every `shared_paths` and `output_paths` entry (including `/research-state` when maintained in-repo — written without a trailing `/` so directory symlinks match Git ignore rules), and `cleanable_ignored` roots.
    - Require `/_ignore/` for the user-private directory and leave it outside the audit and cleanup scope. For workflow scratch runs, require `/scratch/*` with `!/scratch/AGENTS.md` and keep that guide tracked. Use `git ls-files -- scratch/` to verify only `scratch/AGENTS.md` is tracked when scratch is enabled, and `git check-ignore` on a representative run path to verify the effective rule. Flag cleanup rules covering scratch runs or private paths. Require `/.paper-craft/issues/` and `/.paper-craft/pipeline-refactor/` for their local records.
    - Check that preserved non-Git outputs will remain ignored in the primary checkout after delivery. For mixed roots, scope ignore rules to generated files so project sources keep their tracking policy.
-   - Track `.paper-craft/refs.jsonl`, `.paper-craft/knowledge.json`, and `.paper-craft/compute.md` in Git by default. If the project explicitly git-ignores `.paper-craft/compute.md`, require `.paper-craft/compute.md` in `shared_paths` so linked worktrees retain access.
+   - Track the optional `.paper-craft/notebooks.json`, `.paper-craft/refs.jsonl`, `.paper-craft/knowledge.json`, and `.paper-craft/compute.md` in Git by default. If the project explicitly git-ignores `.paper-craft/compute.md`, require `.paper-craft/compute.md` in `shared_paths` so linked worktrees retain access.
 
 3. **Two-tier canonical allowlist**
    - **`.paper-craft/`**: Use the audit entry’s `allowed` field for canonical configuration files and local runtime directories. Flag other entries as `unowned` for deletion (`git rm` when tracked).
@@ -59,6 +59,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 8. **`AGENTS.md` contracts, nested guidance, & quality gates**
    - Audit the project's Pre-Merge Checklist against [project quality](../lib/project-quality.md). Default new research projects to Pixi. Preserve existing toolchains unless migration is requested. For new projects and projects using or adopting Pixi, Python or R, follow [quality toolchains](references/quality-toolchains.md) through audit, setup and verification. Check actual source coverage, runner configuration, dependencies, locks and execution routes. Report tool readiness separately from project results, including when no tests exist.
+   - For projects adopting marimo with Pixi, or with a notebook catalog or launch tasks, include [notebook setup](references/notebooks.md) in audit, preview, apply and verification. Preserve existing projects without this opt-in.
    - For Snakemake, verify an authorized [source layout gate](../lib/project-quality.md#snakemake-source-layout) for working and committed sources. During approved setup expose a stable runner following [project environments](../pc-pipeline-snakemake/references/architecture.md#project-environments), such as `pixi run --as-is --manifest-path "$MANIFEST" check-layout` using the installed analyzer, with baseline and candidate supplied as Git revisions and JSON on stdout. Verify both passing and failing examples. Include the exact runner and scope in `compute.local_checks` only with local authorization (`loads_workflow: false`). Flag missing routes instead of assuming a static exception.
    - **Root `AGENTS.md` (and `CLAUDE.md` if maintained)**:
      - Audit the [project path contract](templates/project-paths.md) including its skill-specific probe permissions. Check the guidance without inspecting private files. Preserve project-designated paths for user deliverables.

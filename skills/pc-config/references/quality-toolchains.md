@@ -62,6 +62,8 @@ default = { features = ["analysis"], solve-group = "science" }
 explore = { features = ["analysis", "notebook"], no-default-feature = true, solve-group = "science" }
 ```
 
+For interactive project sessions merge the [workstation launcher](notebooks.md) alongside `explore`. Keep the two entry tasks out of the analysis environment to support remote-only analysis.
+
 Keep notebook-specific tests outside ordinary collection and shared fixtures. Core modules must import independently. Audit hooks, typing, CI and aggregate tasks for indirect notebook dependencies. Verify ordinary development checks and core tests in a clean core environment with no marimo, cluster connection or real research data on an authorized route. Exercise [notebook checks](../../pc-marimo/references/verification.md) separately on relevant changes. An unavailable exploration environment blocks its own checks only. Ignore `__marimo__/` and generated outputs while tracking retained notebook source.
 
 ### R

@@ -1,5 +1,11 @@
 # Remote marimo sessions
 
+For interactive work in a configured Pixi project launch [from the workstation](../SKILL.md#open-a-project-notebook). The configured [CPU adapter](../backend/README.md) handles platform resources and forwarding. Avoid starting a second server or tunnel manually. If a capability is missing, report it and use [project setup](../../pc-config/references/notebooks.md) to repair the route.
+
+Remote edits use a private draft. Saved changes are synchronized back to the registered path. After interruption rerun the same edit command to reconnect or recover saved changes. A conflict preserves the local file and a separate incoming copy. Compare both, preserve the user's version, and follow the launcher's reconciliation instructions before reopening. Leave unresolved drafts and recovery records intact. Browser-only unsaved edits and widget state may be lost.
+
+## Standalone sessions and headless work
+
 1. Read the project's compute policy. For managed projects resolve the CPU route (or required GPU route) with `compute resolve`, follow its platform skill and apply [remote run workspaces](../../pc-workspace/references/remote-delivery.md). For an unmanaged host use its approved connection, runtime and scheduler. A local browser needs no local copy of the dataset.
 2. Reconcile the allocation, service and tunnel independently with the platform skill. Reuse a verified service only when access, mode, source (including local edits), environment, inputs and saved parameters match. Restore a missing tunnel to that service. Resolve unknown state before relaunching. Reuse of resources does not guarantee recovery of unsaved widget state.
 

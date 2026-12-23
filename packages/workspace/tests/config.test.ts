@@ -960,12 +960,13 @@ describe('workspace-config unit and CLI tests', () => {
         '{"domains":["test-domain"]}\n',
         'utf-8',
       );
+      atomicWriteJson(path.join(repoDir, '.paper-craft', 'notebooks.json'), { version: 1, notebooks: [] });
       fs.writeFileSync(path.join(repoDir, '.paper-craft', 'unexpected.txt'), 'stray\n', 'utf-8');
 
       fs.mkdirSync(path.join(repoDir, 'research-state'), { recursive: true });
       fs.writeFileSync(path.join(repoDir, 'research-state', 'RESEARCH-STATE.local.md'), '# State\n', 'utf-8');
       git(repoDir, 'add', '.gitignore', 'research-state/RESEARCH-STATE.local.md');
-      git(repoDir, 'add', '-f', '.paper-craft/knowledge.json');
+      git(repoDir, 'add', '-f', '.paper-craft/knowledge.json', '.paper-craft/notebooks.json');
       git(repoDir, 'commit', '-m', 'Add gitignore and tracked research-state entry');
 
       const audit = auditWorkspaceProject(repoDir);
@@ -988,6 +989,9 @@ describe('workspace-config unit and CLI tests', () => {
         gitTracked: true,
         gitIgnored: false,
         ignoreSource: null,
+      });
+      expect(audit.paperCraftDir.entries.find((e) => e.name === 'notebooks.json')).toMatchObject({
+        allowed: true, gitTracked: true, gitIgnored: false,
       });
       const strayEntry = audit.paperCraftDir.entries.find((e) => e.name === 'unexpected.txt');
       expect(strayEntry).toBeDefined();

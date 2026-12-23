@@ -3,7 +3,7 @@
 Use the approved exploration launcher for all commands. Run trusted notebooks only. Use fresh output paths. A missing runtime or input leaves the affected check pending.
 
 - On creation or edit run `marimo check --strict "$notebook"`. For analysis changes, execute headlessly and compare counts and key values with independently selected source records. For consequential results repeat on the target data.
-- For a control change or live request, open the authenticated app, change a meaningful control, check the updated result against the selected data and restore the default. For local viewing use a free port and a private file containing a random token. Reserve `marimo edit` for explicit code editing.
+- For a control change or live request, open the authenticated app, change a meaningful control, check the updated result against the selected data and restore the default. For a configured Pixi project use the [workstation commands](../SKILL.md#open-a-project-notebook). For standalone local viewing use a free port and a private file containing a random token. Reserve `marimo edit` for explicit code editing.
 
   ```sh
   marimo -q run --headless --no-sandbox --host 127.0.0.1 --port "$port" \

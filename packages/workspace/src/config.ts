@@ -7,7 +7,9 @@ import { validateCompute, type ComputeConfig } from './compute-config.js';
 
 export const SCHEMA_VERSION = '1.0';
 export const CONFIG_REL_PATH = '.paper-craft/workspace-config.json';
-export const ALLOWED_PAPER_CRAFT_FILES = ['workspace-config.json', 'compute.md', 'refs.jsonl', 'knowledge.json'] as const;
+export const ALLOWED_PAPER_CRAFT_FILES = [
+  'workspace-config.json', 'compute.md', 'refs.jsonl', 'knowledge.json', 'notebooks.json',
+] as const;
 export const ALLOWED_PAPER_CRAFT_RUNTIME_DIRS = ['issues', 'pipeline-refactor'] as const;
 export const ALLOWED_WORKSPACE_CONFIG_KEYS = [
   'schema_version',
