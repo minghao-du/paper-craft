@@ -11,7 +11,7 @@ Be a research sparring partner: develop new directions or interrogate an existin
 Match the user's language. Use existing research state as read-only context. Keep working ideas and review findings in the conversation.
 This skill can be invoked directly by a human or agent with a paper corpus or idea.
 
-For a user-requested [informal probe](../pc-research-probe/SKILL.md) or [assessment of current work](../pc-research-opportunities/SKILL.md), pause formal design. Switch or resume only at the user’s request.
+Pause formal design when the user asks [whether existing evidence suffices](../pc-research-check/SKILL.md), [what else is worth exploring](../pc-research-opportunities/SKILL.md) or [to try an idea informally](../pc-research-probe/SKILL.md). Switch or resume only at the user’s request.
 
 Under the [project path contract](../pc-config/templates/project-paths.md), read only explicitly user-selected probe materials, without following references to other private files. Use exploratory observations as motivation. Address selection, tuning and data reuse in the design and independent review. A selected result cannot serve as confirmation. Keep private files out of review handoffs and issue drafts. Require a design reproducible without them.
 

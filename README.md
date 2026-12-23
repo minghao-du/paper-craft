@@ -28,6 +28,7 @@ Skills guide agents as they weigh evidence and interpret results. Wherever the r
 | Set up or audit a research project | [pc-config](skills/pc-config/SKILL.md) |
 | Organize papers and curate domain knowledge | [pc-papers](skills/pc-papers/SKILL.md), [pc-knowledge](skills/pc-knowledge/SKILL.md) |
 | Find evidence or check a claim | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
+| Check whether the evidence suffices and which experiments are essential | [pc-research-check](skills/pc-research-check/SKILL.md) |
 | Decide what is worth doing next or try an idea | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md), [pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | Challenge an idea and plan a study | [pc-research-ideas](skills/pc-research-ideas/SKILL.md), [pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | Publish an issue draft and coordinate delivery | [pc-issue-file](skills/pc-issue-file/SKILL.md), [pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
@@ -54,7 +55,9 @@ Keep the checkout in place. The installer links the skills to it. Start a new Co
 
 Choose the entry point that fits your question. You can assess the work before drafting a manuscript.
 
-> Use pc-research-opportunities to review our results and project papers. What is missing before submission? Say if we have enough and set aside any ideas for a separate paper.
+> Use pc-research-check to see whether our results support the paper's main claims. If we need more evidence, what is the smallest check that would settle the question? List submission risks and likely reviewer questions separately.
+
+> Use pc-research-opportunities to explore what else is worth doing with our results and project papers. Which ideas belong in a separate study?
 
 > Use pc-research-probe to see whether a few classes account for most of the accuracy gain.
 

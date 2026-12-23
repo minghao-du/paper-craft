@@ -28,7 +28,8 @@
 | 配置或检查科研项目 | [pc-config](skills/pc-config/SKILL.md) |
 | 管理论文，整理领域知识 | [pc-papers](skills/pc-papers/SKILL.md)、[pc-knowledge](skills/pc-knowledge/SKILL.md) |
 | 查找证据或核实论断 | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
-| 判断现有工作还缺什么，试探新想法 | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md)、[pc-research-probe](skills/pc-research-probe/SKILL.md) |
+| 判断证据是否充分、哪些实验必须补做 | [pc-research-check](skills/pc-research-check/SKILL.md) |
+| 判断还值得做什么，试探新想法 | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md)、[pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | 推敲研究想法，制定研究计划 | [pc-research-ideas](skills/pc-research-ideas/SKILL.md)、[pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | 发布 Issue 草稿，协调任务执行 | [pc-issue-file](skills/pc-issue-file/SKILL.md)、[pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
 | 检索已有项目成果并进行交互式探索 | [pc-artifacts](skills/pc-artifacts/SKILL.md)、[pc-marimo](skills/pc-marimo/SKILL.md) |
@@ -54,7 +55,9 @@ bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
 
 根据当前问题任选一个入口。还没写论文也可以先判断已有工作是否充分。
 
-> 用 pc-research-opportunities 结合现有结果和项目文献，判断投稿前还缺什么。如果已经足够，请直接说明。适合下一篇的想法单独列出。
+> 用 pc-research-check 判断现有结果能否支撑论文的核心结论。如果证据还不够，最少需要做什么验证才能判断？请分开列出投稿风险和审稿人可能提出的问题。
+
+> 用 pc-research-opportunities 结合现有结果和项目文献，看看还值得做什么。哪些想法更适合另写一篇论文？
 
 > 用 pc-research-probe 试试看，准确率的提升是否集中在少数几个类别？
 
