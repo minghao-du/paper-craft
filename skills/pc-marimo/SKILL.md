@@ -15,7 +15,11 @@ Follow project guidance and [project paths](../pc-config/templates/project-paths
 
 ## Build the analysis
 
-Start from [exploration.py](examples/exploration.py) for batch selection, filtering and numerical summaries or [figure.py](examples/figure.py) for explicit figure export. Keep retained source under version control (typically `notebooks/`). Keep datasets, embedded binary payloads, exports and `__marimo__/` outside Git. Preserve the project's marimo metadata and `app.run()` guard.
+Start new notebooks from [notebook.py](templates/notebook.py). Replace the demo data and analysis with project inputs and use the project's language. Preserve existing notebooks' layout when editing.
+
+Keep native marimo cells in one column. Lead with the question and data scope, then controls, a figure or table, and a short dynamic summary. Fold details below. Follow the native theme and reserve one accent for the selection.
+
+See [exploration.py](examples/exploration.py) for CSV filtering and headless JSON or [figure.py](examples/figure.py) for explicit figure export. Keep retained source under version control (typically `notebooks/`). Keep datasets, embedded binary payloads, exports and `__marimo__/` outside Git. Preserve the project's marimo metadata and `app.run()` guard.
 
 - Bind inputs and output destinations through project configuration or explicit parameters. Check input identity, schema, units and sample coverage. Display selections, counts and empty results. Keep the numerical summary accessible without a browser.
 - Keep inexpensive exploration in cells. Extract reusable, complex or consequential methods into independently testable modules. Run heavy or repeated preparation upstream, including small summaries or partitioned tables for interactive queries. Formal pipelines must run independently of marimo.

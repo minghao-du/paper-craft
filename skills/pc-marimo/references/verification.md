@@ -13,9 +13,11 @@ Use the approved exploration launcher for all commands. Run trusted notebooks on
 - For a milestone or substantial analysis backing a research report, default to a static HTML snapshot when data disclosure, size and project policy permit. For temporary work or a single figure, export HTML only on request. Review embedded data and code before sharing.
 - Persist the selected settings first. HTML export executes the notebook afresh. Re-run headlessly with those settings, export with the same inputs, check exit status and inspect the actual HTML for errors, selections and matching values. Record the settings alongside the input and source versions and environment. A static snapshot cannot rerun Python.
 
-## Exercise the examples
+## Exercise the template and examples
 
-Work in a disposable directory with copies of the example sources. The exploration example uses marimo alone. Its input is a small UTF-8 CSV with one unitless score per observation.
+Work in a disposable directory with copies of the sources. The [template](../templates/notebook.py) uses marimo and Matplotlib. Run `marimo check --strict notebook.py` and `MPLBACKEND=Agg python notebook.py`. Batch B at 6 selects 5 of 30 with mean 6.60. At 10 expect no matches and all 30 dots still visible. Restore 6. For an editor preview open the copy with `marimo edit notebook.py` to see native cell borders and folded code.
+
+The exploration example uses marimo alone. Its input is a small UTF-8 CSV with one unitless score per observation.
 
 ```sh
 set -e
