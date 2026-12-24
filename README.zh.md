@@ -33,6 +33,7 @@
 | 推敲研究想法，制定研究计划 | [pc-research-ideas](skills/pc-research-ideas/SKILL.md)、[pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | 发布 Issue 草稿，协调任务执行 | [pc-issue-file](skills/pc-issue-file/SKILL.md)、[pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
 | 检索已有项目成果并进行交互式探索 | [pc-artifacts](skills/pc-artifacts/SKILL.md)、[pc-marimo](skills/pc-marimo/SKILL.md) |
+| 将已有结果整理成图表并写入研究报告 | [pc-results](skills/pc-results/SKILL.md)（仅手动调用） |
 | 绘制图表，记录研究发现 | [pc-plot](skills/pc-plot/SKILL.md)、[pc-research-state](skills/pc-research-state/SKILL.md) |
 | 根据已完成的研究撰写 LaTeX 论文 | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
 
