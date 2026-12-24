@@ -21,7 +21,9 @@ Start with the [mixed-project Pixi manifest](../templates/pixi.toml). Set the pr
 
 ### Existing projects
 
-Keep existing manifests, lockfiles, runners (including Just), package environments and rule deployment unless migration is requested. Extend existing tasks in place. For existing uv projects retain locked non-editable installs in the primary checkout. For existing renv projects restore from `renv.lock` there, point worktrees at that library and verify package resolution. If a legacy project needs a runner, adapt the [Just example](../templates/justfile) to its current tools. For requested migrations verify the new gates and execution routes before retiring any old ones.
+Keep existing manifests, lockfiles, runners (including Just), package environments and rule deployment unless migration is requested. Extend existing tasks in place. For existing uv projects retain locked non-editable installs in the primary checkout. For existing renv projects restore from `renv.lock` there, point worktrees at that library and verify package resolution. If a legacy project needs a runner, adapt the [Just example](../templates/justfile) to its current tools.
+
+For requested migrations, trace [runtime bindings](compute-policy.md) through tasks, workflow rules and nested commands. Replace obsolete runner calls and document why each exception remains. Verify the new gates and execution routes before retiring the old ones. Use execution evidence to confirm which interpreter the controller and representative workers actually use. Mark missing checks as pending for the next authorized run.
 
 ### Python
 
