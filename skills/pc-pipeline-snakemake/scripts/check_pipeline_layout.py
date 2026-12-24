@@ -25,7 +25,7 @@ NUMERIC_PREFIX_RE = re.compile(r"^\d+_")
 RULE_OR_CHECKPOINT_RE = re.compile(r"^(?:rule|checkpoint)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:")
 CONFIG_PATH_LITERAL_RE = re.compile(r"(?<![A-Za-z0-9_./-])(processed|results|logs)/([^\s\"',\]}]*)")
 TOP_LEVEL_KV_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$")
-YAML_EXECUTOR_RE = re.compile(r"^\s*executor\s*:\s*(.+?)\s*$")
+YAML_EXECUTOR_RE = re.compile(r"^executor\s*:\s*(.+?)\s*$")
 
 MAX_SMOKE_FILE_BYTES = 51_200
 FORBIDDEN_SMOKE_SUFFIXES = (
@@ -150,57 +150,37 @@ def _check_forbidden_paths(repo_dir: Path, errors: list[Finding]) -> None:
                 )
 
 
-def _is_slurm_profile(profile_dir: Path) -> bool:
-    name = profile_dir.name.lower()
-    if name == "slurm" or name.startswith("slurm-") or name.endswith("-slurm"):
-        return True
-    for cfg_name in ("config.yaml", "config.yml"):
-        cfg_path = profile_dir / cfg_name
-        if cfg_path.is_file():
-            for raw_line in cfg_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                line = _strip_yaml_comment(raw_line)
-                match = YAML_EXECUTOR_RE.match(line)
-                if match and _unquote_yaml_scalar(match.group(1)).lower() == "slurm":
-                    return True
-    return False
+def _profile_executor(profile: Path) -> str | None:
+    for filename in ("config.yaml", "config.yml"):
+        config = profile / filename
+        if config.is_file():
+            for raw in config.read_text(encoding="utf-8", errors="replace").splitlines():
+                match = YAML_EXECUTOR_RE.match(_strip_yaml_comment(raw))
+                if match:
+                    return _unquote_yaml_scalar(match.group(1)).lower()
+    return None
 
 
-def _check_slurm_profiles(repo_dir: Path, errors: list[Finding]) -> None:
-    profiles_dir = repo_dir / "config" / "profiles"
-    if not profiles_dir.is_dir():
+def _check_executor_profiles(repo_dir: Path, errors: list[Finding]) -> None:
+    profiles = repo_dir / "config" / "profiles"
+    if not profiles.is_dir():
         return
-    slurm_profiles = [
-        entry
-        for entry in sorted(profiles_dir.iterdir(), key=lambda p: p.name)
-        if entry.is_dir() and not entry.name.startswith(".") and _is_slurm_profile(entry)
-    ]
-    if len(slurm_profiles) > 1:
-        names = ", ".join(_rel(p, repo_dir) for p in slurm_profiles)
-        errors.append(
-            Finding(
-                code="MULTIPLE_SLURM_PROFILES",
-                path="config/profiles",
-                message=f"At most one Slurm profile directory is allowed under 'config/profiles/'; found: {names}.",
+    by_executor: dict[str, list[str]] = {}
+    for entry in sorted(profiles.iterdir()):
+        if entry.name in IGNORED_WALK_DIRS or entry.name.startswith(".") or not entry.is_dir():
+            continue
+        executor = _profile_executor(entry)
+        if executor:
+            by_executor.setdefault(executor, []).append(_rel(entry, repo_dir))
+    for executor, names in by_executor.items():
+        if len(names) > 1:
+            errors.append(
+                Finding(
+                    code="MULTIPLE_EXECUTOR_PROFILES",
+                    path="config/profiles",
+                    message=f"Keep one profile for executor '{executor}'. Found {', '.join(names)}.",
+                )
             )
-        )
-
-
-def _check_sbatch_scripts(repo_dir: Path, errors: list[Finding]) -> None:
-    allowed_sbatch = "config/profiles/slurm/controller.sbatch"
-    for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = sorted(d for d in dirs if d not in IGNORED_WALK_DIRS)
-        for fname in sorted(files):
-            if fname.lower().endswith(".sbatch"):
-                fpath = Path(root) / fname
-                rel_path = _rel(fpath, repo_dir)
-                if rel_path != allowed_sbatch:
-                    errors.append(
-                        Finding(
-                            code="FORBIDDEN_SBATCH_SCRIPT",
-                            path=rel_path,
-                            message=f"Standalone '.sbatch' scripts are forbidden outside '{allowed_sbatch}'.",
-                        )
-                    )
 
 
 def _discover_and_check_rules(
@@ -624,8 +604,7 @@ def check_pipeline_layout(repo_dir: Path) -> dict[str, object]:
         )
     else:
         _check_forbidden_paths(resolved, errors)
-        _check_slurm_profiles(resolved, errors)
-        _check_sbatch_scripts(resolved, errors)
+        _check_executor_profiles(resolved, errors)
         modules, multi_stages = _discover_and_check_rules(resolved, errors)
         _check_planes_isomorphism_and_prefixes(resolved, multi_stages, errors)
         _check_rule_prefixes(resolved, modules, errors)
@@ -644,14 +623,11 @@ def check_pipeline_layout(repo_dir: Path) -> dict[str, object]:
 
 # Analyze only source inputs. Never traverse generated roots or dereference a
 # worktree link. Use the same filesystem rules on both projections.
-EXCLUDED_ROOTS = {"processed", "results", "logs", "data"}
 SOURCE_ROOTS = {"workflow", "tests", "config", "resources"}
 
 
 def _source_path(path: Path) -> bool:
-    if path.parts[0] in EXCLUDED_ROOTS or IGNORED_WALK_DIRS.intersection(path.parts):
-        return False
-    return path.parts[0] in SOURCE_ROOTS or path.name.lower().endswith(".sbatch")
+    return path.parts[0] in SOURCE_ROOTS and not IGNORED_WALK_DIRS.intersection(path.parts)
 
 
 def _working_sources(repo: Path):
@@ -662,7 +638,7 @@ def _working_sources(repo: Path):
         parent = Path(root)
         dirs[:] = [
             name for name in dirs
-            if name not in IGNORED_WALK_DIRS and not (parent == repo and name in EXCLUDED_ROOTS)
+            if name not in IGNORED_WALK_DIRS and (parent != repo or name in SOURCE_ROOTS)
             and not (parent / name).is_symlink()
         ]
         for name in files:

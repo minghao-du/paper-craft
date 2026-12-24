@@ -93,7 +93,7 @@ A pinned `conda:` definition documents dependencies. Select deployment per backe
 - **Roots and scientific params only**: `config/config.yaml` declares top-level roots (`raw_data_dir`, `processed_dir`, `results_dir`, `logs_dir`), `data/` raw anchors, and scientific parameters—zero `processed/` or `results/` path literals.
 - **List-driven active sets**: represent active sets as YAML lists (`traits: [...]`, `active_models: [...]`, `modalities: [...]`) rather than iterating dictionary `.keys()`. Snakemake deep-merges dictionaries across `--configfile` overrides, leaving production keys active during `config/test.yaml` runs; lists replace cleanly.
 - **List-driven comparisons**: express hyperparameter or method comparisons as list-driven `key=value` axes rather than duplicating files like `*_config2.json`.
-- **Single smoke config and one profile per backend**: keep one `config/test.yaml` (no `test-*.yaml` sprawl) and one profile per cluster backend (`config/profiles/slurm/config.yaml`, expressing rule overrides with `set-resources:` and `set-threads:`).
+- **Single smoke config and one profile per executor**: keep one `config/test.yaml` (no `test-*.yaml` sprawl) and one profile per executor (`config/profiles/<executor>/config.yaml`, expressing rule overrides with `set-resources:` and `set-threads:`).
 - **Schema parity**: validate merged config at `Snakefile` startup via `snakemake.utils.validate(config, schema="../config/schema.json")`, declaring `isolated_stage` as an optional string property so isolated smoke invocations validate cleanly.
 
 ## Workspace Roots and Sandbox Hygiene

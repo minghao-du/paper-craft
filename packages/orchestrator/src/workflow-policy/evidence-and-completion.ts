@@ -51,7 +51,6 @@ const PIPELINE_PATH_PATTERNS: readonly RegExp[] = [
   /^workflow\//,
   /(^|\/)Snakefile$/,
   /\.smk$/,
-  /\.sbatch$/,
   /^config\/(config\.yaml|test\.yaml|schema\.json|profiles\/)/,
 ];
 

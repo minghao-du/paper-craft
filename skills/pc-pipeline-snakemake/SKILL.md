@@ -1,6 +1,6 @@
 ---
 name: pc-pipeline-snakemake
-description: Plan, scaffold, audit, and recover Agent-First Snakemake workflows with six-plane isomorphism, contract isolation, Pixi and existing project environments, smoke testing, and native cluster scheduling.
+description: Plan, scaffold, audit, and recover Agent-First Snakemake workflows with six-plane isomorphism, contract isolation, Pixi and existing project environments, smoke testing, and native executors.
 allowed-tools: Bash, Read, Edit, Write, Glob, Grep
 ---
 
@@ -13,7 +13,7 @@ Authoritative workflow design, scaffolding, auditing, and recovery for Agent-Fir
 Confirm the available inputs before acting:
 1. **Mode & scope:** Architecture planning (`Branch 0` / `planning-only`), scaffolding (`Branch 1`), pipeline audit (`Branch 2`), or failure recovery (`Incremental recovery`).
 2. **Target repository:** Workflow root (`workflow/Snakefile`, `workflow/rules/`, `config/`) or greenfield directory.
-3. **Compute boundary:** `.paper-craft/compute.md` (policy), `.paper-craft/workspace-config.json` `compute` settings (`packages/workspace/src/config-cli.ts compute resolve` / `compute local-check`), and site profile settings when running locally or on HPC.
+3. **Compute boundary:** `.paper-craft/compute.md` (policy), `.paper-craft/workspace-config.json` `compute` settings (`packages/workspace/src/config-cli.ts compute resolve` / `compute local-check`), and the selected executor profile.
 
 ## Standard Directory Layout
 
@@ -30,9 +30,9 @@ Separate version-controlled orchestration (`config/`, `workflow/`, `src/`, `test
 │   ├── config.yaml                  # Roots, data/ anchors, list-driven sets, scientific params
 │   ├── schema.json                  # JSONSchema validation (includes optional isolated_stage)
 │   ├── test.yaml                    # Single smoke config routing to processed|results|logs/smoke
-│   └── profiles/slurm/config.yaml   # Native SLURM profile (overrides via set-resources)
+│   └── profiles/<executor>/config.yaml # Native executor profile (overrides via set-resources)
 ├── workflow/
-│   ├── AGENTS.md                    # Stage Registry, global Hive axis order, SLURM boundary
+│   ├── AGENTS.md                    # Stage Registry, global Hive axis order, execution boundary
 │   ├── Snakefile                    # Config schema validation, _contracts.smk + rule includes, targets
 │   ├── rules/
 │   │   ├── _contracts.smk           # Dual-mode cross-stage public contract path table
@@ -74,7 +74,7 @@ Use [project environment selection](references/architecture.md#project-environme
 2. **Fail-Fast Schema & Pure Config**: Validate merged config at `Snakefile` startup via `snakemake.utils.validate(config, schema="../config/schema.json")`. Store only top-level roots (`raw_data_dir`, `processed_dir`, `results_dir`, `logs_dir`), `data/` anchors, and scientific parameters in `config/config.yaml`; use YAML lists (`traits`, `active_models`) instead of dict-key iteration.
 3. **Contracts & Pure CLI Scripts**: Resolve cross-stage inputs solely via `workflow/rules/_contracts.smk` (supporting `--config isolated_stage=<stage>`); keep stage-private helpers inside `<stage>[/<substage>].smk` (zero `common.smk`). Scripts under `workflow/scripts/` accept 100% of inputs, outputs, and parameters via CLI flags and use their assigned environment.
 4. **Environments, Layout & Smoke Validation**: Record the controller and rule environments. Enforce `wildcard_constraints:`, `threads:`, and `resources:` per rule, format with `pixi run --as-is --manifest-path "$MANIFEST" -x snakefmt`, lint with `pixi run --as-is --manifest-path "$MANIFEST" pipeline-lint`, validate structure with `check_pipeline_layout.py`, and select verification gates using the **L1 / L2 / L3 Change-Surface Verification Tiers** in [smoke validation](references/smoke.md#change-surface-verification-tiers-l1--l2--l3) (escalating upward whenever uncertain and recording tier + rationale).
-5. **Independent Cluster Jobs (HPC)**: Dispatch all compute steps via native Snakemake executor plugins (`config/profiles/slurm/config.yaml` with `set-resources:` overrides). Keep `threads: 1` as default (justifying multi-core exceptions beside the rule), dispatch each wildcard unit as an independent Slurm job, and follow the platform procedure for controller placement and resource limits. Read [Slurm profiles](references/slurm.md) when authoring or auditing cluster execution.
+5. **Independent jobs**. Use the native Snakemake executor for the selected backend. Keep independent wildcard units separate and default to `threads: 1`, explaining multi-core requirements beside the rule. Follow [executor profiles](references/executors.md) for configuration and launch checks.
 
 ## Workflows
 
@@ -114,24 +114,24 @@ When scaffolding a new workflow or adding a stage:
 1. **Scaffold Roots & Hygiene**: Create the Standard Directory Layout incrementally and apply [gitignore.template](templates/gitignore.template). Apply the [root path contract](../pc-config/templates/project-paths.md) to the project. For workflow trials, use the [scratch guidance](../pc-config/templates/scratch-agents.md) and [experiment guidance](../pc-config/templates/experiments-agents.md). Configure the controller and tasks following [project environments](references/architecture.md#project-environments). Apply [pc-config](../pc-config/SKILL.md) quality setup for controller and analysis languages, preserving stage-specific environments. Resolve the fixed `/pc-research-state` entry from `AGENTS.md`.
 2. **Establish Scoped `AGENTS.md` Files**: Populate `workflow/AGENTS.md` from [workflow-agents.md](templates/workflow-agents.md) (Stage Registry + global Hive axis order), `config/AGENTS.md` from [config-agents.md](templates/config-agents.md), `data/AGENTS.md` from [data-agents.md](templates/data-agents.md), and `tests/AGENTS.md` from [tests-agents.md](../pc-test-budget/templates/tests-agents.md).
 3. **Configure Schema & Contracts**: Author `config/schema.json` from [schema.json](templates/schema.json), `config/config.yaml`, `config/test.yaml`, and `workflow/rules/_contracts.smk` from [contracts.smk](templates/contracts.smk).
-4. **Author Modules & Scripts**: Construct `workflow/Snakefile` (startup `validate`, `_contracts.smk` first, rule includes, `all`/`<stage>`/`<stage>__<substage>` targets). Author rules and pure-CLI scripts matching [rule.smk](templates/rule.smk) and [script.py](templates/script.py). For HPC, configure `config/profiles/slurm/config.yaml` per [Slurm profiles](references/slurm.md).
+4. **Author Modules & Scripts**: Construct `workflow/Snakefile` (startup `validate`, `_contracts.smk` first, rule includes, `all`/`<stage>`/`<stage>__<substage>` targets). Author rules and pure-CLI scripts matching [rule.smk](templates/rule.smk) and [script.py](templates/script.py). For remote execution, configure `config/profiles/<executor>/config.yaml` per [executor profiles](references/executors.md).
 5. **Run Quality Gates**:
    - Layout gate: `python3 <skill-dir>/scripts/check_pipeline_layout.py --repo-dir <repo-root>` (resolving `<skill-dir>` to this skill's directory).
    - Syntax & format: `pixi run --as-is --manifest-path "$MANIFEST" pipeline-format-check` and `pixi run --as-is --manifest-path "$MANIFEST" pipeline-lint`.
    - Smoke & tiered validation: apply the L1 / L2 / L3 change-surface verification tiers in [smoke validation](references/smoke.md#change-surface-verification-tiers-l1--l2--l3) (L3 full-chain and/or `--config isolated_stage=<stage>` for new pipelines/stages), then hand validated scientific findings to `/pc-research-state`.
 
-**Completion Criterion**: `check_pipeline_layout.py` exits 0, `snakemake --lint` reports 0 warnings/errors, all scoped `AGENTS.md` files exist, smoke run and artifact checks pass (or unexecuted compute checks are reported explicitly as pending), and cluster profiles pass [Slurm profiles](references/slurm.md) resource inspection.
+**Completion Criterion**: `check_pipeline_layout.py` exits 0, `snakemake --lint` reports 0 warnings/errors, all scoped `AGENTS.md` files exist, smoke run and artifact checks pass (or unexecuted compute checks are reported explicitly as pending), and the [executor profile checks](references/executors.md) pass.
 
 ### Branch 2: Workflow Audit & Refactoring (Auditing)
 
 When reviewing or refactoring an existing Snakemake pipeline *(do not read `templates/` during Steps 1–4)*:
 1. **Run Static Layout Gate**: Execute `python3 <skill-dir>/scripts/check_pipeline_layout.py --repo-dir <repo-root>` and inspect all structural findings against [architecture reference](references/architecture.md) (six-plane isomorphism, `<stage>[/<substage>]` depth, no `01_` prefixes, no `common.smk`, no `workflow/**/__init__.py`, no `workflow/report/` or `resources/`).
 2. **Audit Config, Contracts & Hygiene**: Verify startup schema validation, pure `config.yaml` (no `processed/`/`results/` literals, list-driven active sets, single `test.yaml`), dual-mode `_contracts.smk`, `data/` immutability, Hive leaf positioning, and smoke fixtures (`< 50KB`, zero archives) per [smoke validation](references/smoke.md).
-3. **Audit DAG, Scripts & Cluster Gate**: Check 1:1 rule/target naming, `wildcard_constraints:`, `log:` redirection, pure explicit CLI scripts (zero `config/*.yaml` reads or `Path(__file__).parents`), and `threads:`/`resources:`. For cluster workflows, verify `workflow/AGENTS.md` and evaluate the [Slurm profiles](references/slurm.md) configuration gate. Follow **Incremental recovery** when repairing a failed stage; keep read-only audits free of false execution claims.
+3. **Audit DAG, Scripts & Executor Gate**: Check 1:1 rule/target naming, `wildcard_constraints:`, `log:` redirection, pure explicit CLI scripts (zero `config/*.yaml` reads or `Path(__file__).parents`), and `threads:`/`resources:`. For remote workflows, verify `workflow/AGENTS.md` and evaluate the [executor profiles](references/executors.md) configuration gate. Follow **Incremental recovery** when repairing a failed stage; keep read-only audits free of false execution claims.
 4. **Audit Environment Pinning**: Verify the project lock, selected environments and any pinned `workflow/envs/*.yaml` against actual controller and worker invocations with zero unpinned `pip install` commands.
 5. **Emit Structured Audit Report**: Read [rule.smk](templates/rule.smk), [script.py](templates/script.py), [contracts.smk](templates/contracts.smk), and scoped `*-agents.md` templates only when writing drop-in replacements. Group findings into **Critical Violations**, **Architectural Improvements**, and **Drop-in Refactorings** (before/after code blocks).
 
-**Completion Criterion**: `check_pipeline_layout.py` and all 4 audit areas are evaluated against the target repo; every defect includes file/line evidence and a drop-in replacement block; cluster gate findings and unexecuted smoke checks are reported explicitly.
+**Completion Criterion**: `check_pipeline_layout.py` and all 4 audit areas are evaluated against the target repo; every defect includes file/line evidence and a drop-in replacement block; executor findings and unexecuted smoke checks are reported explicitly.
 
 ## Task Outputs
 
