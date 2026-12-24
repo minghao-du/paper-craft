@@ -63,17 +63,25 @@ Run the **4-Axis Future-Perturbation Pre-Check** before creating any stage or mo
 
 ## Project environments
 
-New projects follow [Pixi setup](../../pc-config/references/quality-toolchains.md). Include `snakemake`, `snakefmt` and required worker tools in the project lock (use conda-forge then bioconda). Merge these tasks into the root manifest, keeping the independent [source layout gate](../../lib/project-quality.md#snakemake-source-layout) separate.
+New projects follow [Pixi setup](../../pc-config/references/quality-toolchains.md). Include `snakemake`, `snakefmt` and required worker tools in the project lock (use conda-forge then bioconda). These example tasks keep [source layout](../../lib/project-quality.md#snakemake-source-layout) commands fixed for exact local authorization.
 
 ```toml
 [tasks]
-check-layout = 'cd "$INIT_CWD" && python "$PC_ROOT/skills/pc-pipeline-snakemake/scripts/check_pipeline_layout.py" --repo-dir . --json'
+check-layout = 'cd "$INIT_CWD" && python "$PC_ROOT/skills/pc-pipeline-snakemake/scripts/check_pipeline_layout.py" --repo-dir . --source-only --baseline "$LAYOUT_BASELINE" --json'
+check-layout-committed = 'cd "$INIT_CWD" && python "$PC_ROOT/skills/pc-pipeline-snakemake/scripts/check_pipeline_layout.py" --repo-dir . --baseline "$LAYOUT_BASELINE" --tree "$LAYOUT_CANDIDATE" --json'
 pipeline = 'cd "$INIT_CWD" && snakemake'
 pipeline-format-check = 'cd "$INIT_CWD" && snakefmt --check workflow/'
 pipeline-lint = 'cd "$INIT_CWD" && snakemake --lint'
 ```
 
-Export `PC_ROOT` as the absolute Paper Craft installation on the execution host. For `check-layout` append `--baseline <base> --source-only` or `--baseline <base> --tree <candidate>` per the gate. On Git-free hosts use the transferred source pair with `--snapshot <directory>`. Set `MANIFEST` to the acquired `manifest_path` on the execution host. Named tasks require `same_manifest` and verified checkout-relative execution as in [Pixi setup](../../pc-config/references/quality-toolchains.md). Pass the manifest path explicitly to child launchers. Choose an environment for the controller and each active rule before submission.
+Export `PC_ROOT` as the absolute Paper Craft installation and set `MANIFEST` to the acquired `manifest_path` on the execution host. Named tasks require `same_manifest` and verified checkout-relative execution as in [Pixi setup](../../pc-config/references/quality-toolchains.md).
+
+Scope layout variables to each `pixi run --as-is --manifest-path "$MANIFEST" <task>` invocation. Use the [transfer procedure](smoke.md#git-free-layout-verification) on Git-free hosts.
+
+- For `check-layout` (also when invoked by `check-static`), set `LAYOUT_BASELINE` to the merge base of the assigned target and feature HEAD.
+- Run `check-layout-committed` separately on `layout-gate` status `missing`. Set `LAYOUT_BASELINE` and `LAYOUT_CANDIDATE` to its `baseline_tree` and `candidate_tree` without defaults. Save stdout on exit 0 or 1 and repeat `layout-gate` with `--layout-report` pointing to the absolute JSON path.
+
+Pass the manifest path explicitly to child launchers. Choose an environment for the controller and each active rule before submission.
 
 - Prefer the prepared default environment. Workers may use `python`, `Rscript` and binaries directly when the executor propagates the assigned environment. Verify this on a representative child job.
 - For conflicts or hardware requirements, select a locked named environment, e.g. `pixi run --as-is --manifest-path "$MANIFEST" -e gpu -x python workflow/scripts/train/model.py`. Ensure the worker has Pixi, the staged manifest and the correct project root. Include all required environments in [runtime acquisition](../../pc-workspace/references/runtime.md) before submitting the DAG and retain them through all pending and running jobs.
