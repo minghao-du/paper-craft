@@ -1,14 +1,15 @@
 ---
 name: pc-results
-description: Turn existing research results into a coherent set of figures and tables and update the research report.
-disable-model-invocation: true
+description: Organize saved results into figures and tables for a research report, or generate publication figures and table data when pc-manuscript requests them.
 ---
 
 # Present research results
 
 Run `/pc-results` at any point in a project. By default, review the whole project's current results, produce or refresh the displays and integrate them into the shared report. Honor a narrower question, module or batch. For planning or coverage review alone, work read-only. For generation alone, leave research records unchanged.
 
-Follow the project's [paths](../pc-config/templates/project-paths.md) and [execution environment](../pc-workspace/references/environment.md). Use the project's language. Make routine presentation choices independently. Ask only about unresolved choices that change scientific meaning, continuing independent work.
+Treat requests from [pc-manuscript](../pc-manuscript/SKILL.md) as **generation only** for the specified comparisons. Return checked publication assets and sources to the caller. Leave manuscript edits and table typesetting to the caller.
+
+Follow the project's [paths](../pc-config/templates/project-paths.md) and [execution environment](../pc-workspace/references/environment.md). Use the project's language unless the caller specifies another. Make routine presentation choices independently. Ask only about unresolved choices that change scientific meaning, continuing independent work.
 
 ## 1. Reconcile questions with saved results
 

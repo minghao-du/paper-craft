@@ -33,9 +33,9 @@ Skills guide agents as they weigh evidence and interpret results. Wherever the r
 | Challenge an idea and plan a study | [pc-research-ideas](skills/pc-research-ideas/SKILL.md), [pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | Publish an issue draft and coordinate delivery | [pc-issue-file](skills/pc-issue-file/SKILL.md), [pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
 | Find previous project results and explore them interactively | [pc-artifacts](skills/pc-artifacts/SKILL.md), [pc-marimo](skills/pc-marimo/SKILL.md) |
-| Turn existing results into figures and tables for the research report | [pc-results](skills/pc-results/SKILL.md) (manual invocation only) |
+| Prepare figures and tables for a research report or manuscript | [pc-results](skills/pc-results/SKILL.md) |
 | Plot results and record findings | [pc-plot](skills/pc-plot/SKILL.md), [pc-research-state](skills/pc-research-state/SKILL.md) |
-| Write a LaTeX paper from completed research | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
+| Draft and revise a LaTeX paper as research progresses | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
 
 ## Quick start
 
@@ -76,9 +76,11 @@ The default workflow can open and merge pull requests. Use Codex or Antigravity 
 
 ### Write the paper
 
-> Use pc-manuscript to write a paper from the final five-seed comparison. Check the results against the tables and look up the closest prior work. Show me the argument and figure plan first.
+You can start with a single comparison or an established method. The skill uses your LaTeX template or starts an English article in `manuscript/main.tex`.
 
-After you approve the plan, review one section at a time, starting with Results and finishing with the title and abstract. The skill uses your LaTeX template or starts an English article in `manuscript/main.tex`. It checks the assembled paper and builds the PDF with a local TeX installation.
+> Use pc-manuscript to check whether the gain still holds across all five seeds. If it depends on the test conditions, narrow the claim throughout the paper and update the figure.
+
+Each time you ask for a draft or revision, pc-manuscript checks the evidence and proposes the changes. Once you confirm the scope, it revises the affected passages together and builds a local PDF. It calls pc-results for missing or outdated figures and tables without changing the research report. It flags evidence gaps in chat. Updating the report alone leaves the paper untouched.
 
 For contributors, see [Bilingual documentation maintenance](docs/i18n/documentation.md#navigation).
 

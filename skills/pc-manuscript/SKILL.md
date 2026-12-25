@@ -1,39 +1,36 @@
 ---
 name: pc-manuscript
-description: Write a complete LaTeX research paper from finished analyses (论文写作), or resume drafting the next section with the author.
+description: Draft, update or finish a LaTeX research paper (论文写作) when the author asks to write during research, incorporate new results or revise an existing manuscript.
 ---
 
-# Write a research paper from completed results
+# Write the paper as research progresses
 
-Start when the author wants to turn completed work into a paper. Work from the available results. Leave research records, experiments and remote systems unchanged. Write in English unless the author or venue specifies another language. Discuss decisions in the author's language.
+Edit the paper only when the author asks for manuscript work. Start with whatever the evidence supports, even a single comparison or an established method. Write for a reader who has never seen the project. Use English unless the author or venue specifies another language. Discuss decisions in the author's language.
 
-## 1. Agree on the argument
+## 1. Agree on this revision
 
-Read the brief, project guidance, venue instructions, existing TeX and any relevant research records. Follow the [project path rules](../pc-config/templates/project-paths.md). Locate the final analyses, figures, tables and methods. The author can supply these directly.
+Work read-only. Follow the [project paths](../pc-config/templates/project-paths.md). Read the brief, project and venue guidance, and current manuscript including author edits. Identify the question, what the paper can say now and its strongest limitation. For a new paper, identify the template and TeX root.
 
-Use the [evidence guide](references/evidence.md) to check the main comparisons and the closest prior work. If the central result cannot be substantiated, identify the missing source or propose a narrower paper the evidence permits. Resolve scientific choices with the author.
+By default, check the paper's questions against relevant research records and saved analyses, including results missing from the report. Accept sources directly from the author. For a named batch, question or passage, trace just its implications throughout the paper. Use the [evidence guide](references/evidence.md) to verify affected claims and look for counterevidence. Distinguish a replacement analysis from a finding under different conditions.
 
-Present a short plan in chat before writing files.
+Trace each material change through the argument, including the title, abstract, methods, results, displays, discussion and supplements wherever affected. For a claim that lacks support, propose narrower wording or removal. Tell the author in chat what evidence would settle an important gap. Leave experiments, remote systems and research records unchanged.
 
-- State the research question, the answer in one sentence, what it adds to prior work and the strongest limitation.
-- For each proposed finding, show the comparison, supporting source and proposed figure panel or table. Distinguish existing assets from plots to draw. Account for contradictory results.
-- Show the sections in reading order, what each establishes, what belongs in the supplement, and the proposed drafting order. Identify the target TeX root and template.
+If nothing warrants a revision, explain why and stop without edits. Otherwise propose a short scope in chat. Name the claims to add, revise or retire, the supporting sources, affected passages and figures or tables to reuse, refresh or create. Surface conflicts and scientific choices with a recommendation. For a first draft include the destination and proposed reading order.
 
-**Wait for the author to approve the current plan.** Revise it and ask again if it changes. When resuming, use the agreed plan, previous approvals and current files. If the last approved section is unclear, ask where to resume. A file's existence alone does not establish approval.
+**Wait for the author to confirm this scope before writing files or generating assets.** For review or planning alone, return the assessment and stop.
 
-## 2. Draft one section per approval
+## 2. Write the agreed changes together
 
-Use the author's template, directory and build recipe. For a new paper without a template, copy the [article starter](templates/main.tex) to `manuscript/main.tex`. Preserve existing text, coauthor comments, local edits and bibliography entries. Check the destination before writing.
+Re-read affected files. Use the author's template, directory and build recipe. For a new paper without a template, copy the [article starter](templates/main.tex) to `manuscript/main.tex`. Preserve coauthor comments, local edits, bibliography entries and text outside the agreed changes.
 
-Default drafting order is **Results → Methods → Introduction → Discussion → title and abstract together**. Give every additional top-level section and supplement its own review before the title and abstract. Follow the approved reading order in the TeX root, independent of drafting order.
+Follow the [writing guide](references/writing.md). Rewrite affected passages in place, replacing superseded wording and cutting repetition. Include only what readers need to understand and judge the argument, including consequential null results, counterexamples and limitations. Leave unwritten sections absent. Keep progress notes, evidence inventories and proposed work in chat.
 
-1. Read the [writing guide](references/writing.md) for this section. Verify its claims, citations and figures with the evidence guide. Write the full section locally, including its floats and captions. Add only the TeX inputs, assets and bibliography entries needed so far. Leave future sections unwritten.
-2. Follow the [build checks](references/verification.md). Re-read the rendered section against its sources and inspect the changes, including deleted lines. Fix errors in this section before review. Identify any dependencies on unwritten sections.
-3. Show the author the section text, its figures and tables, and a compact mapping from consequential claims to evidence. Provide the local TeX and preview paths. Ask whether to approve this section or revise it. **Stop here until the author approves this version.**
-4. Answer questions without advancing. Apply requested revisions to the current section, show the revised version and wait again. If a change affects an approved claim, show the affected passage and proposed correction separately for renewed approval. Return to the plan if the central argument changes. Once approved, repeat from step 1 for the next section.
+Reuse verified figures and tables. For missing, outdated or unsuitable displays, call [pc-results](../pc-results/SKILL.md) for **generation only** using the [figure and table guidance](references/evidence.md#figures-and-tables). Integrate the text, citations, floats and captions across all affected sections in one pass.
 
-## 3. Deliver the complete paper
+If new evidence changes the agreed conclusion, creates an unresolved conflict or requires a wider scope, finish independent edits and seek confirmation for the affected changes only.
 
-After the last approval, run the [whole-paper checks](references/verification.md#whole-paper-checks) across the main text and supplements. Repair mechanical issues and rebuild. Route substantive corrections through section review.
+## 3. Verify and return
 
-Return links to the root TeX, included sources, bibliography, figures, supplements and verified PDF, with the build command. Identify any remaining author decisions or failed checks and their impact. Keep changes local and uncommitted. Leave submission to the author.
+Run the [revision checks](references/verification.md) and repair mechanical issues. When completing a paper, also run the [whole-paper checks](references/verification.md#whole-paper-checks) across the main text and supplements.
+
+Link the root TeX, changed sources, assets and current PDF. Give the build command, summarize what changed and flag unresolved decisions, evidence gaps or failed checks and their impact. Keep changes local and uncommitted. Leave submission to the author.
