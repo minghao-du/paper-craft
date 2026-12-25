@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -101,6 +102,27 @@ describe('built dist CLI smokes (plain node, no tsx)', () => {
       expect(bad.status).not.toBe(0);
     });
   }
+
+  it('packages a reproducible runtime that starts outside the repository without npm dependencies', () => {
+    const first = runBuiltNode('scripts/package-runtime.mjs', []);
+    expect(first.status, first.stderr).toBe(0);
+    const { directory, digest } = JSON.parse(first.stdout) as { directory: string; digest: string };
+    expect(runBuiltNode('scripts/package-runtime.mjs', []).stdout).toBe(first.stdout);
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-standalone-'));
+    tempDirs.push(tmp);
+    fs.cpSync(directory, tmp, { recursive: true });
+    const checksums = fs.readFileSync(path.join(tmp, 'SHA256SUMS'), 'utf8');
+    expect(createHash('sha256').update(checksums).digest('hex')).toBe(digest);
+    for (const line of checksums.trim().split('\n')) {
+      const [expected, name] = line.split('  ');
+      expect(createHash('sha256').update(fs.readFileSync(path.join(tmp, name))).digest('hex')).toBe(expected);
+    }
+    const result = spawnSync(process.execPath, [
+      'cli.mjs', 'begin', '--repo-dir', tmp, '--primary', tmp, '--pixi', '/unused',
+    ], { cwd: tmp, env: { PATH: '' }, encoding: 'utf8', timeout: 5000 });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ state: 'draining' });
+  });
 
   it('built orchestrator init resolves DEFAULT_WORKFLOW_PATH and DEFAULT_RECEIPT_TEMPLATE from dist/', () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-built-smoke-')));

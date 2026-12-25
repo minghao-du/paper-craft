@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { main } from '../src/cli.js';
+import { withRuntimeSafeUpdate } from '../src/runtime.js';
 import { git } from '../src/git.js';
 
 let sandbox: string;
@@ -10,6 +11,22 @@ let root: string;
 let state: string;
 const run = (op: string, dir: string, ...args: string[]) => main(['runtime', op, '--repo-dir', dir, ...args]);
 const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+const last = () => JSON.parse(vi.mocked(console.log).mock.lastCall![0]);
+
+async function begin(...options: string[]) {
+  expect(await run('begin', root, ...options)).toBe(0);
+  return [...options, '--maintenance', last().maintenance];
+}
+
+async function install(...options: string[]) {
+  const owner = await begin(...options);
+  expect(await run('enter', root, ...owner)).toBe(0);
+  expect(await run('install', root, ...owner)).toBe(0);
+  expect(await run('acquire', root, ...owner)).toBe(0);
+  expect(await run('release', root, ...options, '--token', last().token)).toBe(0);
+  expect(await run('end', root, ...owner)).toBe(0);
+}
 
 beforeEach(() => {
   sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-')));
@@ -60,7 +77,7 @@ it('pins detached consumers to their lock and holds the shared installation unti
   expect(await run('install', checkout)).toBe(1);
   expect(await run('install', checkout, '--primary', checkout)).toBe(1);
   expect(fs.existsSync(path.join(checkout, '.pixi'))).toBe(false);
-  expect(await run('install', root)).toBe(0);
+  await install();
   const installed = read(path.join(state, 'installed.json'));
   expect(installed.environment_sha256).toBe(installed.lock_sha256);
   const users = path.join(state, 'users');
@@ -76,7 +93,7 @@ it('pins detached consumers to their lock and holds the shared installation unti
   expect(await run('release', checkout, '--token', two)).toBe(0);
   expect(fs.readdirSync(users)).toEqual([]);
   fs.writeFileSync(path.join(root, 'pixi.lock'), 'new version');
-  expect(await run('install', root)).toBe(0);
+  await install();
   expect(await run('acquire', checkout)).toBe(1);
   expect(console.error).toHaveBeenCalledWith(expect.stringContaining('runtime mismatch'));
   expect(fs.readdirSync(users)).toEqual([]);
@@ -88,7 +105,7 @@ it('allows unrelated lock changes on the execution host but rejects platform or 
   const staged = path.join(sandbox, 'stage');
   fs.cpSync(root, staged, { recursive: true });
   const primary = ['--primary', root];
-  expect(await run('install', root, ...primary)).toBe(0);
+  await install(...primary);
   fs.writeFileSync(path.join(staged, 'pixi.lock'), 'different platform updated');
   fs.writeFileSync(path.join(staged, 'pixi.toml'), '[tasks]');
   expect(await run('acquire', staged, ...primary)).toBe(0);
@@ -104,7 +121,9 @@ it('allows unrelated lock changes on the execution host but rejects platform or 
 });
 
 it('invalidates failed installs and refuses untrusted prefixes, bad tokens or interrupted operations', async () => {
-  const invoke = (op: string, ...args: string[]) => run(op, root, '--primary', root, ...args);
+  const owner = await begin('--primary', root);
+  const invoke = (op: string, ...args: string[]) => run(op, root, ...owner, ...args);
+  expect(await invoke('enter')).toBe(0);
   expect(await main(['runtime', 'install'])).toBe(1);
   expect(await invoke('unknown')).toBe(1);
   expect(await invoke('install', '--environment', '../escape')).toBe(1);
@@ -120,6 +139,9 @@ it('invalidates failed installs and refuses untrusted prefixes, bad tokens or in
   fs.writeFileSync(path.join(root, 'broken'), '');
   expect(await invoke('install')).toBe(1);
   expect(fs.existsSync(installed)).toBe(false);
+  expect(await invoke('acquire')).toBe(1);
+  expect(console.error).toHaveBeenCalledWith(expect.stringContaining('RECEIPT_MISSING'));
+  expect(await invoke('end')).toBe(1);
   fs.unlinkSync(path.join(root, 'broken'));
   fs.writeFileSync(path.join(root, 'change'), '');
   expect(await invoke('install')).toBe(1);
@@ -137,4 +159,58 @@ it('invalidates failed installs and refuses untrusted prefixes, bad tokens or in
   fs.symlinkSync(sandbox, path.join(root, '.pixi/pc-runtime/escape'));
   expect(await invoke('install', '--environment', 'escape')).toBe(1);
   expect(fs.existsSync(path.join(sandbox, 'users'))).toBe(false);
+});
+
+it('drains across environments without blocking releases and holds admissions through acceptance', async () => {
+  const primary = ['--primary', root];
+  const info = path.join(root, 'info.json');
+  const data = read(info);
+  data.environments_info.push({ name: 'explore', prefix: path.join(root, '.pixi/envs/explore') });
+  fs.writeFileSync(info, JSON.stringify(data));
+  const file = path.join(root, '.pixi/pc-runtime-maintenance.json');
+  const explore = ['--environment', 'explore'];
+  const invoke = (op: string, ...args: string[]) => run(op, root, ...primary, ...args);
+  await install(...primary);
+  expect(await invoke('acquire')).toBe(0);
+  const job = last().token;
+  const owner = await begin(...primary);
+  const maintain = (op: string, ...args: string[]) => run(op, root, ...owner, ...args);
+  expect(read(file)).toMatchObject({ state: 'draining', maintenance: owner.at(-1) });
+  expect(await invoke('begin')).toBe(1);
+  expect(await invoke('acquire')).toBe(1);
+  expect(await maintain('enter')).toBe(1);
+  expect(await maintain('install', ...explore)).toBe(1);
+  expect(fs.existsSync(path.join(root, '.pixi/pc-runtime.busy'))).toBe(false);
+  expect(await invoke('release', '--token', job)).toBe(0);
+  expect(await invoke('enter', '--maintenance', 'stale')).toBe(1);
+  expect(await maintain('enter')).toBe(0);
+  expect(read(file).state).toBe('exclusive');
+  expect(() => withRuntimeSafeUpdate(root, 'unknown', () => true)).toThrow('Maintenance');
+  expect(await invoke('acquire')).toBe(1);
+  expect(await maintain('install', ...explore)).toBe(0);
+  expect(read(file).pending).toEqual(['explore']);
+  expect(await maintain('end')).toBe(1);
+  expect(await maintain('acquire', ...explore)).toBe(0);
+  const probe = last().token;
+  expect(read(path.join(root, '.pixi/pc-runtime/explore/users', probe)).directory).toBe(root);
+  expect(await maintain('install')).toBe(1);
+  expect(await maintain('end')).toBe(1);
+  expect(await invoke('release', ...explore, '--token', probe)).toBe(0);
+  expect(await maintain('end')).toBe(0);
+  expect(fs.existsSync(file)).toBe(false);
+  expect(await maintain('acquire')).toBe(1);
+  expect(await invoke('acquire')).toBe(0);
+});
+
+it('blocks consumers on unreadable or incompatible persisted maintenance records', async () => {
+  const file = path.join(root, '.pixi/pc-runtime-maintenance.json');
+  const primary = ['--primary', root];
+  await begin(...primary);
+  const record = read(file);
+  for (const bad of [null, { ...record, state: 'open' }, { ...record, maintenance: '' }, { ...record, pending: null }]) {
+    fs.writeFileSync(file, JSON.stringify(bad));
+    expect(await run('acquire', root, ...primary)).toBe(1);
+    expect(console.error).toHaveBeenLastCalledWith(expect.stringContaining('RUNTIME_MAINTENANCE'));
+    expect(read(file)).toEqual(bad);
+  }
 });
