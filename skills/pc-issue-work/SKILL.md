@@ -35,7 +35,7 @@ At **any** `blocked` or `failed` exit, including early stops, complete the [work
 
 ### Step 1: Input and prerequisite verification
 
-Verify that all external prerequisite dependencies and requirements are satisfied before modifying any files.
+Identify the [required checks](../lib/project-quality.md#check-the-engineering-requirements) for this issue and resolve their execution routes, including remote tests. Verify all external prerequisites for this delivery before modifying any files.
 
 Before project execution, follow [the runtime contract](../pc-workspace/references/runtime.md).
 Report missing dependencies for primary maintenance. Do not install them in the feature worktree.
@@ -141,11 +141,11 @@ Before creating the final delivery commit, pass all applicable project quality g
 ## Quality Requirements & Completion Criteria
 
 A task is complete only when all criteria are met:
-1. **Functional verification:** The required delivery suite passes.
+1. **Functional verification:** Map each required behavioral check to passing evidence for the final tree in the receipt. Document any [permitted deferrals](../lib/project-quality.md#check-the-engineering-requirements) separately. Repair failures and rerun affected checks before reporting success.
 2. **Static verification:** Every applicable static gate passes for the final tree.
 3. **Test budget:** Changed tests meet the project quality policy.
 4. **External compute gate (conditional):**
-   - **Pure-code / local tasks (no external or HPC jobs required):** Explicitly record `external_compute: "none"` in the receipt and compact `result`.
+   - Record `external_compute: "none"` in the receipt and compact `result` only when the delivery requires and uses no external jobs. Remote tests and audits count even for code-only changes. For reused remote results, cite the original job and delivery evidence.
    - **Tasks requiring HPC or remote computation:** Reporting `execution_status: "succeeded"` or creating the final delivery commit while any required job is `submitted`, `pending`, or `running` is strictly forbidden. Remote/HPC completion requires both (a) verified terminal job or process success with its exit status and (b) publishing outputs from the task-owned `scratch` to the durable remote project root via `deliver-artifacts.py` per [remote artifact delivery](../pc-workspace/references/remote-delivery.md) (never leaving `checked_artifacts` in scratch or reporting `artifact_delivery` as a free-text string), with verified output artifacts on the durable root and passing post-run validation checks before Step 4 and Step 5 complete.
 5. **Workspace check:** Complete Step 5, remove disposable outputs eligible for immediate removal and confirm a clean worktree including staged and untracked files. For direct invocation, [finish the handoff](../pc-workspace/references/environment.md#issue-work-handoff) after verified delivery.
 6. **Self-review:** Step 4 is complete for the delivered changes, with evidence for required reviews and any skeptic skip.
@@ -161,7 +161,7 @@ A task is complete only when all criteria are met:
      - Each exception contains only `mode` and a nonempty `reason`.
    - `quality_gates`: `"passed"` unless the [committed source layout gate](../lib/project-quality.md#snakemake-source-layout) applies. Then return `{"status":"passed","layout_report":"<absolute JSON path>"}` after `layout-gate` accepts the report for its selected trees. A `--source-only` preflight cannot satisfy delivery.
    - `research_state_impact`: `"required"` | `"none"` and `research_impact_reason` (explaining whether new scientific findings, experimental outcomes, or research decisions require updating `research-state/`)
-   - `external_compute`: `"none"` for local work, or one job object / nonempty list covering every required job. Each job object carries `status: "completed"`, string `job_id` (the scheduler ID or host-qualified process identifier), successful `exit_code` (`0` / `"0"` / `"0:0"`), job-level `provenance` (how this job produced the outputs or verified permitted reuse), and `artifact_delivery` set verbatim to the structured JSON object returned by `deliver-artifacts.py` (`{ outcome: "delivered", project_root, verified_files, checked_artifacts }`, per [remote artifact delivery](../pc-workspace/references/remote-delivery.md)). Job-level `checked_artifacts` is optional when already in `artifact_delivery`; do not duplicate `checked_artifacts` or add `provenance` inside `artifact_delivery`.
+   - `external_compute`: `"none"` only as allowed by the external compute gate above, or one job object / nonempty list covering every required job, including verification. Each job object carries `status: "completed"`, string `job_id` (the scheduler ID or host-qualified process identifier), successful `exit_code` (`0` / `"0"` / `"0:0"`), job-level `provenance` (how this job produced the outputs or verified permitted reuse), and `artifact_delivery` set verbatim to the structured JSON object returned by `deliver-artifacts.py` (`{ outcome: "delivered", project_root, verified_files, checked_artifacts }`, per [remote artifact delivery](../pc-workspace/references/remote-delivery.md)). Job-level `checked_artifacts` is optional when already in `artifact_delivery`; do not duplicate `checked_artifacts` or add `provenance` inside `artifact_delivery`.
    Do NOT hand-list `changed_paths` in compact `result` JSON — the kernel collects touched Git paths deterministically from Git. Keep supporting gate outputs (including pipeline verification tier L1/L2/L3 when applicable), reviews, repairs, finding dispositions, and any skeptic skip reason in the receipt. Report actual blockers or scope decisions through their normal outcomes.
 3. **Summary:** Concise report of implementation details and verification evidence.
 4. **Environment:** `repository` (`owner/repo`), absolute `working_directory` / `worktree`, `branch`, `baseBranch`, and final verified `commit` SHA. Refresh `commit` after implementation so the next worker can validate the delivered HEAD. Include this context in any assigned result file, including blocked or rework results when available.

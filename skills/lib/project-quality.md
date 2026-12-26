@@ -19,10 +19,14 @@ For example, adopting an experiment's existing output for a paper brings the pro
 
 ## Check the engineering requirements
 
+Determine the required checks before choosing where to run them. Trace changes to code, tests, interfaces, configuration, dependencies and workflows through affected callers. Focus development tests on affected behavior. At delivery, require passing results for that behavior and the entire prescribed suite, regardless of execution location. Explain why tests are inapplicable when skipping them for purely mechanical edits.
+
+Reuse [applicable evidence](#reuse-evidence-and-report-gaps) and run every remaining check whose prerequisites are available. Defer a check only when a missing prerequisite prevents it, the plan explicitly assigns it to a downstream task, and neither the current issue nor a mandatory project gate requires it now. Record evidence of the missing prerequisite, the responsible task and which work must wait for the check to pass. If a check due now cannot run, including during a remote outage, report `blocked` with the recovery action. Request replanning if the dependency order prevents acceptance.
+
 Use the project entry point locally for local-only projects. When `.paper-craft/compute.md` or configured `compute` settings exist, follow its execution boundaries and check `packages/workspace/src/config-cli.ts compute resolve` / `compute local-check` (supporting both `--command "<cmd>"` and `--runtime pixi --task <name> [--environment <env>]`), routing static checks and tests separately when required. For authorized managed Pixi named tasks on a workstation, run via `packages/workspace/src/config-cli.ts compute run-local --runtime pixi --task <name> [--environment <env>] --repo-dir "<checkout>"`; for policy-agnostic synchronous execution on local or portable remote hosts, use `packages/workspace/src/cli.ts runtime run --repo-dir "<checkout>" --task <name> [--environment <env>]`. Use check-only commands for assessment. A combined command is valid only where every component may run.
 
 - Keep passing whole-project gates whole. With legacy failures, scope formatting and file-local lint to added and modified files, expanding for cross-file rules. Use a baseline only where incremental checking cannot reliably isolate regressions. Apply full standards to new formal code.
-- Type-check the whole applicable project by default. During development focus tests on affected behavior. At delivery require the entire prescribed suite. Changes to rules, tool configuration or dependencies invalidate affected checks across their full scope.
+- Type-check the whole applicable project by default. Changes to rules, tool configuration or dependencies invalidate affected checks across their full scope.
 - Apply [test budget](../pc-test-budget/SKILL.md) to changed tests and [Snakemake verification tiers](../pc-pipeline-snakemake/references/smoke.md#change-surface-verification-tiers-l1--l2--l3) to pipeline changes. Record the tier and rationale.
 
 ## Snakemake source layout
@@ -67,7 +71,7 @@ Treat a confirmed blocking defect or `[SUSPECT]` claim as requiring correction. 
 
 ## Reuse evidence and report gaps
 
-For each requirement, reuse a passing result only if it covers the current scope and purpose and its relevant inputs, configuration, command and required environment still match. Include uncommitted content, data provenance and the exact claim where relevant. After repairs, repeat affected checks and obtain fresh independent review of changed logic, contracts or conclusions. Document why any mechanical edit leaves prior review valid.
+For each requirement, trace reused evidence to the original passing result and its supporting logs or report. Verify coverage of the current scope and purpose, including the exact claim and data provenance where relevant. Check that no change to the tested code (including uncommitted content), inputs, dependencies, configuration, command or environment affects the result. Document why reuse remains valid. After repairs, repeat affected checks and obtain fresh independent review of changed logic, contracts or conclusions.
 
 Record scope, purpose, checked revision, commands, environments, outcomes, review findings and reuse or skip reasons in the existing report or receipt. Distinguish confirmed defects requiring repair from missing evidence or unavailable execution requiring recovery. A required check with no applicable files or tests needs explicit scope justification. Tool availability, missing results and partial review cannot certify a pass. Report which requirements remain unmet and the next action for each.
 

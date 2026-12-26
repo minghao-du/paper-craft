@@ -75,7 +75,7 @@ If an open PR already exists, update its title/body (`gh pr edit`) when needed s
 
 ### Step 2: Pre-merge gate (Orchestrated vs Manual/Unreviewed)
 
-Check the [applicability of prior evidence](../lib/project-quality.md#reuse-evidence-and-report-gaps) against the delivered revision, scope and current claims before choosing a path. Preserve the assigned HEAD and PR identity checks on both paths.
+Derive the [required checks and permitted deferrals](../lib/project-quality.md#check-the-engineering-requirements) from the project policy, delivered changes and any linked issue. Match each required check to [passing evidence](../lib/project-quality.md#reuse-evidence-and-report-gaps) for the delivered HEAD, scope and claims. Verify the prerequisite and plan for each deferral. Missing results or unsupported deferrals require review through `pc-pr-review` even when review and layout previously passed. On both paths, preserve the assigned HEAD and PR identity checks and resolve all evidence gaps before Step 3.
 
 - **Orchestrated branch with current evidence** (the assigned envelope supplies `inputs.parameters.review_evidence` for the delivered HEAD and the predecessor covers the current scope, claims and quality gates):
   Save that object verbatim to a separate absolute JSON file outside the checkout. Never reconstruct it from the receipt or an old `self_review` string. Run [`capture` from the pull request evidence helper](../pc-pr-review/references/pr-evidence.md) to save the capture JSON outside the checkout, then proceed directly to Step 3 with `land --enforce-hygiene`.
