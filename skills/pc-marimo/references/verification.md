@@ -3,7 +3,8 @@
 Use the approved exploration launcher for all commands. Run trusted notebooks only. Use fresh output paths. A missing runtime or input leaves the affected check pending.
 
 - On creation or edit run `marimo check --strict "$notebook"`. For analysis changes, execute headlessly and compare counts and key values with independently selected source records. For consequential results repeat on the target data.
-- For a control change or live request, open the authenticated app, change a meaningful control, check the updated result against the selected data and restore the default. For a configured Pixi project use the [workstation commands](../SKILL.md#open-a-project-notebook). For standalone local viewing use a free port and a private file containing a random token. Reserve `marimo edit` for explicit code editing.
+- For a control change or live request, open the authenticated app, change a meaningful control and check the updated result against the selected data. For comparative plots, confirm the same value retains its position or color across settings unless rescaling is labeled. Check that an empty selection clears the previous result. Restore the default.
+- For a configured Pixi project use the [workstation commands](../SKILL.md#open-a-project-notebook). For standalone local viewing use a free port and a private file containing a random token. Reserve `marimo edit` for explicit code editing.
 
   ```sh
   marimo -q run --headless --no-sandbox --host 127.0.0.1 --port "$port" \
@@ -15,7 +16,14 @@ Use the approved exploration launcher for all commands. Run trusted notebooks on
 
 ## Exercise the template and examples
 
-Work in a disposable directory with copies of the sources. The [template](../templates/notebook.py) uses marimo and Matplotlib. Run `marimo check --strict notebook.py` and `MPLBACKEND=Agg python notebook.py`. Batch B at 6 selects 5 of 30 with mean 6.60. At 10 expect no matches and all 30 dots still visible. Restore 6. For an editor preview open the copy with `marimo edit notebook.py` to see native cell borders and folded code.
+Work in a disposable directory with copies of the sources. The [template](../templates/notebook.py) uses marimo and Matplotlib. Run `marimo check --strict notebook.py` and `MPLBACKEND=Agg python notebook.py`. Check the same values in the app.
+
+- At 6, A selects 18 of 30 (60.0%) and B selects 5 of 30 (16.7%) with mean 6.60. At 7, B drops to 2 of 30 as all three scores of 6 leave together.
+- At 0 both diamonds sit at 100% and all 30 dots for B are filled. At 10 both diamonds sit at 0%, both means are absent and all 30 dots are hollow. Check that the diamonds align with the bold score tick and remain fully visible. Restore 6.
+- In a copy, increase B's count at score 4 from 7 to 12. Check B shows 5 of 35 (14.3%) and all 12 dots fit. Switching to A must preserve both rows' values and the axis limits.
+- Set B's counts to `[0] * 11` in the copy. Its panel and table should say “No samples” with no diamond or percentage. A should still show 60.0%.
+
+For an editor preview open the copy with `marimo edit notebook.py` to see native cell borders and folded code.
 
 The exploration example uses marimo alone. Its input is a small UTF-8 CSV with one unitless score per observation.
 

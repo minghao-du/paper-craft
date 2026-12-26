@@ -40,7 +40,9 @@ See [exploration.py](examples/exploration.py) for CSV filtering and headless JSO
 - Keep inexpensive exploration in cells. Extract reusable, complex or consequential methods into independently testable modules. Run heavy or repeated preparation upstream, including small summaries or partitioned tables for interactive queries. Formal pipelines must run independently of marimo.
 - Budget for repeated execution, memory, I/O and library threads even on one CPU. Read only needed partitions and columns. Load data independently of controls. Separate filtering from presentation. Gate slow queries behind explicit submission and key caches by input version and analysis settings.
 - Give each shared name one defining cell. Return shared names as a tuple, pass them as consuming cell arguments and prefix cell-local names with `_`. Keep dependencies acyclic. Read widget values in downstream cells. Display the result as the last expression before the generated return.
-- Keep reactive updates free of writes. Share calculations across interactive, headless and export paths. For quantitative figures use one figure builder and apply pc-plot's scientific and rendering criteria.
+- Keep reactive updates free of writes. Share calculations across interactive, headless and export paths. For quantitative figures use one figure builder and apply [pc-plot's comparison and rendering criteria](../pc-plot/SKILL.md#design-and-review-the-comparison).
+- Set category order, axis limits, bins and colors before filtering. Label adaptive scales or rankings. Show groups together and use the selector for detail. Keep the full distribution visible and distinguish selected observations by shape or fill as well as color.
+- At a shared cutoff, report each group's selected count, total and fraction. For sensitivity analysis, align each group's qualifying fractions by cutoff. Mark the active value even at 0% and 100%. Label groups with no samples and omit their undefined fractions.
 
 ## Verify and hand off
 
