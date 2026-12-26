@@ -23,17 +23,19 @@ Proceed when every in-scope question and consequential output inspected has a co
 
 Use the [presentation guide](references/presentation.md) to assign each finding a place in the reading order. For a targeted refresh, include affected comparisons and dependent summaries. Reconsider the full set when a question concludes, research direction changes or paper preparation begins.
 
+Before designing or redesigning figures or tables, ask [pc-retrieval](../pc-retrieval/SKILL.md#2-answer) how prior papers present similar comparisons. Pass the project directory, source limits and any verified examples from the caller. Consider how authors align panels, encode uncertainty or group columns. Adopt only conventions that clarify the project's own results.
+
 For each proposed display, identify the reader's comparison, source, choice of medium and what to reuse or change. For a plan only, return these decisions and gaps here. For a review only, audit the existing set in step 4.
 
 ## 3. Produce and verify
 
-Limit computation to lightweight preparation of saved results, such as filtering, reshaping and aggregating under established definitions. Report missing experiments, fits, simulations or new statistical analyses as evidence gaps. Label unexpected patterns exploratory and propose checks without running new research.
+Build displays independently from saved project results. Limit computation to lightweight preparation, such as filtering, reshaping and aggregating under established definitions. Report missing experiments, fits, simulations or new statistical analyses as evidence gaps. Label unexpected patterns exploratory and propose checks without running new research.
 
 - Use [pc-plot](../pc-plot/SKILL.md) for quantitative figures and its export checks. Default to research drafts unless finished assets are requested. Use [pc-marimo](../pc-marimo/SKILL.md) only when interactive investigation is useful.
 - Generate and check scientific tables with the [table guide](references/tables.md).
 - Reuse the same transformations and builders across research and publication layouts. Keep reproducible source in the project and full outputs at durable artifact locations. Preserve earlier evidence when replacing a display in the current set.
 
-Verify each retained display against current inputs and inspect changed exports at reading size. Withhold stale or unverifiable displays from current evidence and identify what prevents verification.
+Verify each retained display against current inputs and inspect changed exports at reading size. Check against the examples for copied artwork, traced marks, replicated distinctive layouts or closely paraphrased captions. Redesign or rewrite any such matches. Withhold stale or unverifiable displays from current evidence and identify what prevents verification.
 
 ## 4. Audit coverage and update the report
 

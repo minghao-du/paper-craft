@@ -80,6 +80,8 @@ Select the branch matching the caller or user intent and complete it to its crit
 2. Inspect `inspect --topic` provenance `paper_id`s only when formal literature citations are required or a claim is contested or under-specified; follow allowed local primary text or report closed-scope hits as `out_of_scope_lead`s.
 3. When `open` and local sources leave gaps unresolved, invoke [pc-asta](../pc-asta/SKILL.md) for external passages and reconcile with local evidence.
 
+For **style examples**, match the section's purpose or the reader's comparison. Inspect the original passage, table or figure in context. Verify visual details by viewing the in-scope image or PDF page (`get` returns `pdfPath` when available). A caption alone supports only observations about its text. Summarize transferable techniques and their purpose, citing the passage or the paper and figure, table or page number. Keep style guidance separate from scientific evidence. If examples are unavailable, report the gap so the caller can proceed with its own guides.
+
 **Done when:** findings cite exact locations per [paper evidence rules](../lib/paper-evidence.md), separate reported findings from inference, preserve qualifying conditions, and state unresolved gaps or `out_of_scope_lead`s.
 
 ### 3. Verify

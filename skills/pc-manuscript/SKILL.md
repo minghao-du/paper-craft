@@ -23,13 +23,17 @@ If nothing warrants a revision, explain why and stop without edits. Otherwise pr
 
 Re-read affected files. Use the author's template, directory and build recipe. For a new paper without a template, copy the [article starter](templates/main.tex) to `manuscript/main.tex`. Preserve coauthor comments, local edits, bibliography entries and text outside the agreed changes.
 
+Before drafting or revising prose or captions, ask [pc-retrieval](../pc-retrieval/SKILL.md#2-answer) how comparable papers handle the same task, such as introducing a comparison or qualifying a finding. Pass the project directory, source limits and any verified passages from the literature check. Take only general writing techniques from the examples. Set them aside and write from the project's evidence in the author's voice.
+
 Follow the [writing guide](references/writing.md). Rewrite affected passages in place, replacing superseded wording and cutting repetition. Include only what readers need to understand and judge the argument, including consequential null results, counterexamples and limitations. Leave unwritten sections absent. Keep progress notes, evidence inventories and proposed work in chat.
 
-Reuse verified figures and tables. For missing, outdated or unsuitable displays, call [pc-results](../pc-results/SKILL.md) for **generation only** using the [figure and table guidance](references/evidence.md#figures-and-tables). Integrate the text, citations, floats and captions across all affected sections in one pass.
+Reuse verified figures and tables. For missing, outdated or unsuitable displays, call [pc-results](../pc-results/SKILL.md) for **generation only** using the [figure and table guidance](references/evidence.md#figures-and-tables). Pass along source limits and relevant example locators. Integrate the text, citations, floats and captions across all affected sections in one pass.
 
 If new evidence changes the agreed conclusion, creates an unresolved conflict or requires a wider scope, finish independent edits and seek confirmation for the affected changes only.
 
 ## 3. Verify and return
+
+Check revised prose and captions against the examples. Rewrite any borrowed phrasing, close paraphrase or imitation of a distinctive argument structure. Independently verify and cite any substantive ideas drawn from prior work.
 
 Run the [revision checks](references/verification.md) and repair mechanical issues. When completing a paper, also run the [whole-paper checks](references/verification.md#whole-paper-checks) across the main text and supplements.
 
