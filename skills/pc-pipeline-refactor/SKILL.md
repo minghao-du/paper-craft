@@ -27,7 +27,7 @@ For the supplied target and scope, apply these constraints.
 - **Clean cutover:** Apply `cutover` to everything in scope. Record consumers outside the repository that depend on legacy paths or interfaces in the ledger's Breaking Changes and leave their follow-up to the caller.
 - **Out-of-scope guardrail:** If computational logic changes or scientific parameter alterations are required, do NOT alter them or expand the task. Report `out_of_scope` with the rationale.
 - **Professional conclusions:**
-  - `completed`: Pipeline files reorganized and paths synced with verification evidence (`changedFiles`, `verificationEvidence`). For execution include the full verified HEAD SHA in `result.commit` and [delivery review evidence](../lib/project-quality.md#delivery-review-evidence) in `result.self_review`.
+  - `completed`: Pipeline files reorganized and paths synced with verification evidence (`changedFiles`, `verificationEvidence`). Include the [execution outputs](#task-outputs).
   - `plan_ready`: Audit completed and migration ledger generated for caller/human review (`ledgerPath` defaulting to `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md`, `proposedChanges`, `summary`). No files moved or modified.
   - `no_change`: The supplied scope contains no pipeline work or its layout already conforms. Record the evidence for that finding in `verificationEvidence`.
   - `out_of_scope`: Computational or scientific logic changes required. Identify affected objectives, rationale, changes already made, current consistency, and remaining recovery work.
@@ -176,7 +176,8 @@ Verification steps:
    - Check the affected target or a supported batch first; expand to the full production DAG when that risk requires it, rather than checking every stage by default.
    - If a check stops making progress, identify the bottleneck and remaining question, then narrow it where coverage permits. Continue necessary checks and report unfinished checks as incomplete.
 4. **Project quality and independent review**:
-   - Apply the [project quality assessment](../lib/project-quality.md) to the full migration before committing. Credit matching smoke and test results above. Resolve findings within the approved ledger, repeat affected checks and reviews, and include their evidence in `verificationEvidence`. Report unresolved requirements as `blocked` with the ledger intact.
+   - Read and apply the [project quality assessment](../lib/project-quality.md), including the [shared review policy](../lib/project-quality.md#assign-independent-judgments), to the full migration before committing. Require independent engineering review of the rewiring and any code used for formal runs, and independent scientific review of each computational conclusion produced or relied on. Check prior reviews against the final code, results and claims, even with zero diff, and obtain any missing reviews.
+   - Credit matching smoke and test results above. Resolve findings within the approved ledger, repeat affected checks and reviews, and include their evidence in `verificationEvidence`. For any unmet requirement, including incomplete review, keep the ledger intact and report `blocked` with the gap and recovery action.
 5. **Git Tree Inspection & Commit**:
    - Inspect `git status` and `git diff --stat` to verify that only expected path migrations and rewiring changes are staged.
    - Commit changes with a descriptive message summarizing structural changes, unnumbered 6-plane `<stage>[/<substage>]` modules, `_contracts.smk`, `src/<pkg>/` extraction, and profile/config consolidation. When the ledger's Breaking Changes section lists external consumers (`!= None`), include those Breaking Changes in the commit message body so they remain in Git history.
@@ -204,3 +205,7 @@ Local Git working tree is clean, synchronized with upstream, and the temporary m
 2. **Git commits:** Clean commits preserving history (`git mv`), including any Breaking Changes in the commit message body.
 3. **Verification logs:** Small-data smoke execution output and DAG dry-run logs.
 4. **Report to caller:** Report the git diff summary or changed files list and verification logs directly to the caller.
+   For `completed` execution only, report the full verified HEAD SHA in `result.commit` and both dimensions in `result.self_review` per the [shared rules and examples](../lib/project-quality.md#delivery-review-evidence).
+   - `engineering.mode` is `independent` or `inline` (pure text exception). `scientific.mode` is `independent` or `not_applicable` (no computational conclusion produced or relied on).
+   - Each `independent` review requires `reviewer_id` and `verdict: "pass"`. Use distinct reviewers. For reuse, retain the original reviewer ID and verdict and supply both `reused_from` and `reuse_reason`.
+   - Each exception contains only `mode` and a nonempty `reason`.

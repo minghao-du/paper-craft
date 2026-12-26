@@ -301,6 +301,8 @@ The lifecycle kernel (`packages/orchestrator/src/cli.ts`) provides five operatio
 
 ### Dispatch Request
 
+Use `objective` to state the task-specific goal. Never weaken, replace or reinterpret the target skill's mandatory requirements, including when they apply.
+
 Write a JSON object to an absolute file path using a JSON serializer. Supply non-empty `request_id` and `objective`. Supply `stage` unless a v3 selection is pending. Assign a unique `request_id` within the run for each intended launch and retain the original request for retries. Static stage configuration (fixed skill provider target, instructions/templates, configs) is extracted directly from the workflow snapshot, but an explicit `provider` (with `type: "skill"` and non-empty `target`) may be passed.
 
 ```json
