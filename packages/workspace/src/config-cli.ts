@@ -6,8 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { auditWorkspaceProject } from './audit.js';
 import {
+  hasRemoteComputeRoutes,
   isLocalCheckAllowed,
+  isLocalRuntimeTaskAllowed,
   resolveRoute,
+  validateCompute,
   type ComputeRouteName,
 } from './compute-config.js';
 import {
@@ -26,6 +29,7 @@ import {
   type WorkspaceConfigInitPreparation,
 } from './initialization.js';
 import { planRemoteRun } from './remote-plan.js';
+import { runRuntimeTask } from './runtime.js';
 
 const options = {
   'repo-dir': { type: 'string' as const },
@@ -41,6 +45,10 @@ const options = {
   'prune-unknown': { type: 'boolean' as const },
   route: { type: 'string' as const },
   command: { type: 'string' as const },
+  runtime: { type: 'string' as const },
+  task: { type: 'string' as const },
+  environment: { type: 'string' as const },
+  pixi: { type: 'string' as const },
   file: { type: 'string' as const },
   checkout: { type: 'string' as const },
   defaults: { type: 'boolean' as const },
@@ -63,7 +71,10 @@ Commands:
   validate                          Validate workspace configuration against repository and schema
   audit                             Audit repository config, .paper-craft/ contents, and Git hygiene as JSON
   compute resolve [--route cpu|gpu] Resolve compute configuration or a specific route backend
-  compute local-check --command <c> Check whether a command string matches compute.local_checks
+  compute local-check --command <c> | --runtime pixi --task <t> [--environment <e>]
+                                    Check whether a command or managed Pixi task matches compute.local_checks
+  compute run-local --runtime pixi --task <t> [--environment <e>] [--pixi <abs-path>]
+                                    Run an authorized managed Pixi task via the primary manifest
   compute set --file <json>         Replace the compute section atomically after full validation
   remote-plan --route <r> --checkout <path>
                                     Generate a remote run-workspace plan and staging manifest as JSON
@@ -82,6 +93,10 @@ Options:
   --prune-unknown               Strip keys outside the canonical config schema on init
   --route <cpu|gpu>             Compute route ('cpu' or 'gpu')
   --command <cmd>               Command string for compute local-check
+  --runtime <pixi>              Managed runtime name for compute local-check / run-local
+  --task <name>                 Managed runtime task name for compute local-check / run-local
+  --environment <name>          Managed runtime environment name (default: 'default')
+  --pixi <abs-path>             Absolute path to pixi executable for compute run-local
   --file <path>                 JSON file path for compute set
   --checkout <path>             Local checkout path for remote-plan
   --defaults, --yes             Accept defaults non-interactively
@@ -364,14 +379,60 @@ function cmdCompute(
         return 0;
       }
       case 'local-check': {
-        if (typeof values.command !== 'string') {
-          throw new Error('compute local-check requires --command "<cmd>".');
+        const hasCommand = typeof values.command === 'string';
+        const hasManaged =
+          values.runtime !== undefined || values.task !== undefined || values.environment !== undefined;
+        if (hasCommand === hasManaged) {
+          throw new Error(
+            'compute local-check requires either --command "<cmd>" or --runtime pixi --task <name> [--environment <env>].',
+          );
         }
         const config = resolveWorkspaceConfig({ repoDir, requireFile: true });
         const compute = requireComputeConfig(config);
-        const allowed = isLocalCheckAllowed(compute, values.command);
+        let allowed: boolean;
+        if (hasCommand) {
+          allowed = isLocalCheckAllowed(compute, values.command as string);
+        } else {
+          if (values.runtime !== 'pixi' || typeof values.task !== 'string' || !values.task.trim()) {
+            throw new Error(
+              'compute local-check with managed runtime requires --runtime pixi --task <name> [--environment <env>].',
+            );
+          }
+          allowed = isLocalRuntimeTaskAllowed(compute, {
+            runtime: 'pixi',
+            task: values.task,
+            environment: typeof values.environment === 'string' ? values.environment : undefined,
+          });
+        }
         console.log(JSON.stringify({ allowed }, null, 2));
         return 0;
+      }
+      case 'run-local': {
+        if (values.runtime !== 'pixi' || typeof values.task !== 'string' || !values.task.trim()) {
+          throw new Error(
+            'compute run-local requires --runtime pixi --task <name> [--environment <env>] [--pixi <abs-path>].',
+          );
+        }
+        if (values.pixi !== undefined && (typeof values.pixi !== 'string' || !path.isAbsolute(values.pixi))) {
+          throw new Error('--pixi must be absolute.');
+        }
+        const environment = typeof values.environment === 'string' ? values.environment : undefined;
+        const config = resolveWorkspaceConfig({ repoDir, requireFile: true });
+        const compute = requireComputeConfig(config);
+        if (
+          hasRemoteComputeRoutes(compute) &&
+          !isLocalRuntimeTaskAllowed(compute, { runtime: 'pixi', task: values.task, environment })
+        ) {
+          throw new Error(
+            `Local Pixi task '${values.task}' (environment '${environment ?? 'default'}') is not authorized in compute.local_checks.`,
+          );
+        }
+        return runRuntimeTask({
+          directory: repoDir,
+          environment,
+          task: values.task,
+          pixi: values.pixi,
+        }).exitCode;
       }
       case 'set': {
         if (typeof values.file !== 'string' || !values.file.trim()) {
@@ -380,6 +441,10 @@ function cmdCompute(
         const filePath = path.resolve(values.file);
         const rawText = fs.readFileSync(filePath, 'utf8');
         const parsedCompute: unknown = JSON.parse(rawText);
+        const computeErrors = validateCompute(parsedCompute, { rejectLegacyPixiCommands: true });
+        if (computeErrors.length) {
+          throw new Error(`Invalid compute configuration:\n  - ${computeErrors.join('\n  - ')}`);
+        }
         const saved = loadWorkspaceConfig({ repoDir });
         if (!saved) {
           throw new Error(
@@ -401,12 +466,12 @@ function cmdCompute(
       }
       case undefined:
         process.stderr.write(
-          "Error: Missing compute subcommand. Expected 'resolve', 'local-check', or 'set'.\n",
+          "Error: Missing compute subcommand. Expected 'resolve', 'local-check', 'run-local', or 'set'.\n",
         );
         return 1;
       default:
         process.stderr.write(
-          `Error: Unknown compute subcommand '${action}'. Expected 'resolve', 'local-check', or 'set'.\n`,
+          `Error: Unknown compute subcommand '${action}'. Expected 'resolve', 'local-check', 'run-local', or 'set'.\n`,
         );
         return 1;
     }

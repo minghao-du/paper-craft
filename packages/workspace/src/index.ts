@@ -5,7 +5,15 @@
  */
 
 export * from './types.js';
-export { runtime, type RuntimeRequest } from './runtime.js';
+export {
+  inspectRuntimeReadiness,
+  runRuntimeTask,
+  runtime,
+  type RuntimeReadiness,
+  type RuntimeRequest,
+  type RunRuntimeTaskRequest,
+  type RunRuntimeTaskResult,
+} from './runtime.js';
 export { prepare } from './prepare.js';
 export { cleanup } from './cleanup.js';
 export { reconcilePrimaryCheckout } from './primary.js';
@@ -17,6 +25,12 @@ export {
   type DiffSummary,
 } from './git.js';
 export { assertEnvironmentHygiene } from './env-hygiene.js';
+export {
+  classifyWorktreeEnvDir,
+  isManagedPixiPath,
+  isSymlinkShareableRuntimeEnv,
+  type WorktreeEnvKind,
+} from './env-policy.js';
 export {
   SCHEMA_VERSION,
   CONFIG_REL_PATH,
@@ -51,15 +65,21 @@ export {
   requireComputeConfig,
 } from './config.js';
 export {
-  validateCompute,
-  resolveRoute,
+  hasRemoteComputeRoutes,
+  isLegacyRawPixiCommand,
   isLocalCheckAllowed,
-  type ComputeRouteName,
-  type ComputeTransport,
+  isLocalRuntimeTaskAllowed,
+  resolveRoute,
+  validateCompute,
   type ComputeBackendConfig,
-  type ComputeLocalCheck,
   type ComputeConfig,
+  type ComputeLocalCheck,
+  type ComputeManagedPixiLocalCheck,
+  type ComputeRouteName,
+  type ComputeStandaloneLocalCheck,
+  type ComputeTransport,
   type ResolvedComputeBackend,
+  type ValidateComputeOptions,
 } from './compute-config.js';
 export {
   planRemoteRun,

@@ -387,6 +387,8 @@ const FORBIDDEN_PLAN_ACCEPTANCE_KEYS = [
   "no-change-dispatch-id",
   "skip_stages",
   "skip-stage",
+  "suspend_owned_paths",
+  "suspend-owned-path",
   "options",
   "option",
 ] as const;
@@ -405,6 +407,8 @@ const RESOLVE_ALLOWED_FIELDS = [
   "landing-dispatch-id",
   "skip_stages",
   "skip-stage",
+  "suspend_owned_paths",
+  "suspend-owned-path",
 ];
 
 export function parseResolveOptions(
@@ -553,6 +557,31 @@ export function parseResolveOptions(
     }
   }
 
+  const rawSuspendPaths = raw.suspend_owned_paths ?? raw["suspend-owned-path"];
+  let suspendOwnedPaths: string[] | undefined = undefined;
+  if (rawSuspendPaths !== undefined) {
+    if (
+      !Array.isArray(rawSuspendPaths) ||
+      rawSuspendPaths.length === 0 ||
+      rawSuspendPaths.some((p) => typeof p !== "string" || !p.trim())
+    ) {
+      throw new Error(
+        "Field 'suspend_owned_paths' must be a non-empty array of non-empty strings.",
+      );
+    }
+    if (decision !== "continue") {
+      throw new Error(
+        `Field 'suspend_owned_paths' is only allowed with decision 'continue', got '${decision}'.`,
+      );
+    }
+    if (landingDispatchId || noChangeDispatchId) {
+      throw new Error(
+        "Field 'suspend_owned_paths' cannot be combined with delivery settlement flags.",
+      );
+    }
+    suspendOwnedPaths = rawSuspendPaths.map((p) => p.trim());
+  }
+
   return {
     receipt_root:
       typeof raw.receipt_root === "string" ? raw.receipt_root.trim() : "",
@@ -567,6 +596,9 @@ export function parseResolveOptions(
     ...(Array.isArray(raw.options) ? { options: raw.options as string[] } : {}),
     ...(skipStages && skipStages.length > 0
       ? { skip_stages: skipStages }
+      : {}),
+    ...(suspendOwnedPaths
+      ? { suspend_owned_paths: suspendOwnedPaths }
       : {}),
   };
 }

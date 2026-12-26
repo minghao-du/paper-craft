@@ -19,7 +19,7 @@ For example, adopting an experiment's existing output for a paper brings the pro
 
 ## Check the engineering requirements
 
-Use the project entry point locally for local-only projects. When `.paper-craft/compute.md` or configured `compute` settings exist, follow its execution boundaries and check `packages/workspace/src/config-cli.ts compute resolve` / `compute local-check`, routing static checks and tests separately when required. Use check-only commands for assessment. A combined command is valid only where every component may run.
+Use the project entry point locally for local-only projects. When `.paper-craft/compute.md` or configured `compute` settings exist, follow its execution boundaries and check `packages/workspace/src/config-cli.ts compute resolve` / `compute local-check` (supporting both `--command "<cmd>"` and `--runtime pixi --task <name> [--environment <env>]`), routing static checks and tests separately when required. For authorized managed Pixi named tasks on a workstation, run via `packages/workspace/src/config-cli.ts compute run-local --runtime pixi --task <name> [--environment <env>] --repo-dir "<checkout>"`; for policy-agnostic synchronous execution on local or portable remote hosts, use `packages/workspace/src/cli.ts runtime run --repo-dir "<checkout>" --task <name> [--environment <env>]`. Use check-only commands for assessment. A combined command is valid only where every component may run.
 
 - Keep passing whole-project gates whole. With legacy failures, scope formatting and file-local lint to added and modified files, expanding for cross-file rules. Use a baseline only where incremental checking cannot reliably isolate regressions. Apply full standards to new formal code.
 - Type-check the whole applicable project by default. During development focus tests on affected behavior. At delivery require the entire prescribed suite. Changes to rules, tool configuration or dependencies invalidate affected checks across their full scope.
@@ -27,7 +27,7 @@ Use the project entry point locally for local-only projects. When `.paper-craft/
 
 ## Snakemake source layout
 
-Apply this independent static gate at every verification tier, including L1. It covers changes to `workflow/`, `config/`, `tests/`, `resources/` and standalone Slurm scripts in projects with `workflow/Snakefile` or `workflow/rules/`. Include moves, deletions and new files. Full migration audits still inspect all planes. A project runner counts only if it covers this gate.
+Apply this independent static gate at every verification tier, including L1. It covers changes to `workflow/`, `config/`, `tests/` and `resources/` in projects with `workflow/Snakefile` or `workflow/rules/`. Include moves, deletions and new files. Check standalone launchers separately against the selected platform procedure. Full migration audits still inspect all planes. A project runner counts only if it covers this gate.
 
 Use the installed [layout analyzer](../pc-pipeline-snakemake/scripts/check_pipeline_layout.py) on an authorized route. Respect the project's exact command and scope for local checks. Use an approved runner when required. The analyzer reads source and Git objects without loading the workflow. For a Git-free execution route, use the [source transfer procedure](../pc-pipeline-snakemake/references/smoke.md#git-free-layout-verification). If no route is authorized, report `blocked` and route the gap to pc-config.
 
@@ -37,7 +37,7 @@ Use the installed [layout analyzer](../pc-pipeline-snakemake/scripts/check_pipel
    python3 "<skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py" --repo-dir "<checkout>" --source-only --baseline "<merge-base>" --json
    ```
 
-   Repair new findings and historical findings affected by the change, including shared constraints such as multiple profiles for one backend. Keep unrelated historical findings visible for audit. If a repair exceeds the issue or migration authority, stop and report the required scope decision. Exit 1 means findings, so inspect the classification even when the command fails. Execution errors or incomplete output cannot establish compliance.
+   Repair new findings and historical findings affected by the change, including shared constraints such as multiple profiles for one executor. Keep unrelated historical findings visible for audit. If a repair exceeds the issue or migration authority, stop and report the required scope decision. Exit 1 means findings, so inspect the classification even when the command fails. Execution errors or incomplete output cannot establish compliance.
 
 2. **For committed delivery**, use the workspace quality decision below with the verified feature SHA and fetched target. For PR review and landing supply the captured base SHA and add `--integration`. Supply an existing report with `--layout-report "<absolute path>"` when available.
 
@@ -68,3 +68,19 @@ Treat a confirmed blocking defect or `[SUSPECT]` claim as requiring correction. 
 For each requirement, reuse a passing result only if it covers the current scope and purpose and its relevant inputs, configuration, command and required environment still match. Include uncommitted content, data provenance and the exact claim where relevant. After repairs, repeat affected checks and obtain fresh independent review of changed logic, contracts or conclusions. Document why any mechanical edit leaves prior review valid.
 
 Record scope, purpose, checked revision, commands, environments, outcomes, review findings and reuse or skip reasons in the existing report or receipt. Distinguish confirmed defects requiring repair from missing evidence or unavailable execution requiring recovery. A required check with no applicable files or tests needs explicit scope justification. Tool availability, missing results and partial review cannot certify a pass. Report which requirements remain unmet and the next action for each.
+
+## Delivery review evidence
+
+For successful issue work (including zero-diff delivery) and refactor execution, report both dimensions in compact `result.self_review`. Bind them to the full verified `result.commit` after reconciling the frozen review scope with the delivered tree, claims and inputs. Use the same contract for direct invocation.
+
+```json
+{
+  "engineering": { "mode": "independent", "reviewer_id": "<session-qualified worker ID>", "verdict": "pass" },
+  "scientific": { "mode": "independent", "reviewer_id": "<different session-qualified worker ID>", "verdict": "pass" }
+}
+```
+
+- Use actual native reviewer IDs, qualified by the originating session when scoped. Each independent reviewer must be distinct from the author and the other reviewer. Report `pass` only after resolving blocking defects and obtaining support for every retained claim. Keep original findings, per-claim conclusions, withdrawals, fixes, advisory dispositions and re-review evidence in the receipt.
+- For valid [reuse](#reuse-evidence-and-report-gaps), retain the original reviewer ID and passing verdict. Add `reused_from` pointing directly to the original independent review and `reuse_reason` explaining why it covers this revision and purpose. Follow references back to that source before claiming reuse.
+- Only for pure documentation, comments or static text with no producing code newly relied upon, engineering may instead be `{"mode":"inline","reason":"<scope rationale>"}`. Only when no computational conclusion is produced or relied on, scientific may be `{"mode":"not_applicable","reason":"<why>"}`. Assess each dimension independently.
+- Missing capacity, inaccessible reviewers and incomplete required checks must be reported as `blocked` with a recovery action. Do not invent passing evidence. Requests to repair missing evidence require the actual review when it was omitted.

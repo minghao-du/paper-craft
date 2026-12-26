@@ -9,7 +9,10 @@ import { getConfigFilePath, saveWorkspaceConfig } from '../src/config.js';
 import {
   ALLOWED_WORKSPACE_CONFIG_KEYS,
   auditWorkspaceProject,
+  hasRemoteComputeRoutes,
+  isLegacyRawPixiCommand,
   isLocalCheckAllowed,
+  isLocalRuntimeTaskAllowed,
   loadWorkspaceConfig,
   resolveRoute,
   validateCompute,
@@ -331,5 +334,212 @@ describe('compute-config schema, helpers, audit, and CLI subcommands', () => {
     const missingWsSet = runCli(['compute', 'set', '--repo-dir', uninitializedRepo, '--file', goodComputeFile]);
     expect(missingWsSet.status).toBe(1);
     expect(missingWsSet.stderr).toContain('Workspace configuration is missing');
+  });
+
+  it('supports managed Pixi local_checks, legacy raw pixi migration, run-local authorization, and audit readiness findings', () => {
+    expect(isLegacyRawPixiCommand('pixi run lint')).toBe(true);
+    expect(isLegacyRawPixiCommand('/usr/local/bin/pixi run lint')).toBe(true);
+    expect(isLegacyRawPixiCommand('FOO=1 pixi run test')).toBe(true);
+    expect(isLegacyRawPixiCommand('cd sub && pixi run lint')).toBe(true);
+    expect(isLegacyRawPixiCommand('echo ok; /opt/pixi/bin/pixi run check')).toBe(true);
+    expect(isLegacyRawPixiCommand('echo ok | pixi run check')).toBe(true);
+    expect(isLegacyRawPixiCommand('ruff check src/pixi_helper.py')).toBe(false);
+    expect(isLegacyRawPixiCommand('pytest tests/pixi')).toBe(false);
+    expect(isLegacyRawPixiCommand('echo pixi')).toBe(false);
+    expect(isLegacyRawPixiCommand('my-pixi run lint')).toBe(false);
+
+    // Schema validation for managed Pixi local_checks
+    const managedCfg: ComputeConfig = {
+      ...validCompute(),
+      local_checks: [
+        {
+          command: 'pnpm lint',
+          scope: 'static lint',
+          loads_workflow: false,
+        },
+        {
+          runtime: 'pixi',
+          task: 'check',
+          scope: 'lightweight check',
+          loads_workflow: false,
+        },
+        {
+          runtime: 'pixi',
+          task: 'test-fast',
+          environment: 'dev_1',
+          scope: 'unit tests',
+          loads_workflow: false,
+        },
+      ],
+    };
+    expect(validateCompute(managedCfg)).toEqual([]);
+    expect(isLocalRuntimeTaskAllowed(managedCfg, { runtime: 'pixi', task: 'check' })).toBe(true);
+    expect(isLocalRuntimeTaskAllowed(managedCfg, { runtime: 'pixi', task: 'check', environment: 'default' })).toBe(true);
+    expect(isLocalRuntimeTaskAllowed(managedCfg, { runtime: 'pixi', task: 'check', environment: 'dev_1' })).toBe(false);
+    expect(isLocalRuntimeTaskAllowed(managedCfg, { runtime: 'pixi', task: 'test-fast', environment: 'dev_1' })).toBe(true);
+    expect(isLocalCheckAllowed(managedCfg, 'pnpm lint')).toBe(true);
+    expect(hasRemoteComputeRoutes(managedCfg)).toBe(true);
+    expect(hasRemoteComputeRoutes({ ...managedCfg, routes: { cpu: null, gpu: null } })).toBe(false);
+
+    const invalidManagedErrors = validateCompute(
+      {
+        ...validCompute(),
+        local_checks: [
+          { command: 'pnpm lint', runtime: 'pixi', task: 'check', scope: 'mixed', loads_workflow: false },
+          { runtime: 'conda', task: '-bad', environment: 'bad env!', extra: 1, scope: 'bad', loads_workflow: false },
+          { command: 'pixi run legacy', scope: 'legacy', loads_workflow: false },
+        ],
+      },
+      { rejectLegacyPixiCommands: true },
+    ).join('\n');
+    expect(invalidManagedErrors).toContain("must not mix 'command' with 'runtime', 'task', or 'environment'");
+    expect(invalidManagedErrors).toContain("runtime' must be 'pixi'");
+    expect(invalidManagedErrors).toContain("task' must be a non-empty task name");
+    expect(invalidManagedErrors).toContain("environment' must match");
+    expect(invalidManagedErrors).toContain("Unknown key 'extra'");
+    expect(invalidManagedErrors).toContain("invokes raw 'pixi'");
+
+    // Legacy raw pixi command allowed on read (default option) for audit/cleanup compatibility
+    expect(
+      validateCompute({
+        ...validCompute(),
+        local_checks: [{ command: 'pixi run legacy', scope: 'legacy', loads_workflow: false }],
+      }),
+    ).toEqual([]);
+
+    expect(runCli(['init', '--repo-dir', repoDir, '--defaults']).status).toBe(0);
+
+    // compute set rejects legacy raw pixi command
+    const legacyFile = path.join(tmpRoot, 'legacy-compute.json');
+    fs.writeFileSync(
+      legacyFile,
+      JSON.stringify({
+        ...validCompute(),
+        local_checks: [{ command: 'pixi run lint', scope: 'legacy', loads_workflow: false }],
+      }),
+      'utf8',
+    );
+    const legacySetRes = runCli(['compute', 'set', '--repo-dir', repoDir, '--file', legacyFile]);
+    expect(legacySetRes.status).toBe(1);
+    expect(legacySetRes.stderr).toContain("invokes raw 'pixi'");
+
+    // Audit reports legacy raw pixi migration finding on existing config
+    const wsCfgPath = getConfigFilePath(repoDir);
+    const wsCfg = JSON.parse(fs.readFileSync(wsCfgPath, 'utf8')) as Record<string, unknown>;
+    fs.writeFileSync(
+      wsCfgPath,
+      JSON.stringify({
+        ...wsCfg,
+        compute: {
+          ...validCompute(),
+          local_checks: [
+            'skip-invalid',
+            { command: 'pixi run lint', scope: 'legacy', loads_workflow: false },
+            { runtime: 'pixi', task: 'check', scope: 'managed', loads_workflow: false },
+          ],
+        },
+      }),
+      'utf8',
+    );
+    const auditLegacy = auditWorkspaceProject(repoDir);
+    expect(auditLegacy.findings.some((f) => f.includes("Legacy raw pixi local_checks command 'pixi run lint'"))).toBe(true);
+    expect(auditLegacy.findings.some((f) => f.includes("Managed Pixi local_checks task 'check' (environment 'default') is not ready"))).toBe(true);
+
+    // Save valid managed compute config
+    const managedFile = path.join(tmpRoot, 'managed-compute.json');
+    fs.writeFileSync(managedFile, JSON.stringify(managedCfg, null, 2), 'utf8');
+    const setManaged = runCli(['compute', 'set', '--repo-dir', repoDir, '--file', managedFile]);
+    expect(setManaged.status, setManaged.stderr).toBe(0);
+
+    // compute local-check managed mode & error cases
+    const managedAllowed = runCli([
+      'compute', 'local-check', '--repo-dir', repoDir, '--runtime', 'pixi', '--task', 'check',
+    ]);
+    expect(managedAllowed.status).toBe(0);
+    expect(JSON.parse(managedAllowed.stdout)).toEqual({ allowed: true });
+
+    const managedDenied = runCli([
+      'compute', 'local-check', '--repo-dir', repoDir, '--runtime', 'pixi', '--task', 'heavy',
+    ]);
+    expect(managedDenied.status).toBe(0);
+    expect(JSON.parse(managedDenied.stdout)).toEqual({ allowed: false });
+
+    expect(
+      runCli(['compute', 'local-check', '--repo-dir', repoDir, '--command', 'pnpm lint', '--runtime', 'pixi', '--task', 'check']).status,
+    ).toBe(1);
+    expect(
+      runCli(['compute', 'local-check', '--repo-dir', repoDir, '--runtime', 'conda', '--task', 'check']).status,
+    ).toBe(1);
+    expect(
+      runCli(['compute', 'local-check', '--repo-dir', repoDir, '--runtime', 'pixi', '--task', 'check', '--environment', 'dev_1']).status,
+    ).toBe(0);
+
+    // compute run-local rejects invalid args & relative --pixi
+    expect(runCli(['compute', 'run-local', '--repo-dir', repoDir]).status).toBe(1);
+    expect(
+      runCli(['compute', 'run-local', '--repo-dir', repoDir, '--runtime', 'pixi', '--task', 'check', '--pixi', 'pixi']).status,
+    ).toBe(1);
+
+    // compute run-local blocks unauthorized task when remote routes exist without creating .pixi/
+    const blockedRun = runCli([
+      'compute', 'run-local', '--repo-dir', repoDir, '--runtime', 'pixi', '--task', 'heavy',
+    ]);
+    expect(blockedRun.status).toBe(1);
+    expect(blockedRun.stderr).toContain("is not authorized in compute.local_checks");
+    expect(fs.existsSync(path.join(repoDir, '.pixi'))).toBe(false);
+
+    // Set up fake pixi runtime in primary checkout and run authorized task via compute run-local
+    const fakePixi = path.join(tmpRoot, 'fake-pixi');
+    fs.writeFileSync(
+      fakePixi,
+      `#!/bin/sh
+set -eu
+case "$1" in
+  info) cat info.json ;;
+  list) cat packages.json ;;
+  run) exit 0 ;;
+  *) exit 2 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(path.join(repoDir, 'pixi.toml'), '[workspace]\n', 'utf8');
+    fs.writeFileSync(path.join(repoDir, 'pixi.lock'), 'lock\n', 'utf8');
+    fs.writeFileSync(
+      path.join(repoDir, 'info.json'),
+      JSON.stringify({
+        platform: 'osx-arm64',
+        version: '0.87.0',
+        environments_info: [{ name: 'default', prefix: path.join(repoDir, '.pixi/envs/default') }],
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(repoDir, 'packages.json'), '[]', 'utf8');
+    const envDir = path.join(repoDir, '.pixi', 'envs', 'default', 'conda-meta');
+    const stateDir = path.join(repoDir, '.pixi', 'pc-runtime', 'default');
+    fs.mkdirSync(envDir, { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+    const lockSha = 'f'.repeat(64);
+    fs.writeFileSync(
+      path.join(stateDir, 'installed.json'),
+      JSON.stringify({
+        environment: 'default',
+        platform: 'osx-arm64',
+        pixi_version: '0.87.0',
+        lock_sha256: lockSha,
+        environment_sha256: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+      }),
+      'utf8',
+    );
+
+    const runOk = runCli([
+      'compute', 'run-local', '--repo-dir', repoDir, '--runtime', 'pixi', '--task', 'check', '--pixi', fakePixi,
+    ]);
+    expect(runOk.status, runOk.stderr).toBe(0);
+
+    // Readiness finding clears when default env is ready (dev_1 still reports missing)
+    const auditPartial = auditWorkspaceProject(repoDir);
+    expect(auditPartial.findings.some((f) => f.includes("task 'check'"))).toBe(false);
+    expect(auditPartial.findings.some((f) => f.includes("task 'test-fast' (environment 'dev_1')"))).toBe(true);
   });
 });

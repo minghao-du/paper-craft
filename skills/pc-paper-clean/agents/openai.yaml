@@ -1,0 +1,4 @@
+interface:
+  display_name: "Clean Paper Markdown"
+  short_description: "Remove publication boilerplate and conversion noise"
+  default_prompt: "Back up and clean the paper Markdown in place for reading. Keep the title, authors, one article DOI if present, research content and references. Recover and link figures if a source PDF is supplied."

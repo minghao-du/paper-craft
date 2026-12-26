@@ -7,6 +7,7 @@
  * - Conflict detection on mismatched next_stage
  * - Rejection of invalid combinations, deprecated options, and illegal sources
  */
+import { passingReview } from "../../../tests/support/review.js";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -435,7 +436,7 @@ describe("Plan Acceptance Lifecycle (Phase 2B)", () => {
             outcome: "completed",
             commit: "a".repeat(40),
             quality_gates: "passed",
-            self_review: "completed",
+            self_review: passingReview,
             external_compute: "none",
           },
           receipt_path: prepAux.receipt_path,

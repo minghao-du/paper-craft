@@ -143,7 +143,7 @@ Mark only verified items complete. Include scope, purpose and evidence with the 
 
 1. **Evaluated Commit and PR Evidence:** The verified head SHA (`reviewed_commit`) and the capture JSON (`prEvidence`) identify the evaluated revisions and PR.
 2. **Review Report:** Structured report detailing findings, severity, and verification evidence (`findings`).
-3. **Review Verdict:** The verdict (`pass`, `rework`, or `blocked`) with concise summary reported directly to the caller (or posted as a PR review comment via `gh pr review`).
+3. **Review Verdict:** Return `verdict` (`pass`, `rework`, or `blocked`) and the original `prEvidence` together to the caller for guarded landing. Include a concise summary and preserve the reviewed base and head identity.
 
 ## Resource Lifecycle
 

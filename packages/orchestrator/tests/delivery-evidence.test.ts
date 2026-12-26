@@ -1,3 +1,4 @@
+import { passingReview } from "../../../tests/support/review.js";
 import { describe, expect, it } from "vitest";
 import {
   applyDeliveryDecision,
@@ -1801,7 +1802,7 @@ it("settles no-change child rework in an unfinished sequence and accepts a norma
     commit: "a".repeat(40),
     no_change_base: "b".repeat(40),
     quality_gates: "passed",
-    self_review: "completed",
+    self_review: passingReview,
     external_compute: "none",
   };
   const work: CompletionRecordView = {
@@ -1824,6 +1825,10 @@ it("settles no-change child rework in an unfinished sequence and accepts a norma
     workflow, deliveryState, decision,
     completedStages: [{ ...work, result: { ...result, no_change_base: "not-a-sha" } }],
   })).toThrow(/full target baseline SHA/);
+  expect(() => applyDeliveryDecision({
+    workflow, deliveryState, decision,
+    completedStages: [{ ...work, result: { ...result, self_review: "completed" } }],
+  })).toThrow(/lacks completed work evidence/);
   const accepted = applyDeliveryDecision({
     workflow, deliveryState, decision, completedStages: [work],
   });
@@ -1862,7 +1867,7 @@ describe("external_compute durable delivery & work evidence diagnostics", () => 
     outcome: "implemented",
     commit: "a".repeat(40),
     quality_gates: "passed",
-    self_review: "completed",
+    self_review: passingReview,
   };
 
   it("rejects string artifact_delivery with field-path diagnostic", () => {

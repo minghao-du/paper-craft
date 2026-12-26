@@ -1,12 +1,14 @@
 ---
 name: pc-research-opportunities
-description: Assess what else is worth doing with current project results and papers, whether the work is ready to write up, and which ideas belong in a separate study.
+description: Find worthwhile extensions to current project results, weigh them against writing now, and decide which ideas belong in a separate study.
 allowed-tools: Read, Glob, Grep, Bash, Skill, Agent
 ---
 
 # /pc-research-opportunities
 
 Answer in the user's language, read-only and in chat. A manuscript, research plan and proposed idea are all optional.
+
+For questions about whether the evidence suffices or which experiments are essential, use [pc-research-check](../pc-research-check/SKILL.md).
 
 ## Read the work on its own terms
 

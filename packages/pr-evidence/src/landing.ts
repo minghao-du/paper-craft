@@ -1,9 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
+import { evaluateReview } from './review-policy.js';
 import { verifyLayoutGate, WorkspaceError } from '../../workspace/src/index.js';
-import { readback, RevisionMismatch, verify, type CaptureOptions, type reviewedIdentity } from './evidence.js';
+import { readback, RevisionMismatch, verify, type CaptureOptions, reviewedIdentity } from './evidence.js';
 import { runGitHub } from './github-command.js';
 import { verifyPreMergeHygiene } from './hygiene.js';
 
 export interface LandOptions {
+  reviewEvidence?: unknown;
   enforceHygiene?: boolean;
   layoutReport?: string;
   maxBlobBytes?: number;
@@ -15,6 +18,25 @@ function message(error: unknown) {
 
 function isRevisionMismatch(error: unknown): boolean {
   return error instanceof RevisionMismatch || (error instanceof WorkspaceError && error.code === 'HEAD_MISMATCH');
+}
+
+// A capture identifies a PR. Only separate review evidence can authorize a merge.
+function requireReview(raw: unknown, current: ReturnType<typeof reviewedIdentity>): 'work' | 'pr' {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Missing --review-evidence. Obtain a passing review for this delivery.');
+  }
+  const proof = raw as Record<string, unknown>;
+  if ('verdict' in proof || 'prEvidence' in proof) {
+    if ('self_review' in proof || proof.verdict !== 'pass' || !isDeepStrictEqual(reviewedIdentity(proof.prEvidence), reviewedIdentity(current))) {
+      throw new Error('A passing PR review matching the live PR, base and head is required.');
+    }
+    return 'pr';
+  }
+  const { evidence, diagnostics } = evaluateReview(proof.self_review, proof.commit);
+  if (evidence?.commit !== current.commit) {
+    throw new Error(['Require current review evidence for the delivered HEAD.', ...diagnostics].join(' '));
+  }
+  return 'work';
 }
 
 /** Attempt at most one merge. Live PR state resolves interrupted and already-completed attempts. */
@@ -30,8 +52,12 @@ export function landReviewed(
   let attempted = false;
   let failure: unknown;
   try {
+    const source = requireReview(landOptions?.reviewEvidence, review);
     const verified = verify(options, review);
-    if (landOptions?.enforceHygiene) {
+    if (verified.baseCommit !== review.baseCommit) {
+      throw new Error('PR base moved since capture. Refresh the comparison and reassess review coverage.');
+    }
+    if (source === 'work' || landOptions?.enforceHygiene) {
       const hygiene = verifyPreMergeHygiene({
         workingDirectory: options.workingDirectory,
         baseCommit: verified.baseCommit,
@@ -39,7 +65,7 @@ export function landReviewed(
         title: verified.title,
         body: verified.body,
         issue,
-        maxBlobBytes: landOptions.maxBlobBytes,
+        maxBlobBytes: landOptions?.maxBlobBytes,
       });
       if (!hygiene.ok) {
         return {

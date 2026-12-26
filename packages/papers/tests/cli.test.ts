@@ -9,12 +9,18 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { platform, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 import { executeInProcessCli, executeInProcessCliAsync } from '../../../tests/support/in-process-cli.js'
 import { main, runLocalCli } from '../src/cli.js'
+import { resolveExternalPdf } from '../src/zotero.js'
+
+vi.mock(import('node:os'), async (load) => {
+  const os = await load()
+  return { ...os, platform: vi.fn(os.platform) }
+})
 
 function cli(library: string, ...args: string[]) {
   const result = executeInProcessCli(() => runLocalCli([...args, '--library', library]))
@@ -294,7 +300,7 @@ function createZotero7Sqlite(
 function createFixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pc-papers-test-')))
   const libraryDir = join(root, 'library')
-  const zoteroDir = join(root, 'zotero')
+  const zoteroDir = join(root, 'Zotero')
   const pdfBaseDir = join(root, 'pdfs')
   mkdirSync(libraryDir, { recursive: true })
   mkdirSync(zoteroDir, { recursive: true })
@@ -318,8 +324,193 @@ function readJsonlRaw(filePath: string): Array<Record<string, unknown>> {
     .map((line) => JSON.parse(line) as Record<string, unknown>)
 }
 
+function macZoteroFixture() {
+  const f = createFixture()
+  const { zoteroDir } = f
+  const config = join(f.root, 'Library', 'Application Support', 'Zotero')
+  vi.stubEnv('HOME', f.root)
+  vi.stubEnv('PC_PAPERS_ZOTERO_DIR', zoteroDir)
+  vi.stubEnv('PC_PAPERS_ZOTERO_PROFILES', undefined)
+  vi.mocked(platform).mockReturnValue('darwin')
+  return {
+    ...f,
+    config,
+    ini: join(config, 'profiles.ini'),
+    async importPaper() {
+      const output = await executeInProcessCliAsync(() =>
+        main(['import', '--library', f.libraryDir, '--zotero', zoteroDir]),
+      )
+      assert.equal(output.status, 0, output.stdout)
+      const records = readJsonlRaw(join(f.libraryDir, 'refs.jsonl'))
+      assert.equal(records.length, 1)
+      return records[0]
+    },
+    close() {
+      vi.mocked(platform).mockReset()
+      vi.unstubAllEnvs()
+      f.close()
+    },
+  }
+}
+
+function basePref(dir: string) {
+  return `user_pref("extensions.zotero.baseAttachmentPath", ${JSON.stringify(dir)});\n`
+}
+
+test('macOS Zotero import recovers missing linked PDFs and get resolves saved references without reimport', async () => {
+  const f = macZoteroFixture()
+  try {
+    const profile = join(f.config, 'Profiles', 'sample.default')
+    const prefs = join(profile, 'prefs.js')
+    mkdirSync(profile, { recursive: true })
+    mkdirSync(join(f.pdfBaseDir, 'biology'))
+    const pdf = join(f.pdfBaseDir, 'biology', 'paper.pdf')
+    writeFileSync(pdf, 'linked')
+    writeFileSync(join(f.root, 'other.pdf'), 'outside')
+    symlinkSync(join(f.root, 'other.pdf'), join(f.pdfBaseDir, 'escape.pdf'))
+    createZotero7Sqlite(f.zoteroDir, {
+      items: [
+        {
+          itemKey: 'PAPER',
+          itemType: 'journalArticle',
+          fields: { title: 'Linked' },
+          attachments: [
+            { attKey: 'LINK', contentType: 'application/pdf', path: 'attachments:biology/paper.pdf' },
+            { attKey: 'GONE', contentType: 'application/pdf', path: 'attachments:missing.pdf' },
+            { attKey: 'ESC', contentType: 'application/pdf', path: 'attachments:escape.pdf' },
+            { attKey: 'DOT', contentType: 'application/pdf', path: 'attachments:../other.pdf' },
+            { attKey: 'RAW', contentType: 'application/pdf', path: 'biology/paper.pdf' },
+            { attKey: 'TXT', contentType: 'application/pdf', path: 'attachments:biology/paper.txt' },
+          ],
+        },
+      ],
+    })
+    const initial = await f.importPaper()
+    assert.equal(initial.external_pdf, null)
+    writeFileSync(prefs, basePref(f.pdfBaseDir))
+    const saved = await f.importPaper()
+    assert.equal(saved.id, initial.id)
+    assert.equal(saved.pdf_path, null)
+    assert.equal(existsSync(join(f.libraryDir, 'files', String(saved.id), 'paper.pdf')), false)
+    const external = saved.external_pdf as Record<string, unknown>
+    assert.ok(external)
+    assert.equal(external.attachmentKey, 'LINK')
+    assert.equal(external.location, 'base')
+    assert.equal(external.relativePath, 'biology/paper.pdf')
+    assert.deepEqual(saved.external_pdfs, [saved.external_pdf])
+    const get = () => cli(f.libraryDir, 'get', String(saved.id))
+    assert.equal(get().pdfPath, pdf)
+    assert.equal(cli(f.libraryDir, 'get', pdf).id, saved.id)
+    rmSync(prefs)
+    assert.equal(get().pdfPath, null)
+    assert.deepEqual(get().external_pdf, saved.external_pdf)
+    writeFileSync(prefs, basePref(f.pdfBaseDir))
+    assert.equal(get().pdfPath, pdf)
+    vi.mocked(platform).mockReturnValue('linux')
+    assert.equal(get().pdfPath, null)
+  } finally {
+    f.close()
+  }
+})
+
+test('macOS Zotero resolves same-name PDFs by data directory before profile defaults and rejects ambiguity', () => {
+  const f = macZoteroFixture()
+  try {
+    const first = join(f.config, 'Profiles', 'first')
+    const second = join(f.root, 'other profile')
+    const firstPrefs = join(first, 'prefs.js')
+    const secondPrefs = join(second, 'prefs.js')
+    const local = join(f.zoteroDir, 'prefs.js')
+    const relative = '[Profile0]\nIsRelative=1\nPath=Profiles/first\n'
+    const absolute = `[Profile1]\nIsRelative=0\nPath=${second}\n`
+    const binding = (dir: string) =>
+      `user_pref("extensions.zotero.useDataDir", true);\nuser_pref("extensions.zotero.dataDir", ${JSON.stringify(dir)});\n`
+    const resolve = () =>
+      resolveExternalPdf({ provider: 'zotero', profile: 'default', location: 'base', relativePath: 'paper.pdf' })
+    for (const dir of [first, second]) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'paper.pdf'), dir)
+    }
+    writeFileSync(firstPrefs, basePref(first))
+    writeFileSync(secondPrefs, binding(f.zoteroDir) + basePref(second))
+    writeFileSync(f.ini, relative + 'Default=1\n' + absolute)
+    assert.equal(resolve(), join(second, 'paper.pdf'))
+    writeFileSync(firstPrefs, binding(f.zoteroDir) + basePref(first))
+    assert.equal(resolve(), join(first, 'paper.pdf'))
+    writeFileSync(f.ini, relative + absolute)
+    assert.equal(resolve(), undefined)
+    writeFileSync(secondPrefs, binding(second) + basePref(second))
+    assert.equal(resolve(), join(first, 'paper.pdf'))
+    writeFileSync(firstPrefs, binding(first) + basePref(first))
+    assert.equal(resolve(), undefined)
+
+    writeFileSync(firstPrefs, basePref(first))
+    writeFileSync(local, basePref(second))
+    assert.equal(resolve(), join(second, 'paper.pdf'))
+    writeFileSync(local, 'user_pref("extensions.zotero.translators.better-bibtex.baseAttachmentPath", "/bogus");')
+    assert.equal(resolve(), join(first, 'paper.pdf'))
+  } finally {
+    f.close()
+  }
+})
+
+test('macOS Zotero refuses unsafe or malformed settings instead of using a different PDF', () => {
+  const f = macZoteroFixture()
+  try {
+    const profile = join(f.config, 'Profiles', 'only')
+    const local = join(f.zoteroDir, 'prefs.js')
+    const prefs = join(profile, 'prefs.js')
+    const ref = { provider: 'zotero', profile: 'work', location: 'base', relativePath: 'paper.pdf' } as const
+    vi.stubEnv('PC_PAPERS_ZOTERO_PROFILES', JSON.stringify({ work: f.zoteroDir }))
+    mkdirSync(profile, { recursive: true })
+    writeFileSync(prefs, "user_pref('extensions.zotero.baseAttachmentPath', '~/pdfs');")
+    const pdf = join(f.pdfBaseDir, 'paper.pdf')
+    writeFileSync(pdf, 'linked')
+    assert.equal(resolveExternalPdf(ref), pdf)
+    for (const invalid of [
+      basePref('relative'),
+      'user_pref("extensions.zotero.baseAttachmentPath", 5);',
+      'user_pref("extensions.zotero.baseAttachmentPath", "truncated',
+    ]) {
+      writeFileSync(local, invalid)
+      assert.equal(resolveExternalPdf(ref), undefined, invalid)
+    }
+    rmSync(local)
+    mkdirSync(local)
+    assert.equal(resolveExternalPdf(ref), undefined)
+    rmSync(local, { recursive: true })
+
+    const valid = '[Profile0]\nIsRelative=1\nPath=Profiles/only\n'
+    for (const malformed of [
+      'Path=Profiles/only',
+      '[Profile1]\nIsRelative=0\nPath=other',
+      '[Profile1]\nIsRelative=1\nPath=../other',
+    ]) {
+      writeFileSync(f.ini, valid + malformed)
+      assert.equal(resolveExternalPdf(ref), undefined, malformed)
+    }
+    writeFileSync(f.ini, valid)
+    writeFileSync(prefs, basePref(f.pdfBaseDir) + 'user_pref("extensions.zotero.useDataDir", "true");')
+    assert.equal(resolveExternalPdf(ref), undefined)
+    writeFileSync(prefs, basePref(f.pdfBaseDir) + 'user_pref("extensions.zotero.useDataDir", true);')
+    assert.equal(resolveExternalPdf(ref), undefined)
+    writeFileSync(prefs, basePref(f.pdfBaseDir))
+    mkdirSync(join(f.config, 'Profiles', 'other'))
+    rmSync(f.ini)
+    assert.equal(resolveExternalPdf(ref), undefined)
+
+    const storage = join(f.zoteroDir, 'storage', 'ATT')
+    mkdirSync(storage, { recursive: true })
+    const stored = join(storage, 'paper.pdf')
+    writeFileSync(stored, 'stored')
+    assert.equal(resolveExternalPdf({ ...ref, location: 'storage', relativePath: 'ATT/paper.pdf' }), stored)
+  } finally {
+    f.close()
+  }
+})
+
 // 1. Real node:sqlite Zotero 7 + WAL adapter & field extraction
-test('optional Zotero importer reads a WAL snapshot and copies both linked and stored PDFs', async () => {
+test('optional Zotero importer reads a WAL snapshot and references PDFs in place', async () => {
   const f = createFixture()
   let openDb: DatabaseSync | undefined
   try {
@@ -432,6 +623,14 @@ test('optional Zotero importer reads a WAL snapshot and copies both linked and s
       assert.equal(String(rec.pdf_path).startsWith('/'), false)
     }
 
+    const previousZoteroDir = process.env.PC_PAPERS_ZOTERO_DIR
+    process.env.PC_PAPERS_ZOTERO_DIR = f.zoteroDir
+    const linkedArticle = cli(f.libraryDir, 'get', 'https://doi.org/10.1038/s41559-023-0001')
+    assert.equal(linkedArticle.pdfPath, join(f.pdfBaseDir, 'biology', 'smith2023.pdf'))
+    assert.equal(cli(f.libraryDir, 'get', linkedArticle.pdfPath).id, linkedArticle.id)
+    if (previousZoteroDir === undefined) delete process.env.PC_PAPERS_ZOTERO_DIR
+    else process.env.PC_PAPERS_ZOTERO_DIR = previousZoteroDir
+
     openDb.close()
     openDb = undefined
     rmSync(f.zoteroDir, { recursive: true })
@@ -452,12 +651,16 @@ test('optional Zotero importer reads a WAL snapshot and copies both linked and s
     assert.equal(article.arxiv_id, '2301.01234')
     assert.deepEqual(article.published, { year: 2023, month: 1 })
     assert.equal(article.md_path, null)
-    assert.equal(readFileSync(article.pdfPath, 'utf8'), 'linked')
+    assert.equal(article.external_pdf.provider, 'zotero')
+    assert.equal(article.external_pdf.attachmentKey, 'ATT_PDF1')
+    assert.equal(existsSync(join(f.libraryDir, 'files', article.id, 'paper.pdf')), false)
     const book = cli(f.libraryDir, 'list').papers.find((p: { citationKey: string }) => p.citationKey === 'doe2018book')
     assert.equal(book.item_type, 'book')
     assert.equal(book.isbn, '978-0-306-40615-7')
     assert.deepEqual(book.published, { year: 2018 })
-    assert.equal(readFileSync(book.pdfPath, 'utf8'), 'stored')
+    assert.equal(book.external_pdf.provider, 'zotero')
+    assert.equal(book.external_pdf.attachmentKey, 'ATT_STOR1')
+    assert.equal(existsSync(join(f.libraryDir, 'files', book.id, 'paper.pdf')), false)
   } finally {
     openDb?.close()
     f.close()

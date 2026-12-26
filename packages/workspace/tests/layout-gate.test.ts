@@ -37,7 +37,7 @@ it('reuses work evidence across docs but checks the merged profile set against t
     commit('workflow/AGENTS.md');
     commit('workflow/Snakefile');
     git(dir, 'checkout', '-b', 'feature');
-    const headCommit = commit('config/profiles/a/config.yaml', 'executor: slurm');
+    const headCommit = commit('config/profiles/a/config.yaml', 'executor: remote');
     const request = {workingDirectory: dir, baseRef: 'main', headCommit, integration: true, reportPath};
     const scope = verifyLayoutGate({...request, integration: false, reportPath: undefined});
     expect(scope.status).toBe('missing');
@@ -45,12 +45,12 @@ it('reuses work evidence across docs but checks the merged profile set against t
     git(dir, 'checkout', 'main');
     commit('README.md');
     expect(verifyLayoutGate(request).status).toBe('passed');
-    const base = commit('config/profiles/b/config.yaml', 'executor: slurm');
+    const base = commit('config/profiles/b/config.yaml', 'executor: remote');
     const merged = verifyLayoutGate(request);
     expect(merged.status).toBe('missing');
     expect(merged.baseline_tree).toBe(git(dir, 'rev-parse', base + '^{tree}'));
     check(merged);
-    expect(verifyLayoutGate(request)).toMatchObject({status: 'rework', reason: expect.stringContaining('MULTIPLE_SLURM_PROFILES')});
+    expect(verifyLayoutGate(request)).toMatchObject({status: 'rework', reason: expect.stringContaining('MULTIPLE_EXECUTOR_PROFILES')});
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(base);
     expect(fs.existsSync(path.join(dir, 'config/profiles/a'))).toBe(false);
   } finally { cleanup(); }

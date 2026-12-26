@@ -1,6 +1,6 @@
 ---
 name: pc-config
-description: Initialize, audit, or update a managed project's configuration, Python/R quality gates, Git hygiene, compute policy and AGENTS.md contracts.
+description: Initialize, audit, or update a managed project's configuration, Pixi notebook launchers, Python/R quality gates, Git hygiene, compute policy and AGENTS.md contracts.
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Unified configuration, Git hygiene, compute policy, and `AGENTS.md` contract manager for paper-craft-managed research projects.
 
-Resolve `<skill-dir>` to the real absolute directory containing this `SKILL.md` (follow installation symlinks) and `<paper-craft-root>` to its checkout root two levels above. Run every helper script with:
+Resolve `<skill-dir>` to the real absolute directory containing this `SKILL.md` (follow installation symlinks) and `<paper-craft-root>` to its checkout root two levels above. Run TypeScript helpers with:
 
 ```bash
 node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/<helper-path>" ...
@@ -29,14 +29,14 @@ Audit every category below against disk evidence and classify each item as `ok`,
 1. **Workspace configuration (`.paper-craft/workspace-config.json`)**
    - Verify schema `1.0`, valid `base_remote`, `push_remote`, `base_branch`, `delivery_target`, and `worktree_container`.
    - Review `removedCleanupRules` in the audit draft. Remove legacy blanket deletion rules for durable paths and configure durable project output roots through `output_paths` (recommended defaults: `["processed", "results", "logs", "research-state"]`).
-   - Verify appropriate `shared_paths` (legacy `.venv`, git-ignored `.paper-craft/compute.md`, or read-only input directories like `data/raw`) and `cleanable_ignored` (explicitly disposable regenerable caches/artifacts). For managed Pixi projects ignore `/.pixi` and keep it out of both policies.
+   - Verify appropriate `shared_paths` (legacy `.venv`, `.conda`, `renv`, git-ignored `.paper-craft/compute.md`, or read-only input directories like `data/raw`) and `cleanable_ignored` (explicitly disposable regenerable caches/artifacts). For managed Pixi projects ignore `/.pixi` and keep it out of both `shared_paths` and `cleanable_ignored`.
    - Flag any `unknownKeys` (including migrating legacy `default_workflow` to `workflow`).
 
 2. **Git ignore & tracking contract**
    - Require non-trailing-slash `.gitignore` entries and zero Git-tracked files for: `/.paper-craft/workspace-config.json` (migrate out of `.git/info/exclude`), every `shared_paths` and `output_paths` entry (including `/research-state` when maintained in-repo — written without a trailing `/` so directory symlinks match Git ignore rules), and `cleanable_ignored` roots.
    - Require `/_ignore/` for the user-private directory and leave it outside the audit and cleanup scope. For workflow scratch runs, require `/scratch/*` with `!/scratch/AGENTS.md` and keep that guide tracked. Use `git ls-files -- scratch/` to verify only `scratch/AGENTS.md` is tracked when scratch is enabled, and `git check-ignore` on a representative run path to verify the effective rule. Flag cleanup rules covering scratch runs or private paths. Require `/.paper-craft/issues/` and `/.paper-craft/pipeline-refactor/` for their local records.
    - Check that preserved non-Git outputs will remain ignored in the primary checkout after delivery. For mixed roots, scope ignore rules to generated files so project sources keep their tracking policy.
-   - Track `.paper-craft/refs.jsonl`, `.paper-craft/knowledge.json`, and `.paper-craft/compute.md` in Git by default. If the project explicitly git-ignores `.paper-craft/compute.md`, require `.paper-craft/compute.md` in `shared_paths` so linked worktrees retain access.
+   - Track the optional `.paper-craft/notebooks.json`, `.paper-craft/refs.jsonl`, `.paper-craft/knowledge.json`, and `.paper-craft/compute.md` in Git by default. If the project explicitly git-ignores `.paper-craft/compute.md`, require `.paper-craft/compute.md` in `shared_paths` so linked worktrees retain access.
 
 3. **Two-tier canonical allowlist**
    - **`.paper-craft/`**: Use the audit entry’s `allowed` field for canonical configuration files and local runtime directories. Flag other entries as `unowned` for deletion (`git rm` when tracked).
@@ -44,7 +44,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 4. **Compute configuration & policy (`workspace-config.json` `compute` & `.paper-craft/compute.md`)**
    - `audit` flags a missing `compute` key in `.paper-craft/workspace-config.json` (`findings` entry pointing to `/pc-config`). For local-only projects, configure `routes: { cpu: null, gpu: null }`, `backends: {}`, and `local_checks: []`; local-only projects need no `.paper-craft/compute.md`.
-   - When remote/hybrid CPU/GPU execution is configured or requested (or `.paper-craft/compute.md` exists), read [references/compute-policy.md](references/compute-policy.md) and verify via `config-cli.ts validate`, `config-cli.ts compute resolve`, and `audit` that `compute` is valid (`routes`, `backends` with readable absolute `platform_skill` `SKILL.md` paths, `transport`/`connection`, nonempty `remote_workspace`, `use_git`, and `local_checks` aligned with quality gates) and that `.paper-craft/compute.md` holds policy text only (zero hardcoded routes, backend connection fields, or local-check tables).
+   - When remote/hybrid CPU/GPU execution is configured or requested (or `.paper-craft/compute.md` exists), read [references/compute-policy.md](references/compute-policy.md) and verify via `config-cli.ts validate`, `config-cli.ts compute resolve`, and `audit` that `compute` is valid (`routes`, `backends` with readable absolute `platform_skill` `SKILL.md` paths, `transport`/`connection`, nonempty `remote_workspace`, `use_git`, and `local_checks` aligned with quality gates) and that `.paper-craft/compute.md` holds policy text only (zero hardcoded routes, backend connection fields, or local-check tables). `compute set` rejects new legacy raw `pixi` commands in `command`; `audit` flags existing legacy raw `pixi` commands and unready local managed Pixi runtimes.
 
 5. **Research-state home (`research-state/`)**
    - When the project maintains research state in-repo (or initializes one), verify the `/research-state` non-trailing-slash ignore rule, zero tracked files inside it, and existence of `research-state/RESEARCH-STATE.local.md` per [research-state convention](../pc-research-state/references/convention.md). Route substantive content migration to `/pc-research-state`.
@@ -59,7 +59,10 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 8. **`AGENTS.md` contracts, nested guidance, & quality gates**
    - Audit the project's Pre-Merge Checklist against [project quality](../lib/project-quality.md). Default new research projects to Pixi. Preserve existing toolchains unless migration is requested. For new projects and projects using or adopting Pixi, Python or R, follow [quality toolchains](references/quality-toolchains.md) through audit, setup and verification. Check actual source coverage, runner configuration, dependencies, locks and execution routes. Report tool readiness separately from project results, including when no tests exist.
-   - For Snakemake, verify an authorized [source layout gate](../lib/project-quality.md#snakemake-source-layout) for working and committed sources. During approved setup expose a stable runner following [project environments](../pc-pipeline-snakemake/references/architecture.md#project-environments), such as `pixi run --as-is --manifest-path "$MANIFEST" check-layout` using the installed analyzer, with baseline and candidate supplied as Git revisions and JSON on stdout. Verify both passing and failing examples. Include the exact runner and scope in `compute.local_checks` only with local authorization (`loads_workflow: false`). Flag missing routes instead of assuming a static exception.
+   - For projects adopting marimo with Pixi, or with a notebook catalog or launch tasks, include [notebook setup](references/notebooks.md) in audit, preview, apply and verification. Preserve existing projects without this opt-in.
+   - For Snakemake, trace the [working and committed source layout checks](../lib/project-quality.md#snakemake-source-layout) to authorized runners. Verify each local command with `compute local-check` and flag missing routes.
+     - During approved setup, expose the [Pixi tasks](../pc-pipeline-snakemake/references/architecture.md#project-environments) or equivalent runners using the installed analyzer. Register only locally authorized layout commands and their exact scopes in `compute.local_checks` (`loads_workflow: false`).
+     - To verify the approved setup, exercise both modes on isolated fixtures. Preflight must detect an untracked violation. Verify that `layout-gate` accepts the committed report for a clean change (`passed`) and flags the violation once committed (`rework`).
    - **Root `AGENTS.md` (and `CLAUDE.md` if maintained)**:
      - Audit the [project path contract](templates/project-paths.md) including its skill-specific probe permissions. Check the guidance without inspecting private files. Preserve project-designated paths for user deliverables.
      - Fixed research-state entry pointer and `/pc-research-state` routing (when applicable), noting that research records alone do not authorize execution.
@@ -70,7 +73,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
      - Conflict and bloat cleanup: exempt `worktree_container` and external `.paper-craft/receipts/` from "outside project root" restrictions, remove obsolete external CLI worker rules that contradict in-session subagents ([agent-platform.md](../lib/agent-platform.md)), and align environment rules with [runtime management](../pc-workspace/references/runtime.md). Keep environment writes in the primary checkout per host and project imports in the assigned checkout. Verify every relative Markdown link resolves on disk.
    - **Nested `AGENTS.md`**:
      - When `workflow/Snakefile` exists:
-       - Audit `workflow/AGENTS.md` (Stage Registry, global axis order, 6-plane isomorphism, native Slurm, pure CLI scripts, tiered data immutability, compute alignment) against [workflow-agents.md](../pc-pipeline-snakemake/templates/workflow-agents.md) and [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md).
+       - Audit `workflow/AGENTS.md` (Stage Registry, global axis order, 6-plane isomorphism, native executor, pure CLI scripts, tiered data immutability, compute alignment) against [workflow-agents.md](../pc-pipeline-snakemake/templates/workflow-agents.md) and [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md).
        - When `config/` exists, audit `config/AGENTS.md` against [config-agents.md](../pc-pipeline-snakemake/templates/config-agents.md).
        - When local `data/` exists, audit `data/AGENTS.md` against [data-agents.md](../pc-pipeline-snakemake/templates/data-agents.md) and verify `.gitignore` retains `!/data/AGENTS.md` when `/data/*` is ignored.
      - For `scratch/` and `experiments/` only, apply [scratch guidance](templates/scratch-agents.md) and [experiment guidance](templates/experiments-agents.md) to the roots in use. Check that retained topics contain a README with evidence and reproduction details.
@@ -92,7 +95,7 @@ Ask one consolidated round of questions for decisions that cannot be inferred fr
 - Local-only vs. remote CPU/GPU backend selection (`routes.cpu`, `routes.gpu`, and GPU model/resource defaults only when required by the platform or specified by the user).
 - `transport` (`ssh` or `platform`), `connection` (for `ssh`), and `use_git` (`true` or `false`) on each selected HPC backend.
 - `remote_workspace` nonempty project root for any selected backend where it is unknown.
-- Authorized local static-check exceptions (`local_checks`: `command`, `scope`, `loads_workflow`) when lint, format, typecheck, or build commands should run locally.
+- Authorized local static-check exceptions (`local_checks`: standalone `{ command, scope, loads_workflow }` or managed Pixi `{ runtime: "pixi", task, environment?, scope, loads_workflow }`) when lint, format, typecheck, or build commands should run locally.
 - Custom `cleanable_ignored` roots when the user wants explicitly disposable ignored material cleaned on worktree teardown.
 - Intended languages and delivery use when initializing an empty or ambiguous project.
 - Confirmation to delete flagged `unowned` entries or `git rm --cached` tracked ignored paths.
@@ -131,7 +134,8 @@ Re-run verification probes in parallel:
 
 - `packages/workspace/src/config-cli.ts audit --repo-dir "<primary-checkout>"`
 - `packages/workspace/src/config-cli.ts validate --repo-dir "<primary-checkout>"`
-- `packages/workspace/src/config-cli.ts compute resolve --repo-dir "<primary-checkout>"` (and `--route cpu|gpu` / `compute local-check --command "<cmd>"` for configured routes and local checks)
+- `packages/workspace/src/config-cli.ts compute resolve --repo-dir "<primary-checkout>"` (and `--route cpu|gpu` / `compute local-check --command "<cmd>"` or `compute local-check --runtime pixi --task <name> [--environment <env>]` for configured routes and local checks)
+- Live-verify authorized local static checks on the host (using `compute run-local --runtime pixi --task <name> [--environment <env>] --repo-dir "<checkout>"` for managed Pixi tasks) and confirm they succeed without creating `.pixi/` in the checkout or worktree.
 - `packages/papers/src/cli.ts check --project "<primary-checkout>"`
 - `packages/knowledge/src/cli.ts check --project "<primary-checkout>"`
 - Verify every relative Markdown link in modified guidance files resolves on disk.

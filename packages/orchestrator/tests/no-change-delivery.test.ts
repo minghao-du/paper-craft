@@ -1,3 +1,4 @@
+import { passingReview } from "../../../tests/support/review.js";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -15,7 +16,7 @@ import { createTestDir, runLifecycleKernelCli } from "./helpers.js";
 const workResult = {
   commit: "a".repeat(40),
   quality_gates: "passed",
-  self_review: "completed",
+  self_review: passingReview,
   external_compute: "none",
 };
 const baseline = "b".repeat(40);
@@ -115,6 +116,12 @@ it.each([
       ],
     });
     expect(state.delivery_sequence.items[0]).not.toHaveProperty("land_dispatch_id");
+    if (initialStage === "stage_3_verify") {
+      // A settled item from before structured reviews must remain readable on resume.
+      state.completed_stages.find((entry: { dispatch_id: string }) =>
+        entry.dispatch_id === work.dispatch_id).result.self_review = "inline_docs_only";
+      fs.writeFileSync(statePath, JSON.stringify(state));
+    }
     expect(() => resolveDecision({ receipt_root, decision: "finish", reason: "Finish" }))
       .toThrow(/root-level acceptance evidence/);
 

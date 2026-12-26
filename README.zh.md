@@ -28,11 +28,14 @@
 | 配置或检查科研项目 | [pc-config](skills/pc-config/SKILL.md) |
 | 管理论文，整理领域知识 | [pc-papers](skills/pc-papers/SKILL.md)、[pc-knowledge](skills/pc-knowledge/SKILL.md) |
 | 查找证据或核实论断 | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
-| 判断现有工作还缺什么，试探新想法 | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md)、[pc-research-probe](skills/pc-research-probe/SKILL.md) |
+| 判断证据是否充分、哪些实验必须补做 | [pc-research-check](skills/pc-research-check/SKILL.md) |
+| 判断还值得做什么，试探新想法 | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md)、[pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | 推敲研究想法，制定研究计划 | [pc-research-ideas](skills/pc-research-ideas/SKILL.md)、[pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | 发布 Issue 草稿，协调任务执行 | [pc-issue-file](skills/pc-issue-file/SKILL.md)、[pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
+| 检索已有项目成果并进行交互式探索 | [pc-artifacts](skills/pc-artifacts/SKILL.md)、[pc-marimo](skills/pc-marimo/SKILL.md) |
+| 为研究报告或论文制作图表 | [pc-results](skills/pc-results/SKILL.md) |
 | 绘制图表，记录研究发现 | [pc-plot](skills/pc-plot/SKILL.md)、[pc-research-state](skills/pc-research-state/SKILL.md) |
-| 根据已完成的研究撰写 LaTeX 论文 | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
+| 随研究进展撰写和修订 LaTeX 论文 | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
 
 ## 快速开始
 
@@ -53,7 +56,9 @@ bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
 
 根据当前问题任选一个入口。还没写论文也可以先判断已有工作是否充分。
 
-> 用 pc-research-opportunities 结合现有结果和项目文献，判断投稿前还缺什么。如果已经足够，请直接说明。适合下一篇的想法单独列出。
+> 用 pc-research-check 判断现有结果能否支撑论文的核心结论。如果证据还不够，最少需要做什么验证才能判断？请分开列出投稿风险和审稿人可能提出的问题。
+
+> 用 pc-research-opportunities 结合现有结果和项目文献，看看还值得做什么。哪些想法更适合另写一篇论文？
 
 > 用 pc-research-probe 试试看，准确率的提升是否集中在少数几个类别？
 
@@ -71,9 +76,11 @@ bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
 
 ### 撰写论文
 
-> 用 pc-manuscript 根据五个随机种子的最终对比结果写一篇论文。对照表格核实结果，查找最相关的前人工作。先给我看论文主线和图表安排。
+有一组可靠的对比结果或已确定的方法，就可以动笔。这个 Skill 会沿用你的 LaTeX 模板。没有模板时，默认在 `manuscript/main.tex` 中撰写英文论文。
 
-确认方案后，从结果部分开始逐节审阅，最后确定标题和摘要。这个 Skill 会沿用你的 LaTeX 模板。没有模板时，默认在 `manuscript/main.tex` 中撰写英文论文。全文完成后，它会核查整篇论文，并用本地 TeX 环境编译 PDF。
+> 用 pc-manuscript 核对五个随机种子下是否都有提升。如果提升只出现在特定测试条件下，请收窄全文相关结论，并更新对应的图。
+
+每次请 pc-manuscript 起草或改稿时，它会先核对证据，提出修改范围。你确认后，它会一次改完相关段落，并在本地编译 PDF。图表缺失或过期时，它会调用 pc-results 制作所需图表，保留研究报告原样。证据缺口会在对话里指出。单独更新研究报告不会改动论文。
 
 参与文档维护请参阅[双语文档维护指南](docs/i18n/documentation.zh.md#navigation)。
 

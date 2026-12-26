@@ -1,3 +1,4 @@
+import { passingReview } from "../../../tests/support/review.js";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -76,7 +77,7 @@ function workAndLandCurrent(
         outcome: "implemented",
         commit: commitSha,
         quality_gates: "passed",
-        self_review: "completed",
+        self_review: passingReview,
         external_compute: "none",
       },
       receipt_path: work.receipt_path,
@@ -432,7 +433,7 @@ describe("Declarative Delivery Settlement & Fail-Fast Guards", () => {
             commit: SHA_A,
             no_change_base: SHA_A,
             quality_gates: "passed",
-            self_review: "completed",
+            self_review: passingReview,
             external_compute: "none",
           },
           receipt_path: work.receipt_path,

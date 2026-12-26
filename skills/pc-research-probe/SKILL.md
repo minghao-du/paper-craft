@@ -18,6 +18,14 @@ On a remote backend, use the configured route and platform procedures only where
 
 ## Follow the evidence
 
+### Use the project stack
+
+Before writing or running code, inspect the guidance that applies to the project and target path, including `AGENTS.md`, `CLAUDE.md` and `.paper-craft/compute.md`. Then inspect project manifests, lock files, runner or task configuration, source roots and reusable project code. Use the project-declared launcher and environment first. When no target code exists yet, use those declarations and source roots to choose the language and tool.
+
+Choose an available language and off-the-shelf tool that fit the target code and question. When several choices fit, use the smallest existing project-supported tool that can produce the needed signal. If the project stack is ambiguous and the choice could affect the conclusion, ask the user. Record the language and tool, executable version or commit, environment or route, and rationale in `NOTES.md`.
+
+Use another language or tool only for a necessary capability, an existing project dependency, or a compliant configured route, and record the reason. Run through the declared project environment and route. If the needed capability is unavailable or conflicts with compute policy, gather non-code evidence when possible, record the execution gap in `NOTES.md`, and report the blocker instead of switching silently.
+
 Identify the uncertainty that matters and what would count for or against the idea. Choose an informative approach freely. Existing results, a derivation, an estimate or [literature retrieval](../pc-retrieval/SKILL.md#scope-contract) may suffice. For retrieval, pass the project directory and any user restrictions. Default to `local-global`. Expand only with user approval. When useful, write temporary code, draw plots, sample data, simulate, or compare candidates on comparable inputs.
 
 Size the work to reveal a meaningful signal. Adapt and iterate autonomously within a moderate **cumulative** budget, including retries and side findings. Before substantial computation, present estimated cost, time, resources and expected information gain and wait for user approval. Respect any stricter project limits.
@@ -26,7 +34,7 @@ Check for simpler explanations and contrary evidence. Account for missing or fai
 
 ## Leave a short record
 
-Create or update each idea's `NOTES.md` even for negative or inconclusive outcomes. In free form, capture the question, what you tried, what you saw and whether to continue and why. Mention choices such as subset selection or repeated tuning that could bias the result. Leave files in place until the user requests cleanup. No run numbering, manifest, README or formal engineering gates are required.
+Create or update each idea's `NOTES.md` even for negative or inconclusive outcomes. In free form, capture the question, what you tried, what you saw and whether to continue and why. Include the language and tool, executable version or commit, environment or route, rationale, and any fallback or execution gap. Mention choices such as subset selection or repeated tuning that could bias the result. Leave files in place until the user requests cleanup. No run numbering, manifest, README or formal engineering gates are required.
 
 Report the result, limits, unexpected findings, recommendation and notes path in the user's language. Separate technical feasibility from a preliminary scientific signal. Distinguish implementation trouble, inadequate data, an unsuitable method and evidence against the hypothesis. An inconclusive result is valid. Exploratory findings alone cannot confirm a hypothesis.
 

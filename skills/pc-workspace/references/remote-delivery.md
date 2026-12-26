@@ -41,13 +41,9 @@ lifecycle for each execution attempt.
    dependencies stable while the run uses them. For a run spanning backends, stage the required
    code on each backend from the same stable checkout contents before launching. Record source
    revision, any task-local changes included, and transfer verification in the existing log.
-4. Use the `control` subdirectory under the planned `run_root` as the submission or wrapper working
-   directory for launchers that generate relative `logs/` paths. Submit Slurm scripts from there and
-   switch to the `code` directory inside the script after Slurm sets up its logs. For
-   `exec_gpu.py --bg`, pass the `control` directory as `--workdir` so its PID file and log land in
-   `control/logs`, and set the payload's working directory inside its command. Use literal run paths
-   in queued scripts and child jobs, including log paths when a child launcher uses another working
-   directory.
+4. Keep launchers, status files and operational logs in the run's `control` directory.
+   Follow the selected platform skill to launch the payload in staged `code`. Bind working
+   directories and logs to this run for the entire lifetime of the launcher and its children.
 
    Bind shared environments explicitly in the staged working directory using the platform
    procedure. For managed Pixi, follow [runtime acquisition and recovery](runtime.md#remote-execution-and-recovery)
@@ -110,7 +106,7 @@ from `output_paths` and `disposable` combines the standard regenerable cache/ign
 `cleanable_ignored`. Keep the user-private `_ignore/` outside artifact delivery. A job scratch directory containing it blocks delivery without traversing it.
 
 Keep its `outputs` and `disposable`, add any task-specific output roots or disposable patterns
-(for example, `"tmp"`, `"*.slurm"`), and set `required` from the task's acceptance criteria (for
+(for example, `"tmp"`, `"*.tmp"`), and set `required` from the task's acceptance criteria (for
 example, `["results/table.tsv"]`). `required` must list at least one file evidencing this run;
 the exported `"required": []` is a template placeholder, and `deliver-artifacts.py` blocks an empty
 `required`. `outputs` and `required` must be safe relative paths; `disposable` supports both

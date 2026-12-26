@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { cleanDoi, validCitationKey } from './fs-utils.js'
 import { PaperQueries } from './queries.js'
 import { digest, emptyMetadata, mutate, resolveId, sourceKey, validateMetadata } from './storage.js'
-import type { ImportResult, PaperInput, PaperMetadata, Reference } from './types.js'
+import type { DocumentInput, ImportResult, PaperInput, PaperMetadata, Reference } from './types.js'
 
 function requirePaper(refs: Reference[], id: string) {
   const paper = resolveId(refs, id)
@@ -22,6 +22,8 @@ function newPaper(): Reference {
     attachments: [],
     md_path: null,
     pdf_path: null,
+    external_pdf: null,
+    external_pdfs: [],
   }
 }
 
@@ -41,6 +43,18 @@ function contradictory(first: Reference, second: Partial<PaperMetadata>): boolea
   return Boolean(
     (first.doi && second.doi && cleanDoi(first.doi).toLowerCase() !== second.doi) ||
     (first.arxiv_id && second.arxiv_id && first.arxiv_id !== second.arxiv_id),
+  )
+}
+
+function sameExternalPdf(left: Reference['external_pdf'], right: DocumentInput['external']): boolean {
+  return Boolean(
+    left &&
+      right &&
+      left.provider === right.provider &&
+      left.profile === right.profile &&
+      left.library === right.library &&
+      left.itemKey === right.itemKey &&
+      left.attachmentKey === right.attachmentKey,
   )
 }
 
@@ -98,7 +112,7 @@ export class PaperLibrary extends PaperQueries {
     const key = source && sourceKey(source)
     const docs = (input.documents ?? []).map((doc) => {
       if (!['pdf', 'markdown', 'attachment'].includes(doc.kind)) throw new Error('Unknown document kind')
-      return { doc, hash: digest(doc.path) }
+      return { doc, hash: doc.external ? undefined : digest(doc.path) }
     })
     if (!docs.length && !source && !Object.values(fields).some((v) => v != null)) throw new Error('Empty paper input')
     return mutate(this.context.libraryDir, (refs, copy) => {
@@ -111,6 +125,7 @@ export class PaperLibrary extends PaperQueries {
           (fields.arxiv_id && fields.arxiv_id === ref.arxiv_id) ||
           (fields.doi && cleanDoi(ref.doi).toLowerCase() === fields.doi) ||
           docs.some(({ doc, hash }) => {
+            if (doc.external) return doc.kind === 'pdf' && sameExternalPdf(ref.external_pdf, doc.external)
             if (doc.kind === 'attachment') return false
             const path = doc.kind === 'pdf' ? ref.pdf_path : ref.md_path
             return path && existsSync(join(this.context.libraryDir, path)) && this.hash(path) === hash
@@ -130,8 +145,15 @@ export class PaperLibrary extends PaperQueries {
       const conflicts = fillMissing(target, fields, refs)
       if (source && !target.sources.some((s) => sourceKey(s) === key)) target.sources.push(source)
       if (!existing) refs.push(target)
+      target.external_pdfs ??= []
       const dir = 'files/' + target.id
       for (const { doc, hash } of docs) {
+        if (doc.external) {
+          if (doc.kind !== 'pdf') throw new Error('Only external PDF documents are supported')
+          if (!target.external_pdf) target.external_pdf = doc.external
+          if (!target.external_pdfs.some((item) => sameExternalPdf(item, doc.external))) target.external_pdfs.push(doc.external)
+          continue
+        }
         const slot = doc.kind === 'pdf' ? 'pdf_path' : 'md_path'
         if (doc.kind === 'attachment') {
           if (target.attachments.some((path) => this.hash(path) === hash)) continue
@@ -177,6 +199,10 @@ export class PaperLibrary extends PaperQueries {
         for (const slot of ['md_path', 'pdf_path'] as const) {
           if (primary[slot] && other[slot]) primary.attachments.push(other[slot])
           else primary[slot] ??= other[slot]
+        }
+        if (!primary.external_pdf) primary.external_pdf = other.external_pdf ?? null
+        for (const external of other.external_pdfs ?? []) {
+          if (!primary.external_pdfs.some((item) => sameExternalPdf(item, external))) primary.external_pdfs.push(external)
         }
         const notes = 'files/' + other.id + '/notes.md'
         const path = join(this.context.libraryDir, notes)

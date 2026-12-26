@@ -114,13 +114,8 @@ function scaffoldValidRepo(root: string): void {
   );
   writeFile(
     root,
-    'config/profiles/slurm/config.yaml',
-    'executor: slurm\ndefault-threads: 1\n',
-  );
-  writeFile(
-    root,
-    'config/profiles/slurm/controller.sbatch',
-    '#!/usr/bin/env bash\n#SBATCH --cpus-per-task=1\n',
+    'config/profiles/remote/config.yaml',
+    'executor: remote\ndefault-threads: 1\n',
   );
   writeFile(root, 'config/profiles/local/config.yaml', 'executor: local\n');
 
@@ -146,14 +141,14 @@ describe('check_pipeline_layout.py', () => {
       const rule = 'workflow/rules/align.smk';
       const profile = 'config/profiles/second/config.yaml';
       writeFile(root, rule, 'rule old_name:\n    pass\n');
-      writeFile(root, profile, 'executor: slurm\njobs: 4\n');
+      writeFile(root, profile, 'executor: remote\njobs: 4\n');
       writeFile(root, 'config/test-other.yaml');
       writeFile(root, 'processed/01_generated/info');
       fs.symlinkSync('../processed', path.join(root, 'workflow', 'linked'));
       git('add', 'workflow', 'config', 'processed');
       const baseline = git('write-tree');
       writeFile(root, rule, '\nrule old_name:\n    pass\ncheckpoint new_name:\n    pass\n');
-      writeFile(root, profile, 'executor: slurm\njobs: 8\n');
+      writeFile(root, profile, 'executor: remote\njobs: 8\n');
       git('add', rule, profile);
       const candidate = git('write-tree');
       writeFile(root, 'workflow/scripts/__init__.py');
@@ -164,7 +159,7 @@ describe('check_pipeline_layout.py', () => {
         baseline_tree: baseline,
         new_errors: [{ code: 'INVALID_RULE_PREFIX', message: expect.stringContaining('new_name') }],
         affected_errors: [
-          { code: 'MULTIPLE_SLURM_PROFILES' },
+          { code: 'MULTIPLE_EXECUTOR_PROFILES' },
           { code: 'INVALID_RULE_PREFIX', message: expect.stringContaining('old_name') },
         ],
         unrelated_errors: [{ code: 'MULTIPLE_TEST_CONFIGS' }],
@@ -318,7 +313,7 @@ describe('check_pipeline_layout.py', () => {
     }
   });
 
-  it('catches config path leakage, duplicate test/slurm configs, and standalone sbatch scripts', () => {
+  it('catches config path leakage, duplicate test configs and duplicate executor profiles', () => {
     const fixture = createTestDir();
     try {
       scaffoldValidRepo(fixture.dir);
@@ -342,10 +337,8 @@ describe('check_pipeline_layout.py', () => {
         ].join('\n'),
       );
       writeFile(fixture.dir, 'config/test-fast.yaml', 'processed_dir: processed/smoke\n');
-      writeFile(fixture.dir, 'config/profiles/gpu-slurm/config.yaml', 'executor: local\n');
-      writeFile(fixture.dir, 'submit_all.sbatch', '#!/bin/bash\n');
-      // Ignored virtualenv sbatch must not trigger an error.
-      writeFile(fixture.dir, '.venv/ignored.sbatch', '#!/bin/bash\n');
+      writeFile(fixture.dir, 'config/profiles/alternate/config.yml', 'executor: "remote" # duplicate\n');
+      writeFile(fixture.dir, 'config/profiles/other/config.yaml', 'settings:\n  executor: local\n');
 
       const res = runChecker(fixture.dir);
       expect(res.status).toBe(1);
@@ -355,11 +348,10 @@ describe('check_pipeline_layout.py', () => {
           expect.objectContaining({ code: 'CONFIG_PATH_LEAKAGE', path: 'config/config.yaml' }),
           expect.objectContaining({ code: 'CONFIG_PATH_LEAKAGE', path: 'config/test.yaml' }),
           expect.objectContaining({ code: 'MULTIPLE_TEST_CONFIGS', path: 'config/test-fast.yaml' }),
-          expect.objectContaining({ code: 'MULTIPLE_SLURM_PROFILES', path: 'config/profiles' }),
-          expect.objectContaining({ code: 'FORBIDDEN_SBATCH_SCRIPT', path: 'submit_all.sbatch' }),
+          expect.objectContaining({ code: 'MULTIPLE_EXECUTOR_PROFILES', path: 'config/profiles' }),
         ]),
       );
-      expect(errors.some((e) => e.path === '.venv/ignored.sbatch')).toBe(false);
+      expect(errors.filter((e) => e.code === 'MULTIPLE_EXECUTOR_PROFILES')).toHaveLength(1);
     } finally {
       fixture.cleanup();
     }

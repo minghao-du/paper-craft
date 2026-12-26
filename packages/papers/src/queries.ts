@@ -15,6 +15,7 @@ import {
 } from './fs-utils.js'
 import { citationKey, formatBibtex, validateCitations } from './jsonl-repo.js'
 import { hasReadableNote, outlineMarkdown, readMarkdownRange, prepareNote } from './markdown.js'
+import { resolveExternalPdf } from './zotero.js'
 import { executeCatalogSearch, executeSectionSearch } from './search-index.js'
 import { readCatalog, resolveId } from './storage.js'
 import type {
@@ -126,7 +127,11 @@ export class ScopedQueries {
     return {
       ...ref,
       mdPath: ref.md_path && join(libraryDir, ref.md_path),
-      pdfPath: ref.pdf_path && join(libraryDir, ref.pdf_path),
+      pdfPath: ref.pdf_path
+        ? join(libraryDir, ref.pdf_path)
+        : ref.external_pdf
+          ? resolveExternalPdf(ref.external_pdf) ?? null
+          : null,
       hasNote,
     }
   }
@@ -156,7 +161,15 @@ export class ScopedQueries {
       root,
       /^file:\/\//i.test(path) ? fileURLToPath(path) : path.startsWith('~/') ? join(homedir(), path.slice(2)) : path,
     )
-    const byPath = refs.find((ref) => [ref.md_path, ref.pdf_path].some((p) => p && join(root, p) === absolute))
+    const byPath = refs.find((ref) =>
+      [
+        ref.md_path && join(root, ref.md_path),
+        ref.pdf_path && join(root, ref.pdf_path),
+        ref.external_pdf ? resolveExternalPdf(ref.external_pdf) : undefined,
+      ].some(
+        (p) => p === absolute,
+      ),
+    )
     if (byPath) return this.toView(byPath)
     throw new Error(`Unknown paper ID, DOI, or path in this scope: ${key}`)
   }

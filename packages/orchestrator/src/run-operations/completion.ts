@@ -402,6 +402,13 @@ export function completeDispatch(
         );
         observedChangedPaths = verified.changedPaths;
         if (isAcceptedCompletion(report)) {
+          if (verified.commit !== report.result.commit) {
+            return {
+              action: "continue_same_dispatch", dispatch_id: dispatchId,
+              missing_evidence: ["commit"],
+              diagnostics: [`Review evidence requires the delivered HEAD ${verified.commit}.`],
+            };
+          }
           const gates = report.result.quality_gates;
           const layout = verifyLayoutGate({
             workingDirectory: workdir,
@@ -411,21 +418,12 @@ export function completeDispatch(
             reportPath: isObject(gates) && isNonEmptyString(gates.layout_report)
               ? gates.layout_report : undefined,
           });
-          if (layout.status !== "not_applicable") {
-            if (verified.commit !== report.result.commit) {
-              return {
-                action: "continue_same_dispatch", dispatch_id: dispatchId,
-                missing_evidence: ["commit"],
-                diagnostics: [`Layout verification requires the delivered HEAD ${verified.commit}.`],
-              };
-            }
-            if (layout.status !== "passed") {
-              return {
-                action: "continue_same_dispatch", dispatch_id: dispatchId,
-                missing_evidence: ["quality_gates.layout_report"],
-                diagnostics: [layout.reason],
-              };
-            }
+          if (layout.status !== "not_applicable" && layout.status !== "passed") {
+            return {
+              action: "continue_same_dispatch", dispatch_id: dispatchId,
+              missing_evidence: ["quality_gates.layout_report"],
+              diagnostics: [layout.reason],
+            };
           }
         }
       } catch (err) {

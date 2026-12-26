@@ -1,6 +1,8 @@
 # LaTeX verification
 
-## Current section
+## Revision checks
+
+Inspect the diff, including deleted lines. Follow each changed claim or value through the draft, figures, captions, tables and supplements. Reconcile repeated numbers, conditions and qualifications with the verified sources. Flag any outstanding inconsistencies awaiting an author decision.
 
 Build from the manuscript root with the project's documented engine and bibliography workflow. For the article starter, add each section as a separate `\input{sections/...}` in reading order. Activate the bibliography with the first citation. Add `\maketitle` and the abstract when drafting the front matter. Use this command from the directory containing `main.tex`.
 
@@ -8,7 +10,7 @@ Build from the manuscript root with the project's documented engine and bibliogr
 latexmk -pdf -interaction=nonstopmode -halt-on-error -file-line-error main.tex
 ```
 
-Check the exit status, final log, bibliography diagnostics and newly generated PDF. Inspect affected pages for clipped equations, illegible figures, misplaced captions, table width and broken references. Read the actual text and compare with the source. Distinguish temporary forward references from broken labels. If the toolchain or template is missing, show the section in chat with its TeX path and the exact verification gap. Never present a stale PDF as the current preview.
+Check the exit status, final log, bibliography diagnostics and newly generated PDF. Inspect affected pages for clipped equations, illegible figures, misplaced captions, table width and broken references. Read the rendered text against the source. Resolve references within the current draft without relying on future sections. If the build is blocked, show the revised passages in chat with their TeX paths and the exact verification gap. Never present a stale PDF as the current preview.
 
 ## Whole-paper checks
 

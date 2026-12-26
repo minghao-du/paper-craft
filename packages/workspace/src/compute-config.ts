@@ -13,10 +13,24 @@ export interface ComputeBackendConfig {
   environment_paths?: Record<string, string>;
 }
 
-export interface ComputeLocalCheck {
+export interface ComputeStandaloneLocalCheck {
   command: string;
   scope: string;
   loads_workflow: boolean;
+}
+
+export interface ComputeManagedPixiLocalCheck {
+  runtime: 'pixi';
+  task: string;
+  environment?: string;
+  scope: string;
+  loads_workflow: boolean;
+}
+
+export type ComputeLocalCheck = ComputeStandaloneLocalCheck | ComputeManagedPixiLocalCheck;
+
+export interface ValidateComputeOptions {
+  rejectLegacyPixiCommands?: boolean;
 }
 
 export interface ComputeConfig {
@@ -43,7 +57,12 @@ const BACKEND_KEYS = new Set([
   'use_git',
   'environment_paths',
 ]);
-const LOCAL_CHECK_KEYS = new Set(['command', 'scope', 'loads_workflow']);
+const STANDALONE_LOCAL_CHECK_KEYS = new Set(['command', 'scope', 'loads_workflow']);
+const MANAGED_LOCAL_CHECK_KEYS = new Set(['runtime', 'task', 'environment', 'scope', 'loads_workflow']);
+const MANAGED_LOCAL_CHECK_INDICATORS = ['runtime', 'task', 'environment'] as const;
+const ENV_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+const LEGACY_PIXI_COMMAND_PATTERN =
+  /(?:^|(?:&&|\|\||[;|]))\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*(?:(?:\S+\/)?pixi)(?=\s|$)/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -146,7 +165,25 @@ function validateBackend(name: string, rawBackend: unknown): string[] {
   return errors;
 }
 
-function validateLocalChecks(rawChecks: unknown): string[] {
+function isValidTaskToken(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.trim() === value &&
+    !/\s/.test(value) &&
+    !value.startsWith('-')
+  );
+}
+
+/**
+ * Detect legacy raw `pixi` executable invocations in command position
+ * without matching filename substrings such as `src/pixi_helper.py`.
+ */
+export function isLegacyRawPixiCommand(command: string): boolean {
+  return LEGACY_PIXI_COMMAND_PATTERN.test(command);
+}
+
+function validateLocalChecks(rawChecks: unknown, options?: ValidateComputeOptions): string[] {
   if (!Array.isArray(rawChecks)) {
     return ["Field 'compute.local_checks' must be an array"];
   }
@@ -157,13 +194,43 @@ function validateLocalChecks(rawChecks: unknown): string[] {
       errors.push(`Field 'compute.local_checks[${i}]' must be a JSON object`);
       continue;
     }
+    const hasCommand = 'command' in item;
+    const hasManagedField = MANAGED_LOCAL_CHECK_INDICATORS.some((key) => key in item);
+    if (hasCommand && hasManagedField) {
+      errors.push(
+        `Field 'compute.local_checks[${i}]' must not mix 'command' with 'runtime', 'task', or 'environment'`,
+      );
+      continue;
+    }
+    const allowedKeys = hasManagedField ? MANAGED_LOCAL_CHECK_KEYS : STANDALONE_LOCAL_CHECK_KEYS;
     for (const key of Object.keys(item)) {
-      if (!LOCAL_CHECK_KEYS.has(key)) {
+      if (!allowedKeys.has(key)) {
         errors.push(`Unknown key '${key}' in 'compute.local_checks[${i}]'`);
       }
     }
-    if (!isNonEmptyString(item.command)) {
+    if (hasManagedField) {
+      if (item.runtime !== 'pixi') {
+        errors.push(`Field 'compute.local_checks[${i}].runtime' must be 'pixi'`);
+      }
+      if (!isValidTaskToken(item.task)) {
+        errors.push(
+          `Field 'compute.local_checks[${i}].task' must be a non-empty task name without whitespace or leading '-'`,
+        );
+      }
+      if (
+        item.environment !== undefined &&
+        (typeof item.environment !== 'string' || !ENV_NAME_PATTERN.test(item.environment))
+      ) {
+        errors.push(
+          `Field 'compute.local_checks[${i}].environment' must match /^[a-zA-Z0-9_-]+$/`,
+        );
+      }
+    } else if (!isNonEmptyString(item.command)) {
       errors.push(`Field 'compute.local_checks[${i}].command' must be a non-empty string`);
+    } else if (options?.rejectLegacyPixiCommands && isLegacyRawPixiCommand(item.command)) {
+      errors.push(
+        `Field 'compute.local_checks[${i}].command' invokes raw 'pixi' ('${item.command}'); declare { runtime: 'pixi', task, environment?, scope, loads_workflow } instead or use a non-Pixi standalone tool`,
+      );
     }
     if (!isNonEmptyString(item.scope)) {
       errors.push(`Field 'compute.local_checks[${i}].scope' must be a non-empty string`);
@@ -178,7 +245,7 @@ function validateLocalChecks(rawChecks: unknown): string[] {
 /**
  * Validate raw `compute` configuration against the canonical compute schema.
  */
-export function validateCompute(raw: unknown): string[] {
+export function validateCompute(raw: unknown, options?: ValidateComputeOptions): string[] {
   if (!isRecord(raw)) {
     return ["Field 'compute' must be a JSON object"];
   }
@@ -228,7 +295,7 @@ export function validateCompute(raw: unknown): string[] {
     }
   }
 
-  errors.push(...validateLocalChecks(raw.local_checks));
+  errors.push(...validateLocalChecks(raw.local_checks, options));
 
   return errors;
 }
@@ -251,8 +318,32 @@ export function resolveRoute(compute: ComputeConfig, route: ComputeRouteName): R
 }
 
 /**
- * Check whether a command string exactly matches a configured authorized local check.
+ * Check whether a command string exactly matches a configured authorized standalone local check.
  */
 export function isLocalCheckAllowed(compute: ComputeConfig, command: string): boolean {
-  return compute.local_checks.some((entry) => entry.command === command);
+  return compute.local_checks.some((entry) => 'command' in entry && entry.command === command);
+}
+
+/**
+ * Check whether a managed Pixi task matches a configured authorized local check.
+ */
+export function isLocalRuntimeTaskAllowed(
+  compute: ComputeConfig,
+  query: { runtime: 'pixi'; task: string; environment?: string },
+): boolean {
+  const targetEnv = query.environment ?? 'default';
+  return compute.local_checks.some(
+    (entry) =>
+      'runtime' in entry &&
+      entry.runtime === query.runtime &&
+      entry.task === query.task &&
+      (entry.environment ?? 'default') === targetEnv,
+  );
+}
+
+/**
+ * Return true when any remote compute route (cpu or gpu) is configured.
+ */
+export function hasRemoteComputeRoutes(compute: ComputeConfig): boolean {
+  return compute.routes.cpu !== null || compute.routes.gpu !== null;
 }

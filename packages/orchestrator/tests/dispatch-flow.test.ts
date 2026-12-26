@@ -8,6 +8,7 @@
  * - Budget increments and threshold propagation into envelopes.
  */
 
+import { passingReview } from '../../../tests/support/review.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -123,7 +124,7 @@ describe('Dispatch Flow & Combinations (C3.1-C3.4)', () => {
       '--dispatch-id', p2NoPreData.dispatch_id,
       '--report', JSON.stringify({
         execution_status: 'succeeded',
-        result: { outcome: 'implemented', commit: 'a'.repeat(40), self_review: 'completed',
+        result: { outcome: 'implemented', commit: 'a'.repeat(40), self_review: passingReview,
             quality_gates: 'passed', external_compute: 'none' },
         receipt_path: p2NoPreData.receipt_path,
         summary: 'Stage 2 work completed',

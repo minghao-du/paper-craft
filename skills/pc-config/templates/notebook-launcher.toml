@@ -1,0 +1,8 @@
+# Merge into the project's pixi.toml. Keep these workstation tasks unique
+# across environments so bare "pixi run" selects launcher automatically.
+[feature.launcher.tasks]
+run-notebook = 'cd "$INIT_CWD" && python3 "$HOME/.agents/skills/pc-marimo/scripts/notebook.py" run'
+edit-notebook = 'cd "$INIT_CWD" && python3 "$HOME/.agents/skills/pc-marimo/scripts/notebook.py" edit'
+
+[environments]
+launcher = { features = ["launcher"], no-default-feature = true }
