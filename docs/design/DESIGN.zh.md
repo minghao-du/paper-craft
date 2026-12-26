@@ -85,15 +85,19 @@ Orchestrator 根据当前 Codex 或 Antigravity 会话选择适配器。生命�
   - **Protocol**：负责信封与报告的结构定义、模式版本、纯结构校验与传输解析，不包含文件系统访问。
   - **RunStore**：负责运行目录文件布局、原子提交（状态与信封）及通过 pending commit 记录进行中断恢复。
   - **CLI（`cli.ts`、`envelope-cli.ts`）**：负责参数解析、输入媒介处理与终端输出格式化，不承载交付规则，不直接修改底层文件。
-- **工作空间与配置辅助代码（`packages/workspace/`）**：TypeScript 模块统一提供 `.paper-craft/workspace-config.json` 管理（通过 `config-cli.ts` 提供 `init`、`show`、`validate`、`audit`、`artifact-policy`、`compute resolve`/`local-check`/`set`、`remote-plan`）、结构化计算配置校验与路由解析（`compute-config.ts`）、SSH 远端运行空间规划（`remote-plan.ts`）、工作树生命周期（通过 `cli.ts` 提供 `prepare`、`handoff`、`cleanup`）、仅限主检出目录的运行时环境卫生校验，以及实例级只读验证视图物化与阶段后校验（`verify`）。
-- **Issue 与 PR 证据辅助代码（`packages/issues/`、`packages/pr-evidence/`）**：`packages/issues` 负责原样草稿发布、受管理任务清单及自底向上的 `closeTree`/`reopenIssue` 操作。`packages/pr-evidence` 正交依赖 `packages/workspace` 的 Git/远端辅助能力，不与 `orchestrator` 或审查技能耦合，提供 `capture`、`verify`、`readback`、`hygiene` 与 `land --enforce-hygiene` 以执行带保护的压缩合并。
+- **工作空间与配置辅助代码（`packages/workspace/`）**：TypeScript 模块统一提供 `.paper-craft/workspace-config.json` 管理（通过 `config-cli.ts` 提供 `init`、`show`、`validate`、`audit`、`artifact-policy`、`compute resolve`/`local-check`/`run-local`/`set`、`remote-plan`）、共享运行时环境隔离规则（`env-policy.ts`）、结构化计算配置校验与路由解析（`compute-config.ts`）、SSH 远端运行空间规划（`remote-plan.ts`）、工作树生命周期（通过 `cli.ts` 提供 `prepare`、`handoff`、`cleanup`）、策略无关的可移植受管 Pixi 运行时控制（`runtime.ts`/`runtime-cli.ts`）、仅限主检出目录的运行时环境卫生校验（`env-hygiene.ts`），以及实例级只读验证视图物化与阶段后校验（`readonly-view.ts`、`verify`）。
+- **Issue 与 PR 证据辅助代码（`packages/issues/`、`packages/pr-evidence/`）**：`packages/issues` 负责原样草稿发布、受管理任务清单及自底向上的 `closeTree`/`reopenIssue` 操作。`packages/pr-evidence` 正交依赖 `packages/workspace` 的 Git/远端辅助能力，不与 `orchestrator` 或审查技能耦合，提供 `capture`、`verify`、`readback`、`hygiene` 与 `land --review-evidence <file> --enforce-hygiene` 以执行带保护的压缩合并。
 - **专业辅助脚本（`skills/<skill>/scripts/`）**：现有专业任务辅助代码可以继续与技能放在一起，包括 Python 脚本。迁移 orchestrator 代码不要求改写所有技能。
 
-工作流策略在生命周期内核结算实现交付前核验交付证据，而 `run-operations` 直接从 Git 确定性地采集实际变更路径，不再信任 LLM 手工列出的路径。尚未完成的工作保留在当前派发中。编排器负责需要判断的决策。
+专业技能判断工程审查和科学审查各自应覆盖的范围，组织独立审查与修复，并判断既有结论是否仍适用。工作流验收与 PR 合并共用 `packages/pr-evidence` 的纯审查策略。该策略校验结构化证据并将其绑定到交付提交，无需访问运行状态、Git 或平台会话。它能发现缺失或矛盾的声明，无法独立证明审查者已实际执行任务。
+
+`run-operations` 从 Git 采集变更路径。工作流策略对议题实现（包括无变更交付）和流水线重构执行的交付验收要求相同的审查证据。缺少证据时由原执行者在当前派发内补齐。阻塞、失败、返工和超出范围等结论仍按各自路径处理。历史记录可以重放，新的无变更结算仍须满足审查要求。
 
 Issue 发布负责原样提交草稿，并在创建成功后归档。规划和验收共用原生 Issue 关系及受管理任务清单的规则。整篇更新正文时必须保留该清单，发生冲突则向调用方报告。专家决定预期范围以及每个 Issue 是否通过验收。
 
-工作环境核验将约定与实际检出目录进行比对。PR 证据（`packages/pr-evidence`，正交依赖 `packages/workspace`）将审查过或经自审的提交绑定到对应 PR 和目标分支，在由编排器驱动的 `pc-issue-work` / `pc-pipeline-refactor` 分支上于 `land` 阶段直接强制执行 PR 卫生检查（`--enforce-hygiene`，将 `pc-pr-review` 保留给独立或未经自审的 PR），并通过回读远端状态确认合并结果。执行 `resolve --decision finish` 时，`run-operations` 以检查点机制运行 `closeTree` + `cleanup`，保留已完成进度并将 `blocked` 或 `incomplete` 结果升级至决策看板。
+工作环境核验将约定与实际检出目录进行比对。默认工作流从当前交付记录中提取有效审查证据，填入合并任务输入信封的 `inputs.parameters.review_evidence`。派发请求不能指定或覆盖这份证据。合并前，`land` 要求证据覆盖实际 PR HEAD。手动分支或既有证据不足、失效时，`pc-pr-land` 必须提供 `pc-pr-review` 的通过结论及对应的原始 PR 证据。仅捕获 PR 身份不足以授权合并。编排分支还须通过 `--enforce-hygiene` 检查。远端回读确认合并结果。
+
+执行 `resolve --decision finish` 时，`run-operations` 以检查点机制运行 `closeTree` + `cleanup`，保留已完成进度并将 `blocked` 或 `incomplete` 结果升级至决策看板。
 
 新的 `dispatch` 推导 `EnvironmentIntent`、准备/核验目标环境，并将输入信封、尝试次数与 `handed_off` 状态一并提交，授予技能一次在平台上启动 agent 的权限。调用方须串行执行同一次运行内的操作。每个 JSON 请求的 `request_id` 在同一次运行内唯一。`init --force` 仅用于替换尚无派发产物的未使用运行目录（含初始化阶段损坏的状态）；一旦已经派发过任务，新的运行必须使用新的 receipt root。显式指定 receipt root 的 `init` 直接基于已保存的快照与 `workflow_locator` 恢复，不再重新读取外部工作流文件或当前项目配置。内核在准许新工作前检查请求历史。重放原始请求内容会返回已有派发或其完成记录（即使后续派发已处于活动状态），且不会再次授予启动权限。内核拒绝使用同一 ID 提交不同内容。暂停会阻止授予新的启动权限，已有授权与完成记录仍然有效。`inspect` 在业务路由上保持只读观察语义，同时完成未结束的存储 pending commit 恢复并暴露 `gate_dispositions`。
 
@@ -117,9 +121,11 @@ Issue 发布负责原样提交草稿，并在创建成功后归档。规划和�
 该协议强制实行双重报告机制：
 
 - **紧凑执行报告**：机器可解析的 JSON 对象，由 skill 的 agent 返回。`execution_status` 严格限定为 `"succeeded"`、`"blocked"` 或 `"failed"`。有效的专业结论（包括返工结论或 `out_of_scope`）均上报 `"succeeded"`，`"blocked"` 仅用于未满足的前置条件，`"failed"` 用于无法恢复的崩溃。`result` 对象包含领域特定的路由结果（包括实现/验证/重构结果中的 `research_state_impact`）。
-- **持久磁盘回执（Markdown）**：写入 `contract.receipt_path` 并符合 `subagent-receipt.template.md` 精简模板（`Summary & Decisions`、`Verification Evidence`、`Artifacts & Findings`）的增量审计记录。它仅记录本次派发产生的增量决策、验证日志、Git 版本、修改产物和按需筛选的前序引用，不重复复制 `state.json` 元数据头或紧凑报告 JSON。
+- **持久磁盘回执（Markdown）**：遵循 `subagent-receipt.template.md`，在 `contract.receipt_path` 记录本次决策、验证日志、Git 版本、修改产物和相关前序引用。涉及审查时，还要记录审查范围、发现及处置、复审或复用依据以及跳过理由。无需复制 `state.json` 元数据或紧凑报告 JSON。
 
-Orchestrator 校验全部四个报告字段并核验回执文件的物理存在。任何协议违背、无法解析的输出或缺失的回执都会触发快速失败，立即暂停并呈现决策看板，杜绝推测性修复。
+验收交付时，`result.self_review` 分别记录工程和科学审查。独立审查需要审查者标识和通过结论。复用时还需引用原始审查并解释适用性。行内工程审查或科学审查不适用时须说明理由。仅声明 `completed` 无法满足验收要求。
+
+Orchestrator 校验报告的四个字段及指定回执文件。可补正的交付证据缺口触发 `continue_same_dispatch`。报告无法解析或回执缺失时，按协议错误恢复流程处理。
 
 `run-operations` 在已加载的运行快照中，将 `complete` 关联到活动派发或已完成的历史记录。调用方和报告均可提供派发 ID，若同时提供则必须一致。若均未提供，解析后的报告回执路径必须恰好匹配一个已分配的回执路径。报告无法解析时，`run-operations` 需要根据显式提供的 ID 才能为活动派发记录协议错误。
 
@@ -129,15 +135,19 @@ Orchestrator 负责阶段推进，而 `dispatch` 自动推导状态驱动的 `En
 
 新项目由 `pc-config` 定义 Pixi 环境和任务。已有项目保留原有运行方式。[Workspace 运行环境契约](../../skills/pc-workspace/references/runtime.md) 统一管理受管 Pixi 环境的安装、兼容性与使用，生命周期独立于 Git 检出目录。每台执行主机在主检出目录或后端持久项目根目录维护自己的环境。使用方在执行前申请兼容环境，从指定版本加载项目代码。计算平台提供作业状态。使用方等所有排队作业和子任务结束后再释放环境。环境冲突时暂停执行，保留指定的提交 SHA。
 
+运行时环境隔离策略统一收敛在 `packages/workspace/src/env-policy.ts`，由 `config.ts`、`env-hygiene.ts` 与 `readonly-view.ts` 共用。该策略明确区分软链接共享的传统环境（`.venv`、`.conda`、`renv`：仅限主检出目录，可通过 `shared_paths` 共享）与通过主清单引用的受管 `.pixi`（仅限主检出目录，禁止写入 `shared_paths` 与 `cleanable_ignored`，绝不在 worktree 中软链接，严格通过 `runtime` 与主清单访问）。当 `.pixi` 违背隔离约束时，`env-hygiene.ts` 报出准确且不引导至 `shared_paths` 的错误。
+
+受管 Pixi 执行严格分层：可移植的 `runtime.ts` / `runtime-cli.ts` 保持策略无关（零依赖 `compute-config.ts` 或 `workspace-config.json`），负责 `inspectRuntimeReadiness`（只读文件系统检查，零子进程、零写入）以及 `runRuntimeTask` / `runtime run --repo-dir <path> --task <name> [--environment <name>]`（原子执行 `acquire` → `same_manifest` 失败封闭检查 → `--as-is` 主清单执行 → 保证 `release`）。仅限工作站侧的 `config-cli.ts` 在其上叠加策略授权，提供 `compute local-check --runtime pixi --task <name> [--environment <env>]` 与 `compute run-local --runtime pixi --task <name> [--environment <env>] [--pixi <abs-path>] --repo-dir "<checkout>"`，组合 `compute` 授权校验与 `runtime` 同步执行。
+
 在受管的 `issue_work` 中，专业技能确认哪些修改属于任务且可安全保存，并在核验前置条件后决定是否继续已有工作。任务以 `blocked` 或 `failed` 结束时，`complete` 调用 Workspace 保存这些修改并保持 HEAD 不变。未经确认的修改保留在原地，阻止工作树复用。Workspace 按运行、Issue、检出目录与分支管理跨尝试的恢复状态。复用工作树时，`dispatch` 提示有待恢复的工作，实际恢复留给专业技能决定。通过验证并交付后，Workspace 释放已恢复工作的快照。丢弃待恢复的工作需要明确授权。工作空间就绪不代表已获准重试。
 
 实现、自审和合并前返工共用对应的功能 worktree（`fresh_feature_branch` / `reuse_unmerged_feature`），获取预先存在的 `shared_paths` 软链接与指向主检出目录的实时 `output_paths` 软链接（缺失时自动创建主目录），使产物直接写入主检出目录。集成验收使用固定到集成提交的独立分离检出目录（`detached_commit`），仅软链接运行时环境类 `shared_paths`，将 `output_paths` 与非环境类 `shared_paths` 物化为实例级只读投影（不锁定也不暴露 `primary_checkout`），并将验证期间的临时输出与日志定向至 `./scratch/`。合并后修复和 pipeline 重构执行使用新的功能 worktree（`fresh_feature_branch`）。研究状态以及规划与审计运行在持久的主检出目录（`primary_checkout`）上。远端/HPC 执行者将产物按原相对路径归集到执行主机的项目主目录，并核实必需成果来自本次作业或经验证可复用的既有结果；HPC 保存完整成果，仅将选定的关键产物回传本地。在执行 `resolve --decision finish` 期间，内核 `cleanup` 以零拷贝、失败封闭（fail-closed）模式运行：直接解除受管的 `shared_paths` 与 `output_paths` 软链接而不从 worktree 拷贝文件，清除 `cleanable_ignored` 缓存以及分离视图中的 `./scratch/` 与只读投影清单，同时核验环境卫生与投影完整性；任何存在已跟踪修改、未预期未跟踪/非可清理忽略文件、`_ignore/`、被篡改投影或环境卫生违规的 worktree 都会保留并升级至决策看板。中断或失败的任务保留环境。运行时状态保存环境分配、归属和检查点清理结果。
 
 ## 计算配置
 
-`.paper-craft/workspace-config.json` 中的 `compute` 字段是结构化计算配置的唯一事实来源：包含 `routes`（`cpu` 与 `gpu` 后端名称或 `null`）、`backends`（`platform_skill` 绝对 `SKILL.md` 路径、值为 `"ssh"` 或 `"platform"` 的 `transport`、当且仅当 `transport` 为 `"ssh"` 时必需的 `connection`、`remote_workspace`、`use_git` 及可选的 `environment_paths`），以及 `local_checks`（精确授权的本地 `command`、`scope` 与 `loads_workflow`）。`.paper-craft/compute.md` 仅保存策略文本——执行边界、四步平台执行规程、1 小时混合 CPU/GPU 规则与本地中转规则——不包含任何路由表、后端连接字段或本地检查例外表。
+`.paper-craft/workspace-config.json` 中的 `compute` 字段是结构化计算配置的唯一事实来源：包含 `routes`（`cpu` 与 `gpu` 后端名称或 `null`）、`backends`（`platform_skill` 绝对 `SKILL.md` 路径、值为 `"ssh"` 或 `"platform"` 的 `transport`、当且仅当 `transport` 为 `"ssh"` 时必需的 `connection`、`remote_workspace`、`use_git` 及可选的 `environment_paths`），以及支持两种条目结构的 `local_checks`：独立宿主机命令（`{ command, scope, loads_workflow }`）与受管 Pixi 命名任务（`{ runtime: "pixi", task, environment?, scope, loads_workflow }`）。`.paper-craft/compute.md` 仅保存策略文本——执行边界、四步平台执行规程、1 小时混合 CPU/GPU 规则与本地中转规则——不包含任何路由表、后端连接字段或本地检查例外表。
 
-模块归属在 `packages/workspace` 内保持正交：`compute-config.ts`（零本地导入）负责模式校验（`validateCompute`）、路由查询（`resolveRoute`）与本地检查匹配（`isLocalCheckAllowed`），通过 `saveWorkspaceConfig`（`config-cli.ts compute set`）原子保存，并由 `audit.ts` 审计（缺失 `compute` 键时直接报错，不解析 `.paper-craft/compute.md`）。`remote-plan.ts`（`planRemoteRun`，通过 `config-cli.ts remote-plan` 暴露）负责确定性的 SSH 远端运行空间规划——生成并绑定 `run_root`、`allocate_script`、经 Git 过滤的 `staging_manifest_path`、基线 `artifact_declaration`（共用 `buildArtifactDeclaration`）、`transfer_hint` 与 `deliver_command`——并拒绝生命周期由各自 `platform_skill` 负责的 `transport: "platform"` 后端。
+模块归属在 `packages/workspace` 内保持正交：`compute-config.ts`（零本地导入）负责模式校验（`validateCompute`）、路由查询（`resolveRoute`）与本地检查匹配（`isLocalCheckAllowed`），通过 `saveWorkspaceConfig`（`config-cli.ts compute set`）原子保存。`compute set` 拒绝新增旧式原始 `pixi` 命令写入（`rejectLegacyPixiCommands: true`），而既有配置仍保持可读以保障升级安全（`cleanup`、`remote-plan`、`audit`）。`audit.ts` 审计缺失的 `compute` 键（不解析 `.paper-craft/compute.md`），并标记旧式原始 `pixi` 命令以及通过 `inspectRuntimeReadiness` 检出的未就绪本地受管 Pixi 运行时。`remote-plan.ts`（`planRemoteRun`，通过 `config-cli.ts remote-plan` 暴露）负责确定性的 SSH 远端运行空间规划——生成并绑定 `run_root`、`allocate_script`、经 Git 过滤的 `staging_manifest_path`、基线 `artifact_declaration`（共用 `buildArtifactDeclaration`）、`transfer_hint` 与 `deliver_command`——并拒绝生命周期由各自 `platform_skill` 负责的 `transport: "platform"` 后端。
 
 ## 工作流解耦
 

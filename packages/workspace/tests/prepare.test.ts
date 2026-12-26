@@ -671,6 +671,16 @@ describe('Workspace Preparation (prepare)', () => {
     ).toThrow(/must be configured in primary checkout/);
     fs.rmSync(path.join(issueRes.path, '.venv'), { recursive: true, force: true });
 
+    // Local .pixi directory in linked worktree must block with managed Pixi error
+    fs.mkdirSync(path.join(issueRes.path, '.pixi'), { recursive: true });
+    expect(() =>
+      prepare({
+        sourceCheckout: ctx.repoDir,
+        target: { kind: 'issue', issue: 720 },
+      }),
+    ).toThrow(/Managed Pixi runtime '\.pixi' must be maintained in primary checkout/);
+    fs.rmSync(path.join(issueRes.path, '.pixi'), { recursive: true, force: true });
+
     // Clean primary .venv pointing inside primary is permitted (including non-file entries, python dir without site-packages, relative .pth, and safe quoted path)
     const sitePackages = path.join(ctx.repoDir, '.venv', 'lib', 'python3.12', 'site-packages');
     const winSitePackages = path.join(ctx.repoDir, '.venv', 'Lib', 'site-packages');

@@ -20,7 +20,7 @@ interface LayoutDecision {
 function changedInputs(dir: string, from: string, to: string): boolean {
   // Keep both sides of renames. Only source inputs participate in delivery.
   return git(dir, 'diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', from, to, '--')
-    .split('\0').some(file => /^(workflow|config|tests|resources)\/|^(?!(_ignore|scratch|experiments)\/).*\.sbatch$/i.test(file));
+    .split('\0').some(file => /^(workflow|config|tests|resources)\//i.test(file));
 }
 
 function findingKey(value: {code: string; path: string; message: string}): string {

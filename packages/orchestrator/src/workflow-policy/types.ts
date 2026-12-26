@@ -188,6 +188,7 @@ export interface FinalizationState {
       commit: string;
       target_commit?: string;
       reason?: string;
+      manual_sync_command?: string;
     };
     unresolved?: string[];
     completed_at: string;

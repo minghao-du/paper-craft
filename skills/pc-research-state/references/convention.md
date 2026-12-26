@@ -18,7 +18,9 @@ Maintain one authoritative detailed account of each analysis. Explain shared dat
 
 During initialization or migration, inspect existing scientific materials and establish chapter coverage, marking gaps. During routine updates, inspect affected questions, the data and methods needed to interpret them, dependent findings, and overview summaries. Code inspection may establish facts for the writer; code inventories and recursive directory mapping are not report requirements.
 
-Use relative links within the research home and repair inbound links when moving records. Keep raw data, logs, tables, figures, and models in their canonical artifact locations. Present key figures, comparison values, and explanations in the report; cite their sources without copying raw output collections. Execution commands, scripts, environments, and scheduling belong in the project's pipeline and execution documentation.
+Keep raw data, logs, full tables, original figures, and models in their canonical artifact locations. Execution commands, scripts, environments, and scheduling belong in the project's pipeline and execution documentation.
+
+For selected figures supplied with an update, store lightweight PNG previews in the research home when local copies are permitted. Embed them beside the findings with descriptive alt text. Use relative links within the research home and repair inbound links when moving records. Cite the durable source and analysis version for each preview, even when the original lives remotely. If a preview is unavailable, retain the textual comparison and cite the source.
 
 ## Evidence and integration
 

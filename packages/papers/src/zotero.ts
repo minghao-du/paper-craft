@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdtempSync, realpathSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { homedir, platform, tmpdir } from 'node:os'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { cleanDoi, containsPath } from './fs-utils.js'
+import { canonicalPath, cleanDoi, containsPath } from './fs-utils.js'
 import type { PaperInput, PublicationDate, ReferenceAuthor } from './types.js'
 
 const MONTH_MAP: Record<string, number> = {
@@ -124,34 +124,98 @@ export function parseZoteroDate(raw?: string | null): PublicationDate {
   return { year: 0 }
 }
 
-function unquotePrefString(literal: string): string {
-  if (literal.startsWith('"')) {
-    try {
-      const parsed: unknown = JSON.parse(literal)
-      return typeof parsed === 'string' ? parsed : ''
-    } catch {
-      return literal.slice(1, -1)
-    }
-  }
-  return literal.slice(1, -1).replace(/\\(['"\\])/g, '$1')
+function readSettingsFile(path: string): string | undefined {
+  const info = statSync(path, { throwIfNoEntry: false })
+  if (!info) return
+  if (!info.isFile()) throw new Error('Expected a regular Zotero settings file')
+  return readFileSync(path, 'utf8')
 }
 
-function parseBaseAttachmentPathFromPrefs(prefsPath: string): string | undefined {
-  let content: string
+// Read only Zotero's own attachment and data directory settings. Keep an
+// invalid explicit value distinct from an absent preference during fallback.
+function readAttachmentPrefs(dir: string) {
+  const prefs = new Map<string, string>()
+  const content = readSettingsFile(join(dir, 'prefs.js')) ?? ''
+  const key = /^\s*user_pref\(\s*["']extensions\.zotero\.(baseAttachmentPath|useDataDir|dataDir)["'](.*)$/
+  for (const line of content.split(/\r?\n/)) {
+    const match = key.exec(line)
+    if (!match) continue
+    const value = /^\s*,\s*(.*?)\s*\)\s*;?\s*$/.exec(match[2])
+    if (!value) throw new Error('Invalid Zotero preference')
+    prefs.set(match[1], value[1])
+  }
+  return prefs
+}
+
+function prefPath(literal?: string): string | undefined {
+  if (!literal) return
+  const value = literal.startsWith("'") && literal.endsWith("'")
+    ? literal.slice(1, -1).replace(/\\(['"\\])/g, '$1')
+    : JSON.parse(literal) as unknown
+  if (typeof value !== 'string') return
+  const path = expandTilde(value.trim())
+  return isAbsolute(path) ? path : undefined
+}
+
+function macProfiles() {
+  const root = join(homedir(), 'Library', 'Application Support', 'Zotero')
+  const ini = readSettingsFile(join(root, 'profiles.ini'))
+  if (ini === undefined) {
+    const dir = join(root, 'Profiles')
+    const entries = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory())
+    return entries.length === 1 ? [{ dir: join(dir, entries[0].name), isDefault: false }] : []
+  }
+
+  const profiles: { dir: string; isDefault: boolean }[] = []
+  for (const section of ini.split(/^\s*\[/m)) {
+    const [header, ...lines] = section.split(/\r?\n/)
+    if (!/^Profile\d+\]\s*$/.test(header)) continue
+    const settings = new Map<string, string>()
+    for (const line of lines) {
+      const entry = /^\s*(Path|IsRelative|Default)\s*=\s*(.*?)\s*$/.exec(line)
+      if (!entry) continue
+      if (settings.has(entry[1])) return []
+      settings.set(entry[1], entry[2])
+    }
+    const path = settings.get('Path')
+    const relative = settings.get('IsRelative')
+    if (!path || relative !== (isAbsolute(path) ? '0' : '1')) return []
+    const dir = resolve(root, path)
+    if (relative === '1' && !containsPath(root, dir)) return []
+    profiles.push({ dir, isDefault: settings.get('Default') === '1' })
+  }
+  return profiles
+}
+
+function resolveBaseAttachmentPath(root: string): string | undefined {
   try {
-    if (!statSync(prefsPath).isFile()) return undefined
-    content = readFileSync(prefsPath, 'utf8')
+    const local = readAttachmentPrefs(root)
+    if (local.has('baseAttachmentPath')) return prefPath(local.get('baseAttachmentPath'))
+    if (platform() !== 'darwin') return
+
+    // Match the data directory before considering Default=1. A profile's
+    // explicit dataDir takes precedence over an inferred ~/Zotero match.
+    const target = realpathSync(root)
+    const matches: { explicit: boolean; isDefault: boolean; base?: string }[] = []
+    for (const profile of macProfiles()) {
+      const prefs = readAttachmentPrefs(profile.dir)
+      const useDataDir = prefs.get('useDataDir') ?? 'false'
+      if (useDataDir !== 'true' && useDataDir !== 'false') return
+      const explicit = useDataDir === 'true'
+      const dir = explicit ? prefPath(prefs.get('dataDir')) : join(homedir(), 'Zotero')
+      if (!dir) return
+      if (canonicalPath(dir) === target) {
+        matches.push({ explicit, isDefault: profile.isDefault, base: prefs.get('baseAttachmentPath') })
+      }
+    }
+    const explicit = matches.filter((entry) => entry.explicit)
+    const candidates = explicit.length ? explicit : matches
+    const selected = candidates.length === 1 ? candidates : candidates.filter((entry) => entry.isDefault)
+    if (selected.length === 1) return prefPath(selected[0].base)
   } catch {
+    // Unreadable or malformed settings leave linked PDFs unavailable.
     return undefined
   }
-  const match =
-    /user_pref\(\s*["']extensions\.zotero\.baseAttachmentPath["']\s*,\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)/.exec(
-      content,
-    )
-  if (!match) return undefined
-  const raw = nonEmpty(unquotePrefString(match[1]))
-  if (!raw) return undefined
-  return expandTilde(raw)
 }
 
 function copySqliteSnapshot(sourceDir: string, fileName: string, snapDir: string): string | undefined {
@@ -265,16 +329,38 @@ function extractArxivId(extraArxiv: string | undefined, doi: string, url: string
   return undefined
 }
 
-function resolvePdf(raw: string, key: string, storageDir: string, baseDir?: string): string | undefined {
+function attachmentFile(root: string, relativePath: string): string | undefined {
+  try {
+    if (relativePath.split(/[\\/]/).some((part) => !part || part === '.' || part === '..')) return
+    const path = join(root, relativePath)
+    return statSync(path).isFile() && containsPath(realpathSync(root), realpathSync(path)) ? path : undefined
+  } catch {
+    return undefined
+  }
+}
+
+interface ZoteroPdf {
+  path: string
+  key: string
+  location: 'storage' | 'base'
+  relativePath: string
+}
+
+function resolvePdf(raw: string, key: string, storageDir: string, baseDir?: string): ZoteroPdf | undefined {
   if (!/\.pdf$/i.test(raw)) return
-  if (isAbsolute(raw)) return existsSync(raw) ? raw : undefined
   const stored = raw.startsWith('storage:')
   const root = stored ? storageDir : baseDir
-  if (!root || !isAbsolute(root) || !(stored || raw.startsWith('attachments:'))) return
-  const relative = raw.slice(raw.indexOf(':') + 1).replace(/\\/g, '/')
-  if (!/^[a-zA-Z0-9_]+$/.test(key) || relative.split('/').some((part) => !part || part === '.' || part === '..')) return
-  const path = stored ? join(root, key, relative) : join(root, relative)
-  return existsSync(path) && containsPath(realpathSync(root), realpathSync(path)) ? path : undefined
+  if (!root) return
+  let relativePath: string
+  if (isAbsolute(raw)) {
+    relativePath = relative(root, raw)
+  } else {
+    if (!(stored || raw.startsWith('attachments:')) || !/^[a-zA-Z0-9_]+$/.test(key)) return
+    relativePath = raw.slice(raw.indexOf(':') + 1)
+  }
+  relativePath = relativePath.replace(/\\/g, '/')
+  const path = attachmentFile(root, stored ? key + '/' + relativePath : relativePath)
+  if (path) return { path, key, location: stored ? 'storage' : 'base', relativePath }
 }
 
 export function zoteroInputs(dir: string): PaperInput[] {
@@ -292,7 +378,7 @@ export function zoteroInputs(dir: string): PaperInput[] {
     )
   }
 
-  const pdfBaseDir = parseBaseAttachmentPathFromPrefs(join(zoteroDir, 'prefs.js'))
+  const pdfBaseDir = resolveBaseAttachmentPath(zoteroDir)
   const library = createHash('sha256').update(realpathSync(zoteroDir)).digest('hex')
   const snapDir = mkdtempSync(join(tmpdir(), 'pc-zotero-snap-'))
   let db: DatabaseSync | undefined
@@ -375,7 +461,7 @@ export function zoteroInputs(dir: string): PaperInput[] {
       })
     }
 
-    const attachmentsByItemId = new Map<number, string[]>()
+    const attachmentsByItemId = new Map<number, ZoteroPdf[]>()
     const attDeletedFilter = hasDeletedItems ? 'AND att.itemID NOT IN (SELECT itemID FROM deletedItems)' : ''
     const attRows = db
       .prepare(
@@ -458,7 +544,19 @@ export function zoteroInputs(dir: string): PaperInput[] {
           arxiv_id: extractArxivId(extraMeta.arxivId, doi, url) ?? null,
           url: url ?? null,
         },
-        documents: paths.map((path, i) => ({ kind: i ? 'attachment' : 'pdf', path })),
+        documents: paths.map((entry) => ({
+          kind: 'pdf' as const,
+          path: entry.path,
+          external: {
+            provider: 'zotero' as const,
+            profile: 'default',
+            library: library + ':' + String(row.libraryID ?? 1),
+            itemKey,
+            attachmentKey: entry.key,
+            location: entry.location,
+            relativePath: entry.relativePath,
+          },
+        })),
       })
     }
     return items
@@ -466,4 +564,28 @@ export function zoteroInputs(dir: string): PaperInput[] {
     db?.close()
     rmSync(snapDir, { recursive: true, force: true })
   }
+}
+
+export function resolveExternalPdf(ref: {
+  provider: 'zotero'
+  profile: string
+  location: 'storage' | 'base'
+  relativePath: string
+}): string | undefined {
+  if (ref.provider !== 'zotero') return undefined
+  let dir: string | undefined
+  if (ref.profile === 'default') dir = process.env.PC_PAPERS_ZOTERO_DIR
+  if (!dir && process.env.PC_PAPERS_ZOTERO_PROFILES) {
+    try {
+      const profiles = JSON.parse(process.env.PC_PAPERS_ZOTERO_PROFILES) as Record<string, unknown>
+      const configured = profiles[ref.profile]
+      if (typeof configured === 'string') dir = configured
+    } catch {
+      return undefined
+    }
+  }
+  if (!dir) return undefined
+  const root = resolve(expandTilde(dir))
+  const base = ref.location === 'storage' ? join(root, 'storage') : resolveBaseAttachmentPath(root)
+  return base && attachmentFile(base, ref.relativePath)
 }

@@ -1,4 +1,4 @@
-# Writing the current section
+# Writing for the reader
 
 Follow the venue and the author's terminology. Use one sentence per TeX source line where compatible. Read the opening sentences of consecutive paragraphs together. They should carry the argument in order. Put the observation or question first, then the evidence and its boundary. Choose verbs that identify the measured relation. Preserve qualifications when shortening prose.
 
@@ -18,7 +18,7 @@ For mathematical work, state the target quantity, assumptions and symbol domains
 
 ## Introduction and related work
 
-Open with the concrete problem and why solving it matters to the reader. Explain what the closest approaches establish under their conditions. Identify the question those results leave open and how this study tests it. Close with the approach and the supported contribution. Check each promise against the approved Results. If related work has a separate section, group it by the scientific distinctions needed to interpret this paper.
+Open with the concrete problem and why solving it matters to the reader. Explain what the closest approaches establish under their conditions. Identify the question those results leave open and how this study tests it. Claim a contribution only when supported by current findings. If related work has a separate section, group it by the scientific distinctions needed to interpret this paper.
 
 ## Discussion and conclusion
 
@@ -30,4 +30,4 @@ Keep evidence necessary to evaluate the main conclusion in the paper. Cross-refe
 
 ## Title and abstract
 
-Draft last. Name the contribution and its scope in the title. In the abstract, connect problem, gap, approach, principal quantitative or theoretical result and implication. Use the venue's structure and word limit. Check every number and qualifier against the approved body. Define any necessary abbreviation within the abstract.
+Name the contribution and its scope in the title. In the abstract, connect problem, gap, approach, principal quantitative or theoretical result and implication. Use the venue's structure and word limit. After revising the body, check every number and qualifier in the abstract against it. Define any necessary abbreviation within the abstract.

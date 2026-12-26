@@ -17,6 +17,8 @@ import {
 } from "../../../issues/src/index.js";
 import {
   cleanup,
+  issueWorkScope,
+  suspendWork,
   type CleanupRequest,
   type CleanupResult,
 } from "../../../workspace/src/index.js";
@@ -35,16 +37,23 @@ import {
 } from "../workflow-policy/index.js";
 import type {
   FinalizationClosureIssue,
+  FinalizationState,
   SkippedStageRecord,
 } from "../workflow-policy/types.js";
 import { toDeliveryState, applyNextDeliveryState } from "./domain-state.js";
-import { applyControlDecision, assertNotPaused, isFinished } from "./control.js";
+import {
+  applyControlDecision,
+  assertNotPaused,
+  isFinished,
+  nextAction,
+} from "./control.js";
 import { parseResolveOptions } from "./requests.js";
 import type {
   Completion,
   DecisionRecord,
   ResolveFinishHooks,
   ResolveOptions,
+  ResolveResult,
   RuntimeState,
 } from "./types.js";
 
@@ -62,6 +71,7 @@ function assertResolveShape(
   const supplied = ADVANCE_FIELDS.filter((f) => hasValue(options, f));
   const landingGiven = options.landing_dispatch_id != null;
   const noChangeGiven = options.no_change_dispatch_id != null;
+  const suspendGiven = options.suspend_owned_paths != null;
 
   if (
     options.decision !== "continue" &&
@@ -78,11 +88,15 @@ function assertResolveShape(
   if (options.next_stage) {
     resolveCanonicalStage(state.workflow_snapshot, options.next_stage);
   }
-  if ((supplied.length || landingGiven || noChangeGiven) && state.active_dispatch) {
+  if (
+    (supplied.length || landingGiven || noChangeGiven || suspendGiven) &&
+    state.active_dispatch
+  ) {
     const activeFields = [
       ...supplied,
       ...(landingGiven ? ["landing_dispatch_id"] : []),
       ...(noChangeGiven ? ["no_change_dispatch_id"] : []),
+      ...(suspendGiven ? ["suspend_owned_paths"] : []),
     ];
     throw new Error(
       `Cannot change ${activeFields.join(", ")} while dispatch '${state.active_dispatch.dispatch_id}' is active. Complete it first; a pure continue/halt/wait_user is still allowed.`,
@@ -272,13 +286,43 @@ function summarizeCleanupResult(
             ...(result.primaryCheckout.reason
               ? { reason: result.primaryCheckout.reason }
               : {}),
+            ...(result.primaryCheckout.manualSyncCommand
+              ? { manual_sync_command: result.primaryCheckout.manualSyncCommand }
+              : {}),
           },
         }
       : {}),
   };
 }
 
-export function resolveDecision(o: ResolveOptions): DecisionRecord {
+function attachNextAction(
+  nextState: RuntimeState,
+  record: DecisionRecord,
+): { record: DecisionRecord; state: RuntimeState } {
+  if (!nextState.workflow_snapshot.transition_policy) {
+    return { record, state: nextState };
+  }
+  const withAction: DecisionRecord = {
+    ...record,
+    next_action: nextAction(nextState),
+  };
+  return {
+    record: withAction,
+    state: {
+      ...nextState,
+      decisions: [...nextState.decisions.slice(0, -1), withAction],
+    },
+  };
+}
+
+function withFinishFinalization(
+  record: DecisionRecord,
+  finalization?: FinalizationState,
+): ResolveResult {
+  return finalization ? { ...record, finalization } : record;
+}
+
+export function resolveDecision(o: ResolveOptions): ResolveResult {
   const { hooks, ...rawWithoutHooks } = o as ResolveOptions &
     Record<string, unknown>;
   const options = parseResolveOptions(rawWithoutHooks);
@@ -359,7 +403,9 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     const existing = [...(state.decisions ?? [])]
       .reverse()
       .find((d) => d.decision === "finish");
-    if (options.decision === "finish" && existing) return existing;
+    if (options.decision === "finish" && existing) {
+      return withFinishFinalization(existing, state.finalization);
+    }
     throw new Error(
       "Workflow is already finished. Use 'inspect' to read it, or start a new run in a new receipt root.",
     );
@@ -491,12 +537,13 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
       last_updated: now,
     };
 
+    const committed = attachNextAction(nextState, record);
     commitRun(root, {
       expected_previous_state: expectedPreviousState,
-      target_state: nextState,
+      target_state: committed.state,
     });
 
-    return record;
+    return committed.record;
   }
 
   // --- Regular Resolve Branch ---
@@ -954,12 +1001,57 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
       last_updated: finishNow,
     };
 
+    const committed = attachNextAction(terminalState, record);
     commitRun(root, {
       expected_previous_state: committedExpected,
-      target_state: terminalState,
+      target_state: committed.state,
     });
 
-    return record;
+    return withFinishFinalization(committed.record, committed.state.finalization);
+  }
+
+  if (options.suspend_owned_paths?.length) {
+    const targetIssueId = nextDeliveryState.currentIssueId;
+    const interrupted = completedStages.findLast((c) => {
+      const def = tryResolveStage(state.workflow_snapshot, c.stage);
+      return (
+        def?.logical_task === "issue_work" &&
+        String(c.issue_id).trim() === targetIssueId &&
+        c.execution_status !== "succeeded"
+      );
+    });
+    const workspace = interrupted
+      ? state.prepared_workspaces?.findLast(
+          (p) => p.step_index === interrupted.step_index,
+        )
+      : undefined;
+    if (
+      !interrupted ||
+      !workspace?.branch ||
+      (workspace.kind !== "fresh_feature_branch" &&
+        workspace.kind !== "reuse_unmerged_feature")
+    ) {
+      throw new Error(
+        `Cannot suspend workspace changes: no interrupted feature workspace found for issue '${targetIssueId}'.`,
+      );
+    }
+    const commit =
+      typeof interrupted.result.commit === "string" &&
+      interrupted.result.commit.trim()
+        ? interrupted.result.commit.trim()
+        : workspace.commit;
+    const handoff = suspendWork(
+      {
+        workingDirectory: workspace.worktree,
+        branch: workspace.branch,
+        commit,
+        scope: issueWorkScope(interrupted.receipt_path, workspace.issue_id),
+      },
+      options.suspend_owned_paths,
+    );
+    if (handoff.status === "preserved") {
+      throw new Error(`Cannot suspend workspace changes: ${handoff.reason}`);
+    }
   }
 
   const now = new Date().toISOString();
@@ -994,10 +1086,11 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     ...applyControlDecision(state, record),
   };
 
+  const committed = attachNextAction(nextState, record);
   commitRun(root, {
     expected_previous_state: expectedPreviousState,
-    target_state: nextState,
+    target_state: committed.state,
   });
 
-  return record;
+  return committed.record;
 }

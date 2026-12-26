@@ -13,3 +13,4 @@ export {
   type PreMergeHygieneOptions,
 } from './hygiene.js';
 export { landReviewed, type LandOptions } from './landing.js';
+export { evaluateReview, type ReviewEvidence } from './review-policy.js';

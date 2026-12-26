@@ -8,6 +8,7 @@
  * - Fault tolerance and isolation when execution fails.
  */
 
+import { passingReview } from '../../../tests/support/review.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -187,7 +188,7 @@ if __name__ == "__main__":
       execution_status: 'succeeded',
       result: {
         outcome: 'implemented',
-        self_review: 'completed', quality_gates: 'passed', external_compute: 'none',
+        self_review: passingReview, quality_gates: 'passed', external_compute: 'none',
         commit: 'b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3',
       },
       receipt_path: step2ReceiptPath,
@@ -198,6 +199,14 @@ if __name__ == "__main__":
       JSON.stringify({ ...report2, result: { external_compute: 'none' } })]);
     expect(JSON.parse(incomplete.stdout)).toMatchObject({ action: 'continue_same_dispatch',
       missing_evidence: ['commit', 'quality_gates', 'self_review'] });
+
+    // A bare completion claim must not close the dispatch or permit inline steering.
+    const unreviewed = runLifecycleKernelCli(['complete', '--receipt-root', rootDir, '--report',
+      JSON.stringify({ ...report2, result: { ...report2.result, self_review: 'completed' } }),
+      '--decision', 'continue', '--next-stage', 'issue_verify', '--reason', 'Try to advance']);
+    expect(JSON.parse(unreviewed.stdout)).toMatchObject({
+      action: 'continue_same_dispatch', dispatch_id: p2.dispatch_id, missing_evidence: ['self_review'],
+    });
 
     // A partly completed multi-job run must keep the original dispatch and its attempt.
     const checked = { status: 'completed', job_id: '42', exit_code: '0:0', checked_artifacts: ['/project/results/output.tsv'] };

@@ -33,7 +33,7 @@ Organize by research question or finding. Each principal finding must connect:
 - **Exceptions and uncertainty:** Important subgroup differences, counterexamples, competing explanations, or evidence gaps.
 - **Source:** A concise citation to the supporting table, figure, or artifact, with a specific location within large sources and a version or analysis batch when needed to disambiguate results. Related findings may share a source note.
 
-These are content requirements, not six mandatory subheadings per finding. Use tables, figures, or prose as appropriate, and explain the patterns that matter so the reader need not interpret raw outputs unaided. Derive statements only from available evidence; identify missing measurements rather than inventing values or requiring unapproved new analyses.
+These elements can share a paragraph. Use compact Markdown tables when readers need to compare several values. Caption each embedded figure with the comparison it shows. A reader with images hidden must still understand the main pattern, decisive values, exceptions and limitations. Derive statements only from available evidence and flag missing measurements without requiring new analyses.
 
 ### 5. Integrated interpretation
 
@@ -64,6 +64,7 @@ Before declaring the update complete, compare the report with the analysis quest
 - Every research question has an answer or an explicit unanswered status.
 - Every current finding that affects interpretation or research choices appears in the report or a linked chapter, including negative findings, exceptions, inconsistencies, and still-relevant lessons from failed approaches.
 - Key comparisons contain enough actual evidence and conditions to assess their meaning without opening raw artifacts.
+- Open each affected preview and check it against the cited analysis version, tables, captions and prose. Replace superseded previews alongside the text. If a replacement is missing, remove the obsolete embed and flag the gap. Label any preview that cannot be verified against current data.
 - The methods, interpretations, limits, and implications form a coherent account; an uninvolved reader can understand what was learned and what remains unknown.
 - Unread, inaccessible, or unverified evidence and any resulting coverage gaps are explicit. Match claims of completeness to the inspected scope.
 - Superseded values, obsolete plans, and duplicated detail have been removed from affected chapters, tables, captions, and summaries; retained earlier material has a current purpose under the retention rules.

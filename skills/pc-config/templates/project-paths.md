@@ -6,4 +6,5 @@
   - `pc-research-opportunities` may read only `<idea>/NOTES.md` across ideas. Match that pattern directly without scanning other files.
   - `pc-research-ideas` may read only the probe materials the user explicitly identifies. Other skills have no default access.
 - Workflow checks and method evaluations use `scratch/AGENTS.md`. Retained experiment evidence follows `experiments/AGENTS.md`. Formal runs and tests must work without scratch, experiments or private probe files.
+- Use /pc-artifacts for optional offline lookup of retained project results. Keep its disposable search index local to the Git common directory. Leave authoritative outputs and provenance at their durable locations.
 - Put local issue records and pipeline migration ledgers under `.paper-craft/`. Use the project-designated directory for group-meeting decks.

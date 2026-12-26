@@ -2,12 +2,15 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isManagedPixiPath } from './env-policy.js';
 import { isParentDir, listRemotes, resolvePath, runGit as gitRunGit } from './git.js';
 import { validateCompute, type ComputeConfig } from './compute-config.js';
 
 export const SCHEMA_VERSION = '1.0';
 export const CONFIG_REL_PATH = '.paper-craft/workspace-config.json';
-export const ALLOWED_PAPER_CRAFT_FILES = ['workspace-config.json', 'compute.md', 'refs.jsonl', 'knowledge.json'] as const;
+export const ALLOWED_PAPER_CRAFT_FILES = [
+  'workspace-config.json', 'compute.md', 'refs.jsonl', 'knowledge.json', 'notebooks.json',
+] as const;
 export const ALLOWED_PAPER_CRAFT_RUNTIME_DIRS = ['issues', 'pipeline-refactor'] as const;
 export const ALLOWED_WORKSPACE_CONFIG_KEYS = [
   'schema_version',
@@ -717,6 +720,19 @@ export function validateWorkspaceConfig(data: unknown, repoRoot?: string): strin
       : { items: [], errors: [] };
 
   errors.push(...sharedRes.errors, ...outputRes.errors, ...cleanableRes.errors);
+
+  for (const [field, items] of [
+    ['shared_paths', sharedRes.items],
+    ['cleanable_ignored', cleanableRes.items],
+  ] as const) {
+    for (const entry of items) {
+      if (isManagedPixiPath(entry)) {
+        errors.push(
+          `Configured ${field} entry '${entry}' must not include managed Pixi directory '.pixi'; keep '/.pixi' git-ignored and managed solely in the primary checkout via 'pc-workspace runtime'`,
+        );
+      }
+    }
+  }
 
   for (const shared of sharedRes.items) {
     for (const output of outputRes.items) {

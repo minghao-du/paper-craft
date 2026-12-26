@@ -112,3 +112,24 @@ it('leaves an in-progress merge intact even after conflicts have been staged', (
   expect(run('show', ':code')).toBe('resolved');
   expect(run('rev-parse', 'MERGE_HEAD')).toBe(run('rev-parse', 'other'));
 });
+
+it('reports all unconfirmed files up to the cap and bounds overflow summaries', () => {
+  write('code', 'edit');
+  write('extra-a', 'a');
+  write('extra-b', 'b');
+  write('extra-c', 'c');
+  expect(suspendWork(ctx, ['code'])).toEqual({
+    status: 'preserved',
+    reason: 'Preserved unconfirmed or unsupported changes at extra-a, extra-b, extra-c',
+  });
+
+  const overflowFiles = Array.from({ length: 12 }, (_, i) => `extra-${String(i + 1).padStart(2, '0')}`);
+  for (const name of overflowFiles) {
+    write(name, 'x');
+  }
+  const res = suspendWork(ctx, ['code', 'extra-a', 'extra-b', 'extra-c']);
+  expect(res.status).toBe('preserved');
+  expect(res.reason).toBe(
+    `Preserved unconfirmed or unsupported changes at ${overflowFiles.slice(0, 10).join(', ')} (+2 more)`,
+  );
+});

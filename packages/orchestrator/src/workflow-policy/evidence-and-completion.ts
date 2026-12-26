@@ -1,3 +1,4 @@
+import { evaluateReview } from "../../../pr-evidence/src/review-policy.js";
 import path from "node:path";
 import { isNonEmptyString, isObject, type CompactReport } from "../protocol/index.js";
 import {
@@ -51,7 +52,6 @@ const PIPELINE_PATH_PATTERNS: readonly RegExp[] = [
   /^workflow\//,
   /(^|\/)Snakefile$/,
   /\.smk$/,
-  /\.sbatch$/,
   /^config\/(config\.yaml|test\.yaml|schema\.json|profiles\/)/,
 ];
 
@@ -340,12 +340,8 @@ export function evaluateWorkEvidence(
     return { missing: verifyMissing, diagnostics: verifyDiagnostics };
   }
 
-  if (
-    stage.logical_task !== "issue_work" ||
-    report.execution_status !== "succeeded" ||
-    result.outcome === "rework_needed" ||
-    result.outcome === "out_of_scope"
-  ) {
+  const refactor = stage.logical_task === "pipeline_refactor_execute";
+  if ((!refactor && stage.logical_task !== "issue_work") || !isAcceptedCompletion(report)) {
     return { missing: [], diagnostics: [] };
   }
 
@@ -363,6 +359,10 @@ export function evaluateWorkEvidence(
       `result.commit must be a valid git commit SHA (got ${formatValue(result.commit)})`,
     );
   }
+  const review = evaluateReview(result.self_review, result.commit);
+  if (refactor) {
+    return { missing: missing.concat(review.missing), diagnostics: diagnostics.concat(review.diagnostics) };
+  }
   const gates = result.quality_gates;
   if (gates !== "passed" && !(isObject(gates) && gates.status === "passed")) {
     missing.push("quality_gates");
@@ -370,14 +370,10 @@ export function evaluateWorkEvidence(
       'result.quality_gates must be "passed" or an object with status: "passed"',
     );
   }
-  if (
-    result.self_review !== "completed" &&
-    result.self_review !== "inline_docs_only"
-  ) {
-    missing.push("self_review");
-    diagnostics.push(
-      'result.self_review must be "completed" or "inline_docs_only"',
-    );
+  // Only replay of an already settled item can rely on the old enum contract.
+  if (!(recorded && (result.self_review === "completed" || result.self_review === "inline_docs_only"))) {
+    missing.push(...review.missing);
+    diagnostics.push(...review.diagnostics);
   }
   if (!evaluateExternalCompute(result.external_compute, recorded, diagnostics)) {
     missing.push("external_compute");
@@ -523,6 +519,7 @@ export function validateNoChangeWork(
   attempt: number,
   dispatchId: string,
   reason: string,
+  alreadySettled = false,
 ): NoChangeEvidence {
   if (
     !record ||
@@ -552,14 +549,12 @@ export function validateNoChangeWork(
   const result = record.result ?? {};
   if (
     stage.logical_task !== "issue_work" ||
-    ["rework_needed", "out_of_scope", "failed", "blocked"].includes(
-      String(result.outcome),
-    ) ||
+    !isAcceptedCompletion(record) ||
     !isNonEmptyString(result.commit) ||
     missingWorkEvidence(
       stage,
       { execution_status: "succeeded", result },
-      { recorded: true },
+      { recorded: alreadySettled },
     ).length > 0
   ) {
     throw new Error(
@@ -597,6 +592,7 @@ export function validateNoChangeEvidence(
     evidence.delivery_attempt,
     evidence.dispatch_id,
     evidence.reason,
+    true,
   );
   if (
     validated.receipt_path !== evidence.receipt_path ||

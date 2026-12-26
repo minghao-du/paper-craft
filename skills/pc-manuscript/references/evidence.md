@@ -8,7 +8,11 @@ For each principal comparison, trace the statement back to the specific output a
 - Recompute reported differences from existing values before rounding. Check denominators, units, signs, interval definitions and whether repeated measurements are independent. For example, a rise from 80% to 82% is 2 percentage points or 2.5% relative. Five seeds on a single split measure variation across seeds on that split.
 - Compare tables with plotted values and captions. Check exceptions, negative outcomes and sensitivity analyses that limit the conclusion. If sources disagree, isolate the differing conditions. Withhold the disputed statement until resolved. Ask for the exact missing result if it matters to the argument. Do not run new experiments or infer precise values from pixels.
 
-Reuse figures that match the verified results. For a missing plot, use [pc-plot](../../pc-plot/SKILL.md) on the completed data within the current section. Place publication assets under the manuscript's figure directory with portable relative paths. Check panel order and labels at print size. Preserve the source data.
+## Figures and tables
+
+Use prose when it conveys the comparison clearly. For new or refreshed displays, specify the comparison, saved inputs and conditions, required panels or table values, manuscript language and target size. Request publication-ready figures or checked table data without a report update.
+
+Check returned values, units and uncertainty against the sources and prose. Place figure exports in the manuscript's figure directory with portable relative paths. Typeset tables in the venue's style. Write captions and cite each display where it advances the argument. If a display cannot be verified, omit it and any unsupported claim, and tell the author what is missing.
 
 ## Literature
 
@@ -16,7 +20,7 @@ Use [pc-retrieval](../../pc-retrieval/SKILL.md) to find the closest comparable w
 
 Check the exact passage or table for each attributed claim, including the population, task and assumptions. Keep citation keys next to the clauses they support. Distinguish a cited observation from the paper's interpretation. If access or verification fails, omit or qualify the unsupported assertion and tell the author what remains unknown. Search coverage alone cannot establish priority.
 
-## Citations during drafting
+## Citations after scope approval
 
 - Respect the template's bibliography engine. Match existing entries by identifier and version, check metadata against the original, and reuse the matching key.
 - For project-managed references, use [pc-papers](../../pc-papers/SKILL.md) to pin each new citation with `cite <id> --project <dir>` and use the returned key. This writes the project catalog. Resolve missing membership or conflicting keys with the author before changing the collection. Export project BibTeX separately and merge only needed entries, preserving manual fields.

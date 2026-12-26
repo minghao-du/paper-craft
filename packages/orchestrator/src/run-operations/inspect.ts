@@ -71,7 +71,7 @@ export function selectViewField(
   return val;
 }
 
-function buildRunInspection(state: RuntimeState): RunInspection {
+export function buildRunInspection(state: RuntimeState): RunInspection {
   // Legacy 1.0 runs remain read-only with explicit label
   if (state.schema_version === "1.0") {
     const budgets = state.budgets ?? {};

@@ -39,7 +39,7 @@ import {
   syncWorktreePaths,
   type IgnoredCleanupPolicy,
 } from './ignored-policy.js';
-import { reconcilePrimaryCheckout } from './primary.js';
+import { formatPrimarySyncCommand, reconcilePrimaryCheckout } from './primary.js';
 import {
   clearReadOnlyView,
   getReadOnlyViewManifestPath,
@@ -1536,6 +1536,7 @@ function executeCleanup(
       });
       let status = reconciled.sync.status;
       let reason = reconciled.sync.reason;
+      let manualSyncCommand = reconciled.sync.manualSyncCommand;
       if (
         targetCommit &&
         status === 'synced' &&
@@ -1543,10 +1544,16 @@ function executeCleanup(
       ) {
         status = 'skipped';
         reason = `Remote '${reconciled.baseRemote}/${reconciled.baseBranch}' (${reconciled.commit}) does not yet contain target commit ${targetCommit}.`;
+        manualSyncCommand = formatPrimarySyncCommand(
+          primary,
+          String(reconciled.baseRemote),
+          reconciled.baseBranch,
+        );
       }
       primaryCheckout = {
         status,
         ...(reason ? { reason: boundedCleanupReason(reason) } : {}),
+        ...(manualSyncCommand ? { manualSyncCommand } : {}),
         branch: reconciled.branch,
         commit: reconciled.commit,
         ...(targetCommit ? { targetCommit } : {}),

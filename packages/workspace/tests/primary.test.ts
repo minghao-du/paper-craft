@@ -91,6 +91,7 @@ describe('Primary Checkout Synchronization (reconcilePrimaryCheckout)', () => {
     expect(result.branch).toBe('main');
     expect(result.commit).toBe(advancedCommit);
     expect(result.sync).toEqual({ status: 'synced' });
+    expect(result.sync.manualSyncCommand).toBeUndefined();
     expect(fs.readFileSync(path.join(ctx.repoDir, 'integrated.txt'), 'utf-8')).toBe('merged content\n');
   });
 
@@ -129,6 +130,9 @@ describe('Primary Checkout Synchronization (reconcilePrimaryCheckout)', () => {
     const dirtyResult = reconcilePrimaryCheckout({ workingDirectory: ctx.repoDir });
     expect(dirtyResult.sync.status).toBe('skipped');
     expect(dirtyResult.sync.reason).toContain('Uncommitted or untracked changes');
+    expect(dirtyResult.sync.manualSyncCommand).toBe(
+      `git -C '${ctx.repoDir}' pull --ff-only 'origin' 'main'`,
+    );
     expect(dirtyResult.branch).toBe('main');
     expect(dirtyResult.commit).toBe(ctx.initialCommit);
 
@@ -139,8 +143,35 @@ describe('Primary Checkout Synchronization (reconcilePrimaryCheckout)', () => {
     expect(offBranchResult.sync.status).toBe('skipped');
     expect(offBranchResult.sync.reason).toContain("branch 'feature-work'");
     expect(offBranchResult.sync.reason).toContain("expected 'main'");
+    expect(offBranchResult.sync.manualSyncCommand).toBe(
+      `git -C '${ctx.repoDir}' checkout 'main' && git -C '${ctx.repoDir}' pull --ff-only 'origin' 'main'`,
+    );
     expect(offBranchResult.branch).toBe('feature-work');
     expect(offBranchResult.commit).toBe(ctx.initialCommit);
+  });
+
+  it('omits manualSyncCommand when primary branch is diverged or has no remote', () => {
+    // 1. Diverged local commit on main vs origin/main
+    fs.writeFileSync(path.join(ctx.otherClone, 'remote-change.txt'), 'remote\n', 'utf-8');
+    runGit(ctx.otherClone, 'add', 'remote-change.txt');
+    runGit(ctx.otherClone, 'commit', '-m', 'Remote advance');
+    runGit(ctx.otherClone, 'push', 'origin', 'main');
+
+    fs.writeFileSync(path.join(ctx.repoDir, 'local-change.txt'), 'local\n', 'utf-8');
+    runGit(ctx.repoDir, 'add', 'local-change.txt');
+    runGit(ctx.repoDir, 'commit', '-m', 'Local diverge');
+
+    const divergedResult = reconcilePrimaryCheckout({ workingDirectory: ctx.repoDir });
+    expect(divergedResult.sync.status).toBe('skipped');
+    expect(divergedResult.sync.reason).toContain('has diverged');
+    expect(divergedResult.sync.manualSyncCommand).toBeUndefined();
+
+    // 2. No remote configured
+    runGit(ctx.repoDir, 'remote', 'remove', 'origin');
+    const noRemoteResult = reconcilePrimaryCheckout({ workingDirectory: ctx.repoDir });
+    expect(noRemoteResult.sync.status).toBe('skipped');
+    expect(noRemoteResult.sync.reason).toBe('No base Git remote is configured.');
+    expect(noRemoteResult.sync.manualSyncCommand).toBeUndefined();
   });
 
   it('enforces minIntegratedCommit postconditions and succeeds offline when already an ancestor', () => {

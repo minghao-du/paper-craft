@@ -8,6 +8,7 @@
  * 3. Custom container specification and receipt persistence outside disposable worktrees.
  */
 
+import { passingReview } from '../support/review.js';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -544,7 +545,7 @@ describe('Issue #38: Workspace Config E2E', () => {
             outcome: 'completed',
             commit: workSha,
             quality_gates: 'passed',
-            self_review: 'completed',
+            self_review: passingReview,
             external_compute: 'none',
             research_state_impact: 'none',
             research_impact_reason: 'Pure code.',

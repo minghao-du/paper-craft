@@ -1,3 +1,4 @@
+import { passingReview } from "../../../tests/support/review.js";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -70,7 +71,7 @@ it("keeps a defective tree finalization open until the same worker supplies evid
     const baseline = "a".repeat(40);
     settle(work, {
       commit: baseline, no_change_base: baseline, quality_gates: "passed",
-      self_review: "completed", external_compute: "none",
+      self_review: passingReview, external_compute: "none",
     });
     resolveDecision({
       receipt_root, decision: "continue", reason: "Acceptance confirmed on the unchanged baseline.",
@@ -83,7 +84,7 @@ it("keeps a defective tree finalization open until the same worker supplies evid
       receipt_root, decision: "continue", next_stage: "stage_4_refactor_execute",
       reason: "User approved the proposed move.",
     });
-    settle(dispatch("stage_4_refactor_execute"), { outcome: "completed", changedFiles: ["workflow/scripts/job.py"] });
+    settle(dispatch("stage_4_refactor_execute"), { outcome: "completed", commit: "d".repeat(40), self_review: passingReview, changedFiles: ["workflow/scripts/job.py"] });
     resolveDecision({
       receipt_root, decision: "continue", next_stage: "stage_5_redeliver",
       reason: "Pipeline operability checks passed.",

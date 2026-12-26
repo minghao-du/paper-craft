@@ -42,6 +42,8 @@ Ask for the home only when it cannot be resolved unambiguously. Read existing ma
 
 ### Step 2: Check the material
 
+For prior batches, use [pc-artifacts](../pc-artifacts/SKILL.md) to locate results when needed. Cite durable evidence directly even if the optional index is absent. Separate exploratory observations from confirmed findings. Preserve consequential selection criteria and validation limits. Link relevant notebook revisions and snapshots alongside the evidence without requiring a live session.
+
 Apply the convention's evidence and integration rules to each consequential claim.
 Distinguish evidence inspected now from previously verified findings. Identify the actual evidence behind reported results; use version or batch identifiers when needed to distinguish analyses. Inspect code or execution records when needed to establish facts, then explain the scientific method in prose. A successful workflow exit establishes execution success, not a scientific conclusion.
 

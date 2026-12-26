@@ -11,6 +11,14 @@ import { verifyPreMergeHygiene } from '../src/hygiene.js';
 
 const baseSha = 'a'.repeat(40);
 const mergedSha = 'b'.repeat(40);
+const prPass = (prEvidence: ReturnType<typeof capture>) => ({ verdict: 'pass', prEvidence });
+const workPass = (commit: string) => ({
+  commit,
+  self_review: {
+    engineering: { mode: 'independent', reviewer_id: 'code', verdict: 'pass' },
+    scientific: { mode: 'not_applicable', reason: 'No computational claims' },
+  },
+});
 
 describe('GitHub pull request evidence', () => {
   let directory: string;
@@ -136,11 +144,48 @@ console.log(JSON.stringify(response));
   it('settles a guarded merge from remote readback after losing the command response', () => {
     mockGitHub();
     const reviewed = capture(options);
-    expect(landReviewed(options, reviewed, '42')).toMatchObject({ outcome: 'landed', mergedCommit: mergedSha });
-    expect(landReviewed(options, reviewed, '42')).toMatchObject({ outcome: 'landed', mergedCommit: mergedSha });
+    expect(landReviewed(options, reviewed, '42', { reviewEvidence: prPass(reviewed) })).toMatchObject({ outcome: 'landed', mergedCommit: mergedSha });
+    expect(landReviewed(options, reviewed, '42', { reviewEvidence: prPass(reviewed) })).toMatchObject({ outcome: 'landed', mergedCommit: mergedSha });
     expect(readFileSync(path.join(directory, 'merges'), 'utf8')).toBe('attempt\n');
     mockGitHub({ loseReadback: true });
-    expect(landReviewed(options, reviewed, '42')).toMatchObject({ outcome: 'blocked', mergeState: 'unknown' });
+    expect(landReviewed(options, reviewed, '42', { reviewEvidence: prPass(reviewed) })).toMatchObject({ outcome: 'blocked', mergeState: 'unknown' });
+  });
+
+  it('prevents a capture, stale work or a different PR verdict from authorizing a merge', () => {
+    mockGitHub();
+    const review = capture(options);
+    const capturePath = path.join(directory, 'capture.json');
+    const proofPath = path.join(directory, 'proof.json');
+    writeFileSync(capturePath, JSON.stringify(review));
+    const args = ['land', '--worktree', options.workingDirectory, '--repository', review.repository,
+      '--pr', '12', '--base-remote', 'upstream', '--review', capturePath, '--issue', '42'];
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(runCli([...args, '--review-evidence', 'proof.json'])).toBe(1);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('absolute --review-evidence'));
+    } finally {
+      error.mockRestore();
+    }
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    function attempt(proof?: unknown) {
+      writeFileSync(proofPath, JSON.stringify(proof ?? null));
+      const exit = runCli(proof ? [...args, '--review-evidence', proofPath] : args);
+      return { exit, ...JSON.parse(log.mock.calls.at(-1)![0]) };
+    }
+    try {
+      for (const proof of [undefined, review, { commit: review.commit, self_review: 'completed' },
+        workPass(baseSha), { ...prPass(review), self_review: 'failed' }, prPass({ ...review, prNumber: 13 }), { verdict: 'rework', prEvidence: review }]) {
+        expect(attempt(proof)).toMatchObject({ exit: 1, outcome: 'blocked', merged: false });
+      }
+      mockGitHub({ baseCommit: mergedSha });
+      expect(attempt(prPass(review))).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('base moved') });
+      expect(existsSync(path.join(directory, 'merges'))).toBe(false);
+      mockGitHub();
+      expect(attempt(prPass(review))).toMatchObject({ exit: 0, outcome: 'landed' });
+      expect(readFileSync(path.join(directory, 'merges'), 'utf8')).toBe('attempt\n');
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('reconciles an interrupted merge using the remote state and retained reviewed identity', () => {
@@ -221,7 +266,7 @@ console.log(JSON.stringify(response));
       body: '## Summary\nAdds align.\n\n## Test plan\n- layout\n\nRefs #42',
     });
     const review = capture(options);
-    expect(landReviewed(options, review, '42')).toMatchObject({
+    expect(landReviewed(options, review, '42', { reviewEvidence: prPass(review) })).toMatchObject({
       outcome: 'blocked', merged: false, reason: expect.stringContaining('--baseline'),
     });
 
@@ -232,13 +277,15 @@ console.log(JSON.stringify(response));
     expect(checker.status, checker.stderr).toBe(1);
     const reportPath = path.join(directory, 'layout.json');
     const reviewPath = path.join(directory, 'review.json');
+    const proofPath = path.join(directory, 'proof.json');
+    writeFileSync(proofPath, JSON.stringify(workPass(review.commit)));
     writeFileSync(reportPath, checker.stdout);
     writeFileSync(reviewPath, JSON.stringify(review));
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       expect(runCli(['land', '--worktree', cwd, '--repository', review.repository, '--pr', '12',
         '--base-remote', 'upstream', '--review', reviewPath, '--issue', '42', '--enforce-hygiene',
-        '--layout-report', reportPath])).toBe(1);
+        '--review-evidence', proofPath, '--layout-report', reportPath])).toBe(1);
       expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({
         outcome: 'rework_needed', merged: false, reason: expect.stringContaining('INVALID_RULE_PREFIX'),
       });
@@ -272,7 +319,7 @@ console.log(JSON.stringify(response));
       body: '## Summary\nAdds feature.\n\n## Test plan\n- vitest\n\nCloses #42',
     });
     const reviewed = capture(options);
-    const blocked = landReviewed(options, reviewed, '42', { enforceHygiene: true });
+    const blocked = landReviewed(options, reviewed, '42', { reviewEvidence: workPass(reviewed.commit) });
 
     expect(blocked).toMatchObject({
       outcome: 'rework_needed',
@@ -298,7 +345,7 @@ console.log(JSON.stringify(response));
       body: '## Summary\nAdds feature.\n\n## Test plan\n- vitest\n\nRefs #42',
     });
     const cleanReview = capture(options);
-    const landed = landReviewed(options, cleanReview, '42', { enforceHygiene: true });
+    const landed = landReviewed(options, cleanReview, '42', { reviewEvidence: workPass(cleanReview.commit) });
     expect(landed).toMatchObject({ outcome: 'landed', mergedCommit: mergedSha });
     expect(readFileSync(path.join(directory, 'merges'), 'utf8')).toBe('attempt\n');
   });

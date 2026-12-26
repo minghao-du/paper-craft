@@ -407,7 +407,7 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     }
     return state.workflow_snapshot.transition_policy ? path.resolve(item) : item;
   });
-  const predecessors = requiredPredecessors({
+  const { receipts: predecessors, reviewEvidence } = requiredPredecessors({
     workflow: state.workflow_snapshot,
     delivery: evaluation.nextDeliveryState,
     history: state.completed_stages,
@@ -515,6 +515,9 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
   // Only the assigned workspace can advertise pending work. Caller parameters
   // are also used for request replay and must stay untouched.
   const parameters = { ...task.parameters };
+  // Only the selected predecessor can supply review evidence for the landing worker.
+  delete parameters.review_evidence;
+  if (reviewEvidence) parameters.review_evidence = reviewEvidence;
   if (task.logicalTask === "issue_work") {
     delete parameters.workspace_handoff;
     if (preparedRecord?.kind === "reuse_unmerged_feature" && resolvedBranch && resolvedCommit) {

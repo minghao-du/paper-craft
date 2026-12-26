@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "build:runtime": "pnpm build && node scripts/package-runtime.mjs",
     "lint": "tsx scripts/run-oxlint.ts .",
     "lint:fix": "tsx scripts/run-oxlint.ts . --fix",
     "typecheck": "tsc --noEmit",

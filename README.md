@@ -28,11 +28,14 @@ Skills guide agents as they weigh evidence and interpret results. Wherever the r
 | Set up or audit a research project | [pc-config](skills/pc-config/SKILL.md) |
 | Organize papers and curate domain knowledge | [pc-papers](skills/pc-papers/SKILL.md), [pc-knowledge](skills/pc-knowledge/SKILL.md) |
 | Find evidence or check a claim | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
+| Check whether the evidence suffices and which experiments are essential | [pc-research-check](skills/pc-research-check/SKILL.md) |
 | Decide what is worth doing next or try an idea | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md), [pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | Challenge an idea and plan a study | [pc-research-ideas](skills/pc-research-ideas/SKILL.md), [pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | Publish an issue draft and coordinate delivery | [pc-issue-file](skills/pc-issue-file/SKILL.md), [pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
+| Find previous project results and explore them interactively | [pc-artifacts](skills/pc-artifacts/SKILL.md), [pc-marimo](skills/pc-marimo/SKILL.md) |
+| Prepare figures and tables for a research report or manuscript | [pc-results](skills/pc-results/SKILL.md) |
 | Plot results and record findings | [pc-plot](skills/pc-plot/SKILL.md), [pc-research-state](skills/pc-research-state/SKILL.md) |
-| Write a LaTeX paper from completed research | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
+| Draft and revise a LaTeX paper as research progresses | [pc-manuscript](skills/pc-manuscript/SKILL.md) |
 
 ## Quick start
 
@@ -53,7 +56,9 @@ Keep the checkout in place. The installer links the skills to it. Start a new Co
 
 Choose the entry point that fits your question. You can assess the work before drafting a manuscript.
 
-> Use pc-research-opportunities to review our results and project papers. What is missing before submission? Say if we have enough and set aside any ideas for a separate paper.
+> Use pc-research-check to see whether our results support the paper's main claims. If we need more evidence, what is the smallest check that would settle the question? List submission risks and likely reviewer questions separately.
+
+> Use pc-research-opportunities to explore what else is worth doing with our results and project papers. Which ideas belong in a separate study?
 
 > Use pc-research-probe to see whether a few classes account for most of the accuracy gain.
 
@@ -71,9 +76,11 @@ The default workflow can open and merge pull requests. Use Codex or Antigravity 
 
 ### Write the paper
 
-> Use pc-manuscript to write a paper from the final five-seed comparison. Check the results against the tables and look up the closest prior work. Show me the argument and figure plan first.
+You can start with a single comparison or an established method. The skill uses your LaTeX template or starts an English article in `manuscript/main.tex`.
 
-After you approve the plan, review one section at a time, starting with Results and finishing with the title and abstract. The skill uses your LaTeX template or starts an English article in `manuscript/main.tex`. It checks the assembled paper and builds the PDF with a local TeX installation.
+> Use pc-manuscript to check whether the gain still holds across all five seeds. If it depends on the test conditions, narrow the claim throughout the paper and update the figure.
+
+Each time you ask for a draft or revision, pc-manuscript checks the evidence and proposes the changes. Once you confirm the scope, it revises the affected passages together and builds a local PDF. It calls pc-results for missing or outdated figures and tables without changing the research report. It flags evidence gaps in chat. Updating the report alone leaves the paper untouched.
 
 For contributors, see [Bilingual documentation maintenance](docs/i18n/documentation.md#navigation).
 

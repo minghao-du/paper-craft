@@ -3,6 +3,7 @@
  * Covers core lifecycle state machine, allocation, authorization, recovery, and budget enforcement.
  * Adheres to AGENTS.md and pc-test-budget (<120s runtime ceiling).
  */
+import { passingReview } from '../../../tests/support/review.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -235,7 +236,7 @@ describe('Dispatch Lifecycle Verification (T1-T6, B2.9)', () => {
         dispatch_id: next.dispatch_id,
         report: {
           execution_status: 'succeeded',
-          result: { outcome: 'implemented', commit: 'a'.repeat(40), self_review: 'completed',
+          result: { outcome: 'implemented', commit: 'a'.repeat(40), self_review: passingReview,
             quality_gates: 'passed', external_compute: 'none' },
           receipt_path: next.receipt_path,
           summary: 'Issue implemented',

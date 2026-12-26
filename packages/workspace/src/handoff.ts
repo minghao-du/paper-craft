@@ -41,15 +41,25 @@ function preparePatch(cwd: string, from: string, to: string, cached: boolean) {
 // Snapshot only acknowledged literal paths. Build the working tree in an
 // isolated index to avoid ever staging untracked files in the real checkout.
 function captureTrees(cwd: string, changes: string, owned: readonly string[]) {
+  const MAX_REPORTED_UNCONFIRMED = 10;
   const files: string[] = [];
+  const unconfirmed: string[] = [];
   for (const line of changes.split('\0').slice(0, -1)) {
     const file = line.slice(3);
     if (!owned.includes(file) || /(^|\/)_ignore(\/|$)|\ufffd/.test(file) ||
         fs.lstatSync(path.join(cwd, file), { throwIfNoEntry: false })?.isDirectory()) {
-      throw new Error('Preserved unconfirmed or unsupported changes at ' + file);
+      unconfirmed.push(file);
+      continue;
     }
     // A staged deletion has no path in the working tree or the copied index.
     if (!line.startsWith('D ')) files.push(file);
+  }
+  if (unconfirmed.length > 0) {
+    const shown = unconfirmed.slice(0, MAX_REPORTED_UNCONFIRMED).join(', ');
+    const extra = unconfirmed.length > MAX_REPORTED_UNCONFIRMED
+      ? ` (+${unconfirmed.length - MAX_REPORTED_UNCONFIRMED} more)`
+      : '';
+    throw new Error(`Preserved unconfirmed or unsupported changes at ${shown}${extra}`);
   }
 
   const index = git(cwd, 'write-tree');
