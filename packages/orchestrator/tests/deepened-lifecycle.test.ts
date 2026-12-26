@@ -1484,28 +1484,50 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
         reason: "Finish 202",
       });
       expect(finished.decision).toBe("finish");
+      expect(finished.next_action).toEqual({ action: "finished" });
+      const replayed = resolveDecision({
+        receipt_root: receiptRoot,
+        decision: "finish",
+        reason: "Finish 202",
+      });
+      expect(replayed).toEqual(finished);
+      const persistedState = JSON.parse(
+        fs.readFileSync(path.join(receiptRoot, "state.json"), "utf8"),
+      ) as { decisions: Array<Record<string, unknown>> };
+      const storedFinish = [...persistedState.decisions]
+        .reverse()
+        .find((d) => d.decision === "finish");
+      expect(storedFinish).toBeDefined();
+      expect(storedFinish).not.toHaveProperty("finalization");
+      expect(storedFinish?.next_action).toEqual({ action: "finished" });
       const inspection = inspectState({ receipt_root: receiptRoot });
       expect(inspection.current_stage).toBe("completed");
-      return { repoDir, baseSha, mergedSha, inspection };
+      return { repoDir, baseSha, mergedSha, finished, inspection };
     };
 
     const cleanRes = runSkippedFlow("clean-finish", false);
-    expect(cleanRes.inspection.finalization?.cleanup?.primary_checkout).toEqual({
+    expect(cleanRes.finished.finalization?.cleanup?.primary_checkout).toEqual({
       status: "synced",
       branch: "main",
       commit: cleanRes.mergedSha,
       target_commit: cleanRes.mergedSha,
     });
+    expect(cleanRes.inspection.finalization?.cleanup?.primary_checkout).toEqual(
+      cleanRes.finished.finalization?.cleanup?.primary_checkout,
+    );
     expect(runGit(cleanRes.repoDir, "rev-parse", "HEAD")).toBe(cleanRes.mergedSha);
     expect(fs.existsSync(path.join(cleanRes.repoDir, "app.ts"))).toBe(true);
 
     const dirtyRes = runSkippedFlow("dirty-finish", true);
-    const dirtySync = dirtyRes.inspection.finalization?.cleanup?.primary_checkout;
+    const dirtySync = dirtyRes.finished.finalization?.cleanup?.primary_checkout;
     expect(dirtySync?.status).toBe("skipped");
     expect(dirtySync?.branch).toBe("main");
     expect(dirtySync?.commit).toBe(dirtyRes.baseSha);
     expect(dirtySync?.target_commit).toBe(dirtyRes.mergedSha);
     expect(dirtySync?.reason).toBeTruthy();
+    expect(dirtySync?.manual_sync_command).toContain("git -C");
+    expect(dirtySync?.manual_sync_command).toContain("pull --ff-only");
+    expect(dirtyRes.inspection.finalization?.cleanup?.primary_checkout).toEqual(dirtySync);
     expect(runGit(dirtyRes.repoDir, "rev-parse", "HEAD")).toBe(dirtyRes.baseSha);
     expect(fs.existsSync(path.join(dirtyRes.repoDir, "local-wip.txt"))).toBe(true);
   }, 40000);

@@ -495,4 +495,186 @@ describe('Lifecycle Kernel CLI Verification', () => {
       env.cleanup();
     }
   }, 20000);
+
+  it('init projects RunInspection with next_action without leaking RuntimeState, and resolve returns next_action', () => {
+    const env = createTestDir('pc-init-inspect-cli-');
+    try {
+      const initArgs = ['init', '--receipt-root', env.dir, '--root-issue', '308'];
+      const freshCli = runLifecycleKernelCli(initArgs);
+      expect(freshCli.status, freshCli.stderr).toBe(0);
+      const fresh = JSON.parse(freshCli.stdout) as Record<string, unknown>;
+      expect(fresh.next_action).toEqual({
+        action: 'dispatch',
+        stage: 'stage_1_plan',
+      });
+      for (const internalField of [
+        'workflow_snapshot',
+        'config_snapshot',
+        'completed_stages',
+        'next_step_index',
+        'context',
+      ]) {
+        expect(fresh, `did not expect leaked RuntimeState field '${internalField}'`).not.toHaveProperty(
+          internalField,
+        );
+      }
+
+      const resumeCli = runLifecycleKernelCli(initArgs);
+      expect(resumeCli.status, resumeCli.stderr).toBe(0);
+      const resumed = JSON.parse(resumeCli.stdout) as Record<string, unknown>;
+      expect(resumed).toEqual(fresh);
+
+      const resolveCli = runLifecycleKernelCli([
+        'resolve',
+        '--receipt-root',
+        env.dir,
+        '--decision',
+        'continue',
+        '--reason',
+        'Confirm next action on continue',
+      ]);
+      expect(resolveCli.status, resolveCli.stderr).toBe(0);
+      const resolved = JSON.parse(resolveCli.stdout) as Record<string, unknown>;
+      expect(resolved.decision).toBe('continue');
+      expect(resolved.next_action).toEqual({
+        action: 'dispatch',
+        stage: 'stage_1_plan',
+      });
+    } finally {
+      env.cleanup();
+    }
+  }, 20000);
+
+  it('SKILL.md modern --field examples match finished v3 RunInspection projections', () => {
+    const skillPath = path.resolve(import.meta.dirname, '../../../skills/pc-orchestrator/SKILL.md');
+    const skillDoc = fs.readFileSync(skillPath, 'utf8');
+    const inspectLine = skillDoc.split('\n').find((line) => line.includes('--field <path>` projects'));
+    expect(inspectLine, 'expected --field <path> example line under - inspect: in SKILL.md').toBeDefined();
+
+    const exampleMatch = inspectLine!.match(/\(e\.g\.\s*([^)]+)\)/);
+    expect(exampleMatch, 'expected (e.g. ...) list of modern --field examples').not.toBeNull();
+    const examples = Array.from(exampleMatch![1].matchAll(/`([^`]+)`/g), (m) => m[1]);
+    expect(examples).toEqual(['next_action', 'gate_dispositions', 'finish_check', 'finalization']);
+    expect(examples).not.toContain('cleanup');
+
+    const env = createTestDir('pc-skill-field-guard-');
+    try {
+      initWorkflow({ receipt_root: env.dir, root_issue: '309' });
+
+      const plan = dispatchTask({
+        receipt_root: env.dir,
+        stage: 'stage_1_plan',
+        request_id: 'guard-plan',
+        objective: 'Direct plan for doc contract guard',
+        provider: { type: 'skill', target: 'pc-issue-plan' },
+        workdir: env.dir,
+      });
+      fs.writeFileSync(plan.receipt_path, '# Plan receipt\n');
+      completeDispatch({
+        receipt_root: env.dir,
+        report: {
+          dispatch_id: plan.dispatch_id,
+          execution_status: 'succeeded',
+          result: { outcome: 'direct', reason: 'Single issue guard test' },
+          receipt_path: plan.receipt_path,
+          summary: 'Direct plan complete.',
+        },
+      });
+      resolveDecision({
+        receipt_root: env.dir,
+        decision: 'continue',
+        reason: 'Accept direct plan',
+        plan_dispatch_id: plan.dispatch_id,
+        next_stage: 'stage_2_work',
+      });
+
+      const work = dispatchTask({
+        receipt_root: env.dir,
+        stage: 'stage_2_work',
+        request_id: 'guard-work',
+        objective: 'No-change work for doc contract guard',
+        provider: { type: 'skill', target: 'pc-issue-work' },
+        workdir: env.dir,
+      });
+      const base = 'c'.repeat(40);
+      fs.writeFileSync(work.receipt_path, '# Work receipt\n');
+      completeDispatch({
+        receipt_root: env.dir,
+        report: {
+          dispatch_id: work.dispatch_id,
+          execution_status: 'succeeded',
+          result: {
+            commit: base,
+            no_change_base: base,
+            quality_gates: 'passed',
+            self_review: 'completed',
+            external_compute: 'none',
+          },
+          receipt_path: work.receipt_path,
+          summary: 'No-change work complete.',
+        },
+      });
+      resolveDecision({
+        receipt_root: env.dir,
+        decision: 'continue',
+        reason: 'Accept no-change delivery',
+        no_change_dispatch_id: work.dispatch_id,
+        skip_stages: ['stage_4_refactor_audit'],
+        next_stage: 'stage_3_verify',
+      });
+
+      const verify = dispatchTask({
+        receipt_root: env.dir,
+        stage: 'stage_3_verify',
+        request_id: 'guard-verify',
+        objective: 'Verify no-change delivery',
+        provider: { type: 'skill', target: 'pc-issue-verify' },
+        workdir: env.dir,
+      });
+      fs.writeFileSync(verify.receipt_path, '# Verify receipt\n');
+      completeDispatch({
+        receipt_root: env.dir,
+        report: {
+          dispatch_id: verify.dispatch_id,
+          execution_status: 'succeeded',
+          result: { outcome: 'verified', evaluatedHead: base, research_state_impact: 'none' },
+          receipt_path: verify.receipt_path,
+          summary: 'Verified.',
+        },
+      });
+
+      resolveDecision({
+        receipt_root: env.dir,
+        decision: 'continue',
+        reason: 'Skip discretionary research record',
+        skip_stages: ['stage_6_research_record'],
+      });
+
+      // Persist a minimal finished finalization checkpoint without invoking external GitHub APIs.
+      const statePath = path.join(env.dir, 'state.json');
+      const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+      state.orchestrator_decision = 'finish';
+      state.finalization = {
+        status: 'completed',
+        closure: { status: 'completed', closed: ['309'], skipped: [], failed: [] },
+        cleanup: { status: 'completed', removed: [], retained: [] },
+      };
+      fs.writeFileSync(statePath, JSON.stringify(state, null, 2));
+
+      for (const field of examples) {
+        const res = runLifecycleKernelCli([
+          'inspect',
+          '--receipt-root',
+          env.dir,
+          '--field',
+          field,
+          '--json',
+        ]);
+        expect(res.status, `inspect --field ${field} failed: ${res.stderr}`).toBe(0);
+        expect(() => JSON.parse(res.stdout), `inspect --field ${field} invalid JSON`).not.toThrow();
+      }
+    } finally {
+      env.cleanup();
+    }
+  }, 20000);
 });

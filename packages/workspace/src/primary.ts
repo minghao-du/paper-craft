@@ -22,6 +22,25 @@ import {
   WorkspaceError,
 } from './types.js';
 
+function shQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+export function formatPrimarySyncCommand(
+  directory: string,
+  baseRemote: string,
+  baseBranch: string,
+  switchToBaseBranch = false,
+): string {
+  const dir = shQuote(directory);
+  const remote = shQuote(baseRemote);
+  const branch = shQuote(baseBranch);
+  const pullCmd = `git -C ${dir} pull --ff-only ${remote} ${branch}`;
+  return switchToBaseBranch
+    ? `git -C ${dir} checkout ${branch} && ${pullCmd}`
+    : pullCmd;
+}
+
 function isHostedGitUrl(url: string): boolean {
   return (
     /^(?:https?|ssh|git):\/\//i.test(url) ||
@@ -188,11 +207,13 @@ export function reconcilePrimaryCheckout(request: ReconcilePrimaryRequest): Reco
     sync = {
       status: 'skipped',
       reason: `Primary checkout is on ${branch ? `branch '${branch}'` : 'detached HEAD'}, expected '${baseBranch}'.`,
+      manualSyncCommand: formatPrimarySyncCommand(directory, baseRemote, baseBranch, true),
     };
   } else if (!clean) {
     sync = {
       status: 'skipped',
       reason: `Uncommitted or untracked changes exist in primary checkout '${directory}'.`,
+      manualSyncCommand: formatPrimarySyncCommand(directory, baseRemote, baseBranch),
     };
   } else {
     try {
@@ -218,6 +239,7 @@ export function reconcilePrimaryCheckout(request: ReconcilePrimaryRequest): Reco
           sync = {
             status: 'skipped',
             reason: mergeResult.stderr || mergeResult.stdout || 'Fast-forward merge failed.',
+            manualSyncCommand: formatPrimarySyncCommand(directory, baseRemote, baseBranch),
           };
         }
       } else {
@@ -227,7 +249,11 @@ export function reconcilePrimaryCheckout(request: ReconcilePrimaryRequest): Reco
         };
       }
     } catch (err: unknown) {
-      sync = { status: 'skipped', reason: (err as Error).message };
+      sync = {
+        status: 'skipped',
+        reason: (err as Error).message,
+        manualSyncCommand: formatPrimarySyncCommand(directory, baseRemote, baseBranch),
+      };
     }
   }
 

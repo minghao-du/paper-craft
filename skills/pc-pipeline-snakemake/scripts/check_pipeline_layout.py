@@ -741,7 +741,7 @@ def compare_sources(args):
     if args.export_sources:
         # Export is a source transfer operation only. Publish the manifest last.
         target = args.export_sources.resolve()
-        if target.is_relative_to(repo):
+        if target == repo or repo in target.parents:
             raise ValueError("Export sources outside the checkout")
         target.mkdir()
         files = {

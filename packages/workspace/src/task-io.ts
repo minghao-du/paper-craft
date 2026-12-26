@@ -943,6 +943,9 @@ export function mapCleanupResultToExternalReport(
         ...(result.primaryCheckout.reason
           ? { reason: result.primaryCheckout.reason }
           : {}),
+        ...(result.primaryCheckout.manualSyncCommand
+          ? { manual_sync_command: result.primaryCheckout.manualSyncCommand }
+          : {}),
       }
     : undefined;
 

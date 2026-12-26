@@ -86,7 +86,7 @@ export interface Completion {
   request_identity_version?: number;
   observed_changed_paths?: string[];
   workspace_handoff?: HandoffResult;
-  decision_record?: DecisionRecord;
+  decision_record?: ResolveResult;
   next_action?: NextAction;
   [key: string]: unknown;
 }
@@ -114,9 +114,14 @@ export interface DecisionRecord {
   landing_dispatch_id?: string | null;
   complete_sequence?: boolean;
   skip_stages?: string[];
+  next_action?: NextAction;
   timestamp: string;
   [key: string]: unknown;
 }
+
+export type ResolveResult = DecisionRecord & {
+  finalization?: FinalizationState;
+};
 
 export interface RuntimeState {
   schema_version: string;

@@ -1345,6 +1345,10 @@ describe('Workspace Cleanup (cleanup)', () => {
       commit: mergeCommit,
       target_commit: mergeCommit,
     });
+    expect(syncedResult.primaryCheckout?.manualSyncCommand).toBeUndefined();
+    expect(
+      mapCleanupResultToExternalReport(syncedResult).primary_checkout?.manual_sync_command,
+    ).toBeUndefined();
 
     // Advance origin/main again while primary checkout has uncommitted changes -> cleaned + skipped
     fs.writeFileSync(path.join(mergerClone, 'later.txt'), 'later\n', 'utf-8');
@@ -1385,6 +1389,11 @@ describe('Workspace Cleanup (cleanup)', () => {
     expect(skippedResult.primaryCheckout?.commit).toBe(mergeCommit);
     expect(skippedResult.primaryCheckout?.targetCommit).toBe(laterCommit);
     expect(skippedResult.primaryCheckout?.reason).toContain('Uncommitted or untracked changes');
+    const expectedManualCmd = `git -C '${ctx.repoDir}' pull --ff-only 'origin' 'main'`;
+    expect(skippedResult.primaryCheckout?.manualSyncCommand).toBe(expectedManualCmd);
     expect(mapCleanupResultToExternalReport(skippedResult).primary_checkout?.status).toBe('skipped');
+    expect(
+      mapCleanupResultToExternalReport(skippedResult).primary_checkout?.manual_sync_command,
+    ).toBe(expectedManualCmd);
   });
 });

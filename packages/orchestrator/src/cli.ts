@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  buildRunInspection,
   initWorkflow,
   dispatchTask,
   completeDispatch,
@@ -261,7 +262,7 @@ export function runCli(
         ...(baseBranch ? { base_branch: baseBranch } : {}),
         ...(worktreeContainer ? { worktree_container: worktreeContainer } : {}),
       };
-      result = initWorkflow(initOpts);
+      result = buildRunInspection(initWorkflow(initOpts));
     } else if (command === "dispatch") {
       if (!receiptRoot || !path.isAbsolute(receiptRoot)) {
         throw new Error(

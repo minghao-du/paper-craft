@@ -145,6 +145,7 @@ export interface CandidateCleanupResult {
 export interface PrimarySyncOutcome {
   status: 'synced' | 'skipped';
   reason?: string;
+  manualSyncCommand?: string;
 }
 
 export interface ReconcilePrimaryRequest {
@@ -210,6 +211,7 @@ export interface ExternalCleanupReport {
     commit: string;
     target_commit?: string;
     reason?: string;
+    manual_sync_command?: string;
   };
 }
 

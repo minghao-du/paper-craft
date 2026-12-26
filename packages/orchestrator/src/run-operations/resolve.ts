@@ -37,16 +37,23 @@ import {
 } from "../workflow-policy/index.js";
 import type {
   FinalizationClosureIssue,
+  FinalizationState,
   SkippedStageRecord,
 } from "../workflow-policy/types.js";
 import { toDeliveryState, applyNextDeliveryState } from "./domain-state.js";
-import { applyControlDecision, assertNotPaused, isFinished } from "./control.js";
+import {
+  applyControlDecision,
+  assertNotPaused,
+  isFinished,
+  nextAction,
+} from "./control.js";
 import { parseResolveOptions } from "./requests.js";
 import type {
   Completion,
   DecisionRecord,
   ResolveFinishHooks,
   ResolveOptions,
+  ResolveResult,
   RuntimeState,
 } from "./types.js";
 
@@ -279,13 +286,43 @@ function summarizeCleanupResult(
             ...(result.primaryCheckout.reason
               ? { reason: result.primaryCheckout.reason }
               : {}),
+            ...(result.primaryCheckout.manualSyncCommand
+              ? { manual_sync_command: result.primaryCheckout.manualSyncCommand }
+              : {}),
           },
         }
       : {}),
   };
 }
 
-export function resolveDecision(o: ResolveOptions): DecisionRecord {
+function attachNextAction(
+  nextState: RuntimeState,
+  record: DecisionRecord,
+): { record: DecisionRecord; state: RuntimeState } {
+  if (!nextState.workflow_snapshot.transition_policy) {
+    return { record, state: nextState };
+  }
+  const withAction: DecisionRecord = {
+    ...record,
+    next_action: nextAction(nextState),
+  };
+  return {
+    record: withAction,
+    state: {
+      ...nextState,
+      decisions: [...nextState.decisions.slice(0, -1), withAction],
+    },
+  };
+}
+
+function withFinishFinalization(
+  record: DecisionRecord,
+  finalization?: FinalizationState,
+): ResolveResult {
+  return finalization ? { ...record, finalization } : record;
+}
+
+export function resolveDecision(o: ResolveOptions): ResolveResult {
   const { hooks, ...rawWithoutHooks } = o as ResolveOptions &
     Record<string, unknown>;
   const options = parseResolveOptions(rawWithoutHooks);
@@ -366,7 +403,9 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     const existing = [...(state.decisions ?? [])]
       .reverse()
       .find((d) => d.decision === "finish");
-    if (options.decision === "finish" && existing) return existing;
+    if (options.decision === "finish" && existing) {
+      return withFinishFinalization(existing, state.finalization);
+    }
     throw new Error(
       "Workflow is already finished. Use 'inspect' to read it, or start a new run in a new receipt root.",
     );
@@ -498,12 +537,13 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
       last_updated: now,
     };
 
+    const committed = attachNextAction(nextState, record);
     commitRun(root, {
       expected_previous_state: expectedPreviousState,
-      target_state: nextState,
+      target_state: committed.state,
     });
 
-    return record;
+    return committed.record;
   }
 
   // --- Regular Resolve Branch ---
@@ -961,12 +1001,13 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
       last_updated: finishNow,
     };
 
+    const committed = attachNextAction(terminalState, record);
     commitRun(root, {
       expected_previous_state: committedExpected,
-      target_state: terminalState,
+      target_state: committed.state,
     });
 
-    return record;
+    return withFinishFinalization(committed.record, committed.state.finalization);
   }
 
   if (options.suspend_owned_paths?.length) {
@@ -1045,10 +1086,11 @@ export function resolveDecision(o: ResolveOptions): DecisionRecord {
     ...applyControlDecision(state, record),
   };
 
+  const committed = attachNextAction(nextState, record);
   commitRun(root, {
     expected_previous_state: expectedPreviousState,
-    target_state: nextState,
+    target_state: committed.state,
   });
 
-  return record;
+  return committed.record;
 }
