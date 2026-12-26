@@ -48,7 +48,7 @@ When deciding whether to pursue an anomaly, explain what learning its cause or s
 
 Ask about the user's goals, data, or resource constraints where these change the choice. Use known answers rather than restarting the interview.
 
-**Ready when:** the user and agent are discussing the same research question, its intended contribution, and the constraints that affect its feasibility.
+**Ready when:** the user and agent agree on the scientific question, why answering it matters, the intended contribution and the constraints that affect feasibility.
 
 ### Step 3: Work through the questions
 
@@ -61,7 +61,15 @@ Maintain unresolved questions alongside already-verified evidence (findings, qua
 Cite paper-grounded claims with the file and page, section, figure, or table.
 Distinguish demonstrated findings, authors' interpretations, and new hypotheses. A gap in the examined sources leaves global novelty unverified. Record incidental `out_of_scope_lead`s without interrupting the round. Propose widening only if it could change a judgment, resolve a conflict or supply a missing method or parameter basis. Name the lead and the smallest necessary expansion, and obtain explicit user agreement before proceeding.
 
-Design the smallest experiment that answers the empirical question by following the field's standard workflow for the task. Take it from the closest paper in the corpus; if none applies, use the mainstream tool's official standard workflow. Cite the source for the workflow. When several standard workflows exist, use the most common and simplest one in full without combining parts of different workflows; ask the user only when the choice would change the conclusion. Specify the data, baseline, measurement, and resources. For a hypothesis test, identify outcomes that would support or undermine the hypothesis; for a characterization study, state the conditions to vary. Include only the controls and quality checks the standard workflow itself contains. Do not add sensitivity analyses, robustness checks, extra controls, extra preprocessing, or other defensive steps beyond it: such steps are rarely used, their soundness is unestablished, and they invite reviewer objections that the common workflow avoids. An experiment plan addresses how to find out; the scientific answer remains open until evidence exists.
+#### Design only the work needed to answer the question
+
+If existing results answer the question, cite them and stop without a draft. Otherwise identify the missing observation or comparison. If reanalysis of available data could settle the question, propose that alone and defer further work until the results are known.
+
+For each research task, specify what to measure or compare, how plausible outcomes would change the answer and what would leave it unresolved. For a hypothesis, distinguish supporting from contrary evidence. For characterization, say which conditions to vary and what pattern, boundary or degree of precision would matter. Drop tasks whose outcomes would all leave the scientific judgment unchanged. If none remain, explain why and stop without a draft.
+
+Keep supporting tasks such as data preparation or baseline reproduction only if you can name the measurement or comparison that depends on them and explain why.
+
+Choose the smallest adequate design. Specify the data, baseline, measurement and resources. Cite the standard workflow from the closest applicable paper in the corpus or, if none applies, the mainstream tool's official workflow. Among adequate workflows, use the simplest widely used one in full, including its controls and quality checks. Ask the user only when the choice changes the inference. Do not combine workflows or add sensitivity analyses, robustness checks, controls or preprocessing beyond the chosen workflow. If none can answer the question, explain the limit and agree on a narrower question with the user or stop without a draft.
 
 As choices arise, apply the [decision rationale](../lib/issue-brief.md#decision-rationale) to each method and consequential numeric setting, including inherited defaults. Record the reason and its evidence in the discussion. Resolve unsupported choices that affect the design or acceptance before submitting the proposal for review.
 
@@ -72,7 +80,9 @@ Keep pursuing questions answerable from the available material instead of ending
 
 ### Step 4: Submit the selected idea for independent scientific review
 
-Launch a fresh, independent read-only reviewer subagent using [the in-session agent platform](../lib/agent-platform.md) (never reuse any retrieval worker and never fall back to main-agent self-review; if independent reviewer subagent capability or capacity is unavailable, report the platform blocker and wait rather than bypassing Step 4). Give the reviewer subagent the research question, intended contribution, proposed experiment, the standard workflow, each design choice with its rationale and source locations, available data, compute budget, and any earlier findings. Ask it to inspect the evidence independently and report to the main agent in chat. The review concerns the feasibility of answering the research question. Its outcome may still be scientifically uncertain.
+Launch a fresh, independent read-only reviewer subagent using [the in-session agent platform](../lib/agent-platform.md) (never reuse any retrieval worker and never fall back to main-agent self-review; if independent reviewer subagent capability or capacity is unavailable, report the platform blocker and wait rather than bypassing Step 4). Give it the question, intended contribution, earlier findings, proposed tasks and how their outcomes bear on the answer, standard workflow, design choices with reasons and source locations, available data and compute budget. Ask it to inspect the evidence independently and report in chat.
+
+Have the reviewer ask what evidence or ability to interpret it would be lost by omitting each task. Require revision if nothing would be lost or if the design cannot address the stated uncertainty at the planned scale. The direction of the result can remain unknown.
 
 Have the reviewer verify the basis for each method and numeric choice against the cited passage or derivation and flag unsupported choices for revision. Check that the design follows the cited standard workflow and that every step beyond it belongs to the novel component of an intended method contribution; treat any other added step (extra controls, sensitivity or robustness analyses, extra preprocessing) as a blocker to remove. Check data access, sample adequacy, and method assumptions against the project evidence, and verify that custom methods or method implementations appear only for the novel component of an intended method or package contribution or for a verified gap in off-the-shelf packages, tools, and project code. Estimate wall time and peak resource needs at the proposed scale, including repetitions, using relevant measurements or justified bounds and the available hardware. Identify the assumptions that could change the verdict.
 
@@ -84,6 +94,8 @@ If the user ends the discussion early, summarize progress and outstanding questi
 
 ### Step 5: Draft the reviewed experiment
 
-Invoke [/pc-issue-next](../pc-issue-next/SKILL.md) with the approved proposal as the sole focus. Pass each reviewed choice with its rationale and evidence for inclusion in the issue body. Include the standard workflow and its source, selected implementations (off-the-shelf packages, tools, or project code, plus any reviewed custom-implementation scope and basis), the reviewed outcome criteria, and the evidence behind the resource estimate. Request a local draft only. Keep the project root as repository context and set the draft destination to its `.paper-craft/issues/drafts/ISSUE-<slug>.md`, creating the directory if needed.
+Invoke [/pc-issue-next](../pc-issue-next/SKILL.md) with the approved proposal as the sole focus. In **Proposed implementation**, link each task to the evidence it supplies or enables. In **Experiment**, preserve how the reviewed outcomes bear on the question. Set **Success criteria** for producing and interpreting valid evidence regardless of which result occurs.
+
+Pass each reviewed choice with its rationale and evidence, including the standard workflow and source, selected implementations, any custom implementation's scope and basis, and the resource estimate. Request a local draft only. Keep the project root as repository context and set the draft destination to its `.paper-craft/issues/drafts/ISSUE-<slug>.md`, creating the directory if needed.
 
 **Complete when:** the checked draft exists at that path and matches the reviewed experiment. If drafting requires a substantive change to the scientific design or resource assumptions, return to Step 4 before incorporating it. Report the draft path and the basis for the feasibility verdict in chat.
