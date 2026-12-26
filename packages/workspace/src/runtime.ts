@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,6 +39,38 @@ export interface RuntimeRequest {
   token?: string;
   maintenance?: string;
   pixi?: string;
+}
+
+export interface RuntimeReadiness {
+  ready: boolean;
+  environment: string;
+  primaryCheckout: string;
+  manifestPath: string;
+  reasons: string[];
+}
+
+export interface RunRuntimeTaskRequest {
+  directory: string;
+  primary?: string;
+  environment?: string;
+  task: string;
+  pixi?: string;
+  stdio?: 'inherit' | 'pipe';
+}
+
+export interface RunRuntimeTaskResult {
+  exitCode: number;
+  environment: string;
+  task: string;
+  manifest_path: string;
+  platform: string;
+  lock_sha256: string;
+}
+
+const ENV_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+function isValidTaskToken(task: string): boolean {
+  return task.length > 0 && task.trim() === task && !/\s/.test(task) && !task.startsWith('-');
 }
 
 function fail(code: string, message: string): never {
@@ -218,4 +250,108 @@ export function runtime({ operation, directory, primary, environment = 'default'
     }
     return use;
   });
+}
+
+/**
+ * Pure filesystem readiness check for a managed Pixi environment (no subprocesses, no writes).
+ */
+export function inspectRuntimeReadiness({
+  directory,
+  primary,
+  environment = 'default',
+}: {
+  directory: string;
+  primary?: string;
+  environment?: string;
+}): RuntimeReadiness {
+  if (!ENV_NAME_PATTERN.test(environment)) {
+    throw new Error('Expected a valid environment name');
+  }
+  const root = fs.realpathSync(primary ?? findPrimaryCheckout(fs.realpathSync(directory)));
+  const manifestPath = path.join(root, 'pixi.toml');
+  const envDir = path.join(root, PIXI_ENVS, environment);
+  const receiptPath = path.join(root, '.pixi', 'pc-runtime', environment, 'installed.json');
+  const reasons: string[] = [];
+
+  if (!fs.existsSync(manifestPath)) {
+    reasons.push(`Missing primary Pixi manifest: ${manifestPath}`);
+  }
+  if (!fs.existsSync(path.join(envDir, 'conda-meta'))) {
+    reasons.push(`Missing installed Pixi environment '${environment}' under ${envDir}`);
+  }
+  if (!fs.existsSync(receiptPath)) {
+    reasons.push(`Missing managed installation receipt: ${receiptPath}`);
+  }
+
+  return {
+    ready: reasons.length === 0,
+    environment,
+    primaryCheckout: root,
+    manifestPath,
+    reasons,
+  };
+}
+
+/**
+ * Acquire a managed Pixi runtime lease, verify identical manifests, run a named task via
+ * the primary manifest without creating a worktree .pixi directory, and release the lease.
+ */
+export function runRuntimeTask({
+  directory,
+  primary,
+  environment = 'default',
+  task,
+  pixi = 'pixi',
+  stdio = 'inherit',
+}: RunRuntimeTaskRequest): RunRuntimeTaskResult {
+  if (!ENV_NAME_PATTERN.test(environment) || !isValidTaskToken(task)) {
+    throw new Error("Expected a valid environment name and task token without whitespace or leading '-'");
+  }
+  const cwd = fs.realpathSync(directory);
+  const lease = runtime({
+    operation: 'acquire',
+    directory: cwd,
+    primary,
+    environment,
+    pixi,
+  }) as unknown as {
+    token: string;
+    manifest_path: string;
+    same_manifest: boolean;
+    platform: string;
+    lock_sha256: string;
+  };
+  try {
+    if (!lease.same_manifest) {
+      fail(
+        'RUNTIME_CONFLICT',
+        `Cannot run named Pixi task '${task}': checkout manifest differs from primary manifest '${lease.manifest_path}'. Reconcile via primary maintenance or use the remote route.`,
+      );
+    }
+    const spawnResult = spawnSync(
+      pixi,
+      ['run', '--as-is', '--manifest-path', lease.manifest_path, '-e', environment, task],
+      { cwd, stdio },
+    );
+    if (spawnResult.error) {
+      throw spawnResult.error;
+    }
+    return {
+      exitCode: spawnResult.status ?? 1,
+      environment,
+      task,
+      manifest_path: lease.manifest_path,
+      platform: lease.platform,
+      lock_sha256: lease.lock_sha256,
+    };
+  } finally {
+    runtime({
+      operation: 'release',
+      directory: cwd,
+      primary,
+      environment,
+      token: lease.token,
+      pixi,
+    });
+  }
 }

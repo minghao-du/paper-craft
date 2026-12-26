@@ -1,18 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { classifyWorktreeEnvDir } from './env-policy.js';
 import { isParentDir, listWorktrees, resolvePath } from './git.js';
 import { WorkspaceError } from './types.js';
-
-const LOCAL_ENV_DIR_NAMES = new Set(['.venv', '.conda', '.pixi']);
-
-function hasLocalEnvMarker(dirPath: string): boolean {
-  return (
-    fs.existsSync(path.join(dirPath, 'pyvenv.cfg')) ||
-    fs.existsSync(path.join(dirPath, 'conda-meta')) ||
-    fs.existsSync(path.join(dirPath, 'pixi.toml')) ||
-    fs.existsSync(path.join(dirPath, 'renv', 'activate.R'))
-  );
-}
 
 function findDisposableWorktreeMatch(
   rawCandidate: string,
@@ -135,7 +125,14 @@ export function assertEnvironmentHygiene(
       const abs = path.join(wd, ...rel.split('/'));
       const stat = fs.lstatSync(abs, { throwIfNoEntry: false });
       if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue;
-      if (LOCAL_ENV_DIR_NAMES.has(rel) || hasLocalEnvMarker(abs)) {
+      const envKind = classifyWorktreeEnvDir(rel, abs);
+      if (envKind === 'managed_pixi') {
+        throw new WorkspaceError(
+          'WORKTREE_CONFLICT',
+          `Managed Pixi runtime '${rel}' must be maintained in primary checkout '${primary}' via 'pc-workspace runtime' and invoked with its primary manifest, not added to 'shared_paths' or created locally in a worktree.`,
+        );
+      }
+      if (envKind === 'symlink_shared') {
         throw new WorkspaceError(
           'WORKTREE_CONFLICT',
           `Runtime environment '${rel}' must be configured in primary checkout '${primary}' and shared via 'shared_paths', not created locally in a worktree.`,

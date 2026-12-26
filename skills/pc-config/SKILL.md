@@ -29,7 +29,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
 1. **Workspace configuration (`.paper-craft/workspace-config.json`)**
    - Verify schema `1.0`, valid `base_remote`, `push_remote`, `base_branch`, `delivery_target`, and `worktree_container`.
    - Review `removedCleanupRules` in the audit draft. Remove legacy blanket deletion rules for durable paths and configure durable project output roots through `output_paths` (recommended defaults: `["processed", "results", "logs", "research-state"]`).
-   - Verify appropriate `shared_paths` (legacy `.venv`, git-ignored `.paper-craft/compute.md`, or read-only input directories like `data/raw`) and `cleanable_ignored` (explicitly disposable regenerable caches/artifacts). For managed Pixi projects ignore `/.pixi` and keep it out of both policies.
+   - Verify appropriate `shared_paths` (legacy `.venv`, `.conda`, `renv`, git-ignored `.paper-craft/compute.md`, or read-only input directories like `data/raw`) and `cleanable_ignored` (explicitly disposable regenerable caches/artifacts). For managed Pixi projects ignore `/.pixi` and keep it out of both `shared_paths` and `cleanable_ignored`.
    - Flag any `unknownKeys` (including migrating legacy `default_workflow` to `workflow`).
 
 2. **Git ignore & tracking contract**
@@ -44,7 +44,7 @@ Audit every category below against disk evidence and classify each item as `ok`,
 
 4. **Compute configuration & policy (`workspace-config.json` `compute` & `.paper-craft/compute.md`)**
    - `audit` flags a missing `compute` key in `.paper-craft/workspace-config.json` (`findings` entry pointing to `/pc-config`). For local-only projects, configure `routes: { cpu: null, gpu: null }`, `backends: {}`, and `local_checks: []`; local-only projects need no `.paper-craft/compute.md`.
-   - When remote/hybrid CPU/GPU execution is configured or requested (or `.paper-craft/compute.md` exists), read [references/compute-policy.md](references/compute-policy.md) and verify via `config-cli.ts validate`, `config-cli.ts compute resolve`, and `audit` that `compute` is valid (`routes`, `backends` with readable absolute `platform_skill` `SKILL.md` paths, `transport`/`connection`, nonempty `remote_workspace`, `use_git`, and `local_checks` aligned with quality gates) and that `.paper-craft/compute.md` holds policy text only (zero hardcoded routes, backend connection fields, or local-check tables).
+   - When remote/hybrid CPU/GPU execution is configured or requested (or `.paper-craft/compute.md` exists), read [references/compute-policy.md](references/compute-policy.md) and verify via `config-cli.ts validate`, `config-cli.ts compute resolve`, and `audit` that `compute` is valid (`routes`, `backends` with readable absolute `platform_skill` `SKILL.md` paths, `transport`/`connection`, nonempty `remote_workspace`, `use_git`, and `local_checks` aligned with quality gates) and that `.paper-craft/compute.md` holds policy text only (zero hardcoded routes, backend connection fields, or local-check tables). `compute set` rejects new legacy raw `pixi` commands in `command`; `audit` flags existing legacy raw `pixi` commands and unready local managed Pixi runtimes.
 
 5. **Research-state home (`research-state/`)**
    - When the project maintains research state in-repo (or initializes one), verify the `/research-state` non-trailing-slash ignore rule, zero tracked files inside it, and existence of `research-state/RESEARCH-STATE.local.md` per [research-state convention](../pc-research-state/references/convention.md). Route substantive content migration to `/pc-research-state`.
@@ -95,7 +95,7 @@ Ask one consolidated round of questions for decisions that cannot be inferred fr
 - Local-only vs. remote CPU/GPU backend selection (`routes.cpu`, `routes.gpu`, and GPU model/resource defaults only when required by the platform or specified by the user).
 - `transport` (`ssh` or `platform`), `connection` (for `ssh`), and `use_git` (`true` or `false`) on each selected HPC backend.
 - `remote_workspace` nonempty project root for any selected backend where it is unknown.
-- Authorized local static-check exceptions (`local_checks`: `command`, `scope`, `loads_workflow`) when lint, format, typecheck, or build commands should run locally.
+- Authorized local static-check exceptions (`local_checks`: standalone `{ command, scope, loads_workflow }` or managed Pixi `{ runtime: "pixi", task, environment?, scope, loads_workflow }`) when lint, format, typecheck, or build commands should run locally.
 - Custom `cleanable_ignored` roots when the user wants explicitly disposable ignored material cleaned on worktree teardown.
 - Intended languages and delivery use when initializing an empty or ambiguous project.
 - Confirmation to delete flagged `unowned` entries or `git rm --cached` tracked ignored paths.
@@ -134,7 +134,8 @@ Re-run verification probes in parallel:
 
 - `packages/workspace/src/config-cli.ts audit --repo-dir "<primary-checkout>"`
 - `packages/workspace/src/config-cli.ts validate --repo-dir "<primary-checkout>"`
-- `packages/workspace/src/config-cli.ts compute resolve --repo-dir "<primary-checkout>"` (and `--route cpu|gpu` / `compute local-check --command "<cmd>"` for configured routes and local checks)
+- `packages/workspace/src/config-cli.ts compute resolve --repo-dir "<primary-checkout>"` (and `--route cpu|gpu` / `compute local-check --command "<cmd>"` or `compute local-check --runtime pixi --task <name> [--environment <env>]` for configured routes and local checks)
+- Live-verify authorized local static checks on the host (using `compute run-local --runtime pixi --task <name> [--environment <env>] --repo-dir "<checkout>"` for managed Pixi tasks) and confirm they succeed without creating `.pixi/` in the checkout or worktree.
 - `packages/papers/src/cli.ts check --project "<primary-checkout>"`
 - `packages/knowledge/src/cli.ts check --project "<primary-checkout>"`
 - Verify every relative Markdown link in modified guidance files resolves on disk.

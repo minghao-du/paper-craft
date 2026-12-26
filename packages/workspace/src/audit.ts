@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isLegacyRawPixiCommand } from './compute-config.js';
 import {
   ALLOWED_PAPER_CRAFT_FILES,
   ALLOWED_PAPER_CRAFT_RUNTIME_DIRS,
@@ -19,6 +20,7 @@ import {
   prepareWorkspaceConfigInitialization,
   type WorkspaceConfigDraft,
 } from './initialization.js';
+import { inspectRuntimeReadiness } from './runtime.js';
 
 export type FilesystemEntryKind = 'file' | 'directory' | 'symlink' | 'other';
 
@@ -300,6 +302,32 @@ export function auditWorkspaceProject(repoDir: string): WorkspaceProjectAudit {
   const findings: string[] = [];
   if (parseError === null && (savedConfig === null || savedConfig.compute === undefined)) {
     findings.push('compute configuration missing; run /pc-config');
+  }
+  if (
+    savedConfig !== null &&
+    typeof savedConfig.compute === 'object' &&
+    savedConfig.compute !== null &&
+    !Array.isArray(savedConfig.compute) &&
+    Array.isArray((savedConfig.compute as Record<string, unknown>).local_checks)
+  ) {
+    const localChecks = (savedConfig.compute as Record<string, unknown>).local_checks as unknown[];
+    for (const entry of localChecks) {
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+      const record = entry as Record<string, unknown>;
+      if ('command' in record && typeof record.command === 'string' && isLegacyRawPixiCommand(record.command)) {
+        findings.push(
+          `Legacy raw pixi local_checks command '${record.command}' should migrate to { runtime: 'pixi', task, environment?, scope, loads_workflow }.`,
+        );
+      } else if (record.runtime === 'pixi' && typeof record.task === 'string') {
+        const env = typeof record.environment === 'string' ? record.environment : 'default';
+        const readiness = inspectRuntimeReadiness({ directory: primaryCheckout, environment: env });
+        if (!readiness.ready) {
+          findings.push(
+            `Managed Pixi local_checks task '${record.task}' (environment '${env}') is not ready: ${readiness.reasons.join('; ')}`,
+          );
+        }
+      }
+    }
   }
 
   return {

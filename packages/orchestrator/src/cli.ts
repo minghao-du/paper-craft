@@ -127,6 +127,7 @@ const RESOLVE_OPTIONS: Record<string, ArgOption> = {
   "no-change-dispatch-id": { type: "string", valueLabel: "id" },
   "landing-dispatch-id": { type: "string", valueLabel: "id" },
   "skip-stage": { type: "string", valueLabel: "stage", multiple: true },
+  "suspend-owned-path": { type: "string", valueLabel: "path", multiple: true },
   option: { type: "string", valueLabel: "text", multiple: true },
   json: { type: "boolean" },
 };
@@ -351,6 +352,7 @@ export function runCli(
         );
       }
       const skipStage = optStrArray(o, "skip_stage");
+      const suspendOwnedPaths = optStrArray(o, "suspend_owned_path");
       result = resolveDecision({
         receipt_root: receiptRoot!,
         decision: decision as "wait_user" | "continue" | "halt" | "finish",
@@ -361,6 +363,7 @@ export function runCli(
         no_change_dispatch_id: optStr(o, "no_change_dispatch_id"),
         landing_dispatch_id: optStr(o, "landing_dispatch_id"),
         ...(skipStage ? { skip_stages: skipStage } : {}),
+        ...(suspendOwnedPaths ? { suspend_owned_paths: suspendOwnedPaths } : {}),
       });
     } else if (command === "inspect") {
       result = inspectState({

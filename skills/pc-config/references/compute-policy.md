@@ -13,7 +13,10 @@ Disclosed reference for configuring structured `compute` settings in `.paper-cra
   - **`use_git`** (`true` or `false`): directly ask the user for each selected CPU/GPU HPC backend and record their answer for operations outside the remote run workspace lifecycle. Git availability on the host does not establish this choice. The lifecycle keeps HPC run code and its durable project root Git-free regardless of this backend preference.
   - **`remote_workspace`**: required nonempty remote project root for every selected backend (when `transport` is `"ssh"`, an absolute POSIX path without a trailing slash). Ask the user if unknown; a missing path leaves configuration incomplete.
   - Optional **`environment_paths`**: map project labels to nonempty backend paths for shared environments and preinstalled executables. Check each label consumed by project launchers against the selected backend. For a [portable managed Pixi runtime](../../pc-workspace/references/runtime-deployment.md) confirm absolute backend paths for `node`, `pixi` and `pc_runtime` (the versioned `cli.mjs`) in the resolved mapping. Report missing bindings separately from connectivity. Leave deployment and runtime acceptance to `pc-workspace` and the platform skill.
-  - **`local_checks`**: array of authorized local static-check exceptions `{ "command": "<exact string>", "scope": "<text>", "loads_workflow": <boolean> }` for lint, format, typecheck, or build commands permitted locally. Preserve the scope of existing authorizations and report any incompatible requirement that cannot be reconciled as incomplete configuration.
+  - **`local_checks`**: array of authorized local static-check exceptions for lint, format, typecheck, or build commands permitted locally, using one of two shapes:
+    - Standalone host command: `{ "command": "<exact string>", "scope": "<text>", "loads_workflow": <boolean> }`
+    - Managed Pixi named task: `{ "runtime": "pixi", "task": "<name>", "environment": "<optional-env>", "scope": "<text>", "loads_workflow": <boolean> }`
+    `compute set` rejects new legacy raw `pixi` commands in `command`, while existing configs remain readable for upgrade safety. Preserve the scope of existing authorizations and report any incompatible requirement that cannot be reconciled as incomplete configuration.
   - GPU model or resource default only when the platform requires it or the user specifies one (kept in scheduler profiles or platform skill references rather than the `compute` JSON schema).
 - Write the validated `compute` object (`{ "routes", "backends", "local_checks" }`) into `.paper-craft/workspace-config.json` using:
 
@@ -54,7 +57,8 @@ Verify locally with `packages/workspace/src/config-cli.ts`:
 
 - `validate --repo-dir "<primary-checkout>"`: validates `workspace-config.json` and the `compute` schema (`routes`, `backends`, readable absolute `platform_skill` `SKILL.md` paths, `transport`/`connection`, `remote_workspace`, `use_git`, and `local_checks`).
 - `compute resolve [--route cpu|gpu] --repo-dir "<primary-checkout>"`: verifies that configured `cpu` and `gpu` routes resolve to valid backend definitions (or explicitly reports unconfigured routes).
-- `audit --repo-dir "<primary-checkout>"`: verifies `compute` is present with zero findings, `.paper-craft/compute.md` is in `shared_paths` if git-ignored, and `shared_paths`/`output_paths` Git hygiene holds.
+- `audit --repo-dir "<primary-checkout>"`: verifies `compute` is present with zero findings (flagging legacy raw `pixi` commands in `local_checks` and unready local managed Pixi runtimes), `.paper-craft/compute.md` is in `shared_paths` if git-ignored, and `shared_paths`/`output_paths` Git hygiene holds.
+- `compute local-check` and live local verification: in addition to checking authorization (`compute local-check --command "<cmd>"` or `compute local-check --runtime pixi --task <name> [--environment <env>]`), live-verify authorized local static checks on the host (using `compute run-local --runtime pixi --task <name> [--environment <env>] --repo-dir "<checkout>"` for managed Pixi tasks) and confirm they succeed without creating `.pixi/` in the checkout or worktree.
 
 Also confirm that:
 

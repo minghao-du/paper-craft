@@ -2,6 +2,7 @@
 [workspace]
 name = "research-project"
 channels = ["conda-forge"]
+# Probe local (`uname -m`) and remote host architectures before locking (e.g., use "osx-64" on Intel Macs).
 platforms = ["osx-arm64", "linux-64"]
 
 [dependencies]

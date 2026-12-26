@@ -237,6 +237,7 @@ export interface ResolveOptions {
   /** Dispatch id of the completed pc-pr-land record to settle delivery. */
   landing_dispatch_id?: string | null;
   skip_stages?: string[];
+  suspend_owned_paths?: string[];
   hooks?: ResolveFinishHooks;
 }
 

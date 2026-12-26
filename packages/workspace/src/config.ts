@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isManagedPixiPath } from './env-policy.js';
 import { isParentDir, listRemotes, resolvePath, runGit as gitRunGit } from './git.js';
 import { validateCompute, type ComputeConfig } from './compute-config.js';
 
@@ -719,6 +720,19 @@ export function validateWorkspaceConfig(data: unknown, repoRoot?: string): strin
       : { items: [], errors: [] };
 
   errors.push(...sharedRes.errors, ...outputRes.errors, ...cleanableRes.errors);
+
+  for (const [field, items] of [
+    ['shared_paths', sharedRes.items],
+    ['cleanable_ignored', cleanableRes.items],
+  ] as const) {
+    for (const entry of items) {
+      if (isManagedPixiPath(entry)) {
+        errors.push(
+          `Configured ${field} entry '${entry}' must not include managed Pixi directory '.pixi'; keep '/.pixi' git-ignored and managed solely in the primary checkout via 'pc-workspace runtime'`,
+        );
+      }
+    }
+  }
 
   for (const shared of sharedRes.items) {
     for (const output of outputRes.items) {

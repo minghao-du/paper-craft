@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteJson } from './config.js';
+import { isSymlinkShareableRuntimeEnv } from './env-policy.js';
 import { isParentDir, resolvePath } from './git.js';
 import { WorkspaceError } from './types.js';
 
@@ -29,28 +30,12 @@ export interface ProjectionSourceItem {
   targetIsDirectory: boolean;
 }
 
-const RUNTIME_ENV_MARKERS = [
-  'pyvenv.cfg',
-  'conda-meta',
-  'pixi.toml',
-  path.join('renv', 'activate.R'),
-  path.join('bin', 'activate'),
-  path.join('Scripts', 'activate'),
-];
-
 /**
- * Determine structurally whether a shared_paths entry is a runtime environment
- * (either absent in primaryCheckout or containing known virtualenv/conda/pixi/renv markers).
+ * Determine structurally whether a shared_paths entry is a symlink-shareable runtime environment
+ * (either absent in primaryCheckout or containing known virtualenv/conda/renv markers).
  */
 export function isRuntimeEnvironmentPath(absPath: string): boolean {
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(absPath);
-  } catch {
-    return true;
-  }
-  if (!stat.isDirectory()) return false;
-  return RUNTIME_ENV_MARKERS.some((marker) => fs.existsSync(path.join(absPath, marker)));
+  return isSymlinkShareableRuntimeEnv(absPath);
 }
 
 export function getReadOnlyViewManifestPath(commonDir: string, worktreePath: string): string {

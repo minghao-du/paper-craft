@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { main } from '../src/cli.js';
-import { withRuntimeSafeUpdate } from '../src/runtime.js';
+import { inspectRuntimeReadiness, runRuntimeTask, withRuntimeSafeUpdate } from '../src/runtime.js';
 import { git } from '../src/git.js';
 
 let sandbox: string;
@@ -48,7 +48,15 @@ case "$1" in
   list)
     test "$2 $3" = "--locked --no-install"
     if test -f change; then echo changed >> pixi.lock; fi
-    cat packages.json ;;
+    cat packages.json
+    if test -f disappear; then rm -f "$0"; fi ;;
+  run)
+    test "$2" = "--as-is"
+    test "$3" = "--manifest-path"
+    test "$5" = "-e"
+    if test "$7" = "fail"; then exit 7; fi
+    if test "$7" = "signal"; then kill -TERM $$; fi
+    echo "ran:$7:$6" ;;
   *) exit 2 ;;
 esac
 `, { mode: 0o755 });
@@ -213,4 +221,62 @@ it('blocks consumers on unreadable or incompatible persisted maintenance records
     expect(console.error).toHaveBeenLastCalledWith(expect.stringContaining('RUNTIME_MAINTENANCE'));
     expect(read(file)).toEqual(bad);
   }
+});
+
+it('inspects runtime readiness without writes and executes named tasks via primary manifest lease', async () => {
+  expect(() => inspectRuntimeReadiness({ directory: root, environment: '../bad' })).toThrow('valid environment name');
+  const missingAll = path.join(sandbox, 'empty-primary');
+  fs.mkdirSync(missingAll);
+  const notReady = inspectRuntimeReadiness({ directory: missingAll, primary: missingAll });
+  expect(notReady.ready).toBe(false);
+  expect(notReady.reasons).toHaveLength(3);
+
+  git(root, 'init', '-q');
+  git(root, 'add', '.');
+  git(root, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', 'commit', '-m', 'baseline');
+  const checkout = path.join(sandbox, 'task-wt');
+  git(root, 'worktree', 'add', '--detach', checkout);
+
+  // Fails fast before creating .pixi/ in worktree
+  expect(() => runRuntimeTask({ directory: checkout, task: 'check', stdio: 'pipe' })).toThrow();
+  expect(fs.existsSync(path.join(checkout, '.pixi'))).toBe(false);
+
+  expect(() => runRuntimeTask({ directory: root, task: '-bad' })).toThrow('valid environment name and task token');
+  expect(() => runRuntimeTask({ directory: root, task: 'two words' })).toThrow('valid environment name and task token');
+
+  await install();
+  const ready = inspectRuntimeReadiness({ directory: checkout });
+  expect(ready).toEqual({
+    ready: true,
+    environment: 'default',
+    primaryCheckout: root,
+    manifestPath: path.join(root, 'pixi.toml'),
+    reasons: [],
+  });
+
+  const ok = runRuntimeTask({ directory: checkout, task: 'check', stdio: 'pipe' });
+  expect(ok.exitCode).toBe(0);
+  expect(ok.manifest_path).toBe(path.join(root, 'pixi.toml'));
+  expect(fs.readdirSync(path.join(state, 'users'))).toEqual([]);
+
+  const failed = runRuntimeTask({ directory: checkout, task: 'fail', stdio: 'pipe' });
+  expect(failed.exitCode).toBe(7);
+  expect(fs.readdirSync(path.join(state, 'users'))).toEqual([]);
+
+  // Divergent manifest throws RUNTIME_CONFLICT and still releases lease
+  fs.writeFileSync(path.join(checkout, 'pixi.toml'), '[tasks]\n');
+  expect(() => runRuntimeTask({ directory: checkout, task: 'check', stdio: 'pipe' })).toThrow('checkout manifest differs');
+  expect(fs.readdirSync(path.join(state, 'users'))).toEqual([]);
+
+  // Signal termination reports exitCode 1 when spawnResult.status is null
+  const signaled = runRuntimeTask({ directory: root, task: 'signal', stdio: 'pipe' });
+  expect(signaled.exitCode).toBe(1);
+  expect(fs.readdirSync(path.join(state, 'users'))).toEqual([]);
+
+  // Executable vanishing between acquire and run propagates spawnResult.error and releases lease
+  fs.writeFileSync(path.join(root, 'disappear'), '');
+  expect(() =>
+    runRuntimeTask({ directory: root, task: 'check', pixi: path.join(sandbox, 'pixi'), stdio: 'pipe' }),
+  ).toThrow();
+  expect(fs.readdirSync(path.join(state, 'users'))).toEqual([]);
 });

@@ -11,7 +11,7 @@ Manage Git working directories for implementation, review, integrated verificati
 
 **Orchestrated vs Manual Boundary:**
 - **Orchestrated workflow runs (`pc-orchestrator` v2.0.0):** The lifecycle kernel automatically resolves each cognitive stage's `EnvironmentIntent` inside `dispatch` (calling `packages/workspace` preparation/validation directly before launch) and executes checkpointed `cleanup` inside `resolve --decision finish`. Separate `workspace_prepare` and `workspace_cleanup` LLM stages are not dispatched, and specialists launched from a kernel-prepared Task Input Envelope skip redundant `verify` calls.
-- **Manual / standalone / fallback use:** Invoke `packages/workspace/src/cli.ts` (`prepare`, `verify`, `handoff`, `cleanup`, `runtime`) and `packages/workspace/src/config-cli.ts` (`init`, `show`, `validate`, `audit`, `artifact-policy`, `compute resolve`, `compute local-check`, `compute set`, `remote-plan`) directly when working outside an orchestrated workflow, debugging/recovering retained resources, running configuration/hygiene audits, resolving compute routes, planning remote runs, or running in a constrained environment.
+- **Manual / standalone / fallback use:** Invoke `packages/workspace/src/cli.ts` (`prepare`, `verify`, `handoff`, `cleanup`, `runtime`) and `packages/workspace/src/config-cli.ts` (`init`, `show`, `validate`, `audit`, `artifact-policy`, `compute resolve`, `compute local-check`, `compute run-local`, `compute set`, `remote-plan`) directly when working outside an orchestrated workflow, debugging/recovering retained resources, running configuration/hygiene audits, resolving compute routes, running authorized local managed Pixi tasks, planning remote runs, or running in a constrained environment.
 
 Prepared means that Git repository identity, absolute path, branch, revision, and required cleanliness are verified. Consuming tasks check compute access and data and request [shared project runtimes](references/runtime.md) for managed Pixi execution. Use this same procedure for manual environment maintenance, acquisition, release and recovery. Git preparation never installs dependencies. For Git-free hosts use [portable runtime deployment and diagnosis](references/runtime-deployment.md) for setup, upgrades and helper binding.
 To check an existing assignment, use [read-only verification](references/environment.md).
@@ -108,6 +108,8 @@ $PC_WORKSPACE prepare --repo-dir "<checkout>" --issue <number> --expected-head "
 git -C "<checkout>" fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"
 $PC_WORKSPACE prepare --repo-dir "<checkout>" --base "<base>" --worktree "<absolute-path>" --commit "<full-sha>" [--receipt-path "<path>"]
 
+$PC_WORKSPACE runtime run --repo-dir "<checkout>" --task <name> [--environment <env>]
+
 # Configuration, audit, compute, remote-plan, and artifact policy subcommands
 PC_CONFIG="node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/config-cli.ts"
 $PC_CONFIG init --repo-dir "<checkout>" [--defaults | --config-json '<json>' --force --prune-unknown]
@@ -117,6 +119,8 @@ $PC_CONFIG audit --repo-dir "<checkout>"
 $PC_CONFIG artifact-policy --repo-dir "<checkout>"
 $PC_CONFIG compute resolve [--route cpu|gpu] --repo-dir "<checkout>"
 $PC_CONFIG compute local-check --command "<cmd>" --repo-dir "<checkout>"
+$PC_CONFIG compute local-check --runtime pixi --task <name> [--environment <env>] --repo-dir "<checkout>"
+$PC_CONFIG compute run-local --runtime pixi --task <name> [--environment <env>] [--pixi <abs-path>] --repo-dir "<checkout>"
 $PC_CONFIG compute set --file "<json>" --repo-dir "<checkout>"
 $PC_CONFIG remote-plan --route <cpu|gpu> --checkout "<checkout>" [--repo-dir "<checkout>"]
 ```

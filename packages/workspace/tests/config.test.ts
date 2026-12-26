@@ -845,15 +845,18 @@ describe('workspace-config unit and CLI tests', () => {
 
       const badErrors = validateWorkspaceConfig({
         ...prep.draft,
-        shared_paths: ['../outside', '/abs/path', '.git/hooks', '*.venv', 'data'],
+        shared_paths: ['../outside', '/abs/path', '.git/hooks', '*.venv', 'data', '.pixi', '.pixi/envs'],
         output_paths: ['data/out', './.'],
-        cleanable_ignored: ['../escape'],
+        cleanable_ignored: ['../escape', '.pixi/*', '.pixi/**', '**/.pixi', '**/.pixi/**', '.pixi-notes', 'src/pixi_helper.py'],
         preserve_paths: ['legacy'],
         default_workflow: 'legacy',
       });
       expect(badErrors.join('\n')).toContain('shared_paths');
       expect(badErrors.join('\n')).toContain('output_paths');
       expect(badErrors.join('\n')).toContain('cleanable_ignored');
+      expect(badErrors.join('\n')).toContain("must not include managed Pixi directory '.pixi'");
+      expect(badErrors.join('\n')).not.toContain('.pixi-notes');
+      expect(badErrors.join('\n')).not.toContain('src/pixi_helper.py');
       expect(badErrors.join('\n')).toContain("Unknown or unsupported field 'preserve_paths'");
       expect(badErrors.join('\n')).toContain("Unknown or unsupported field 'default_workflow'");
       expect(badErrors.join('\n')).toContain("overlaps with shared_paths entry 'data'");

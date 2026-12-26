@@ -2,12 +2,14 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resumeWork, issueWorkScope } from "../../workspace/src/index.js";
 import {
   completeDispatch,
   dispatchTask,
   initWorkflow,
   inspectState,
   loadEnvelope,
+  parseResolveOptions,
   resolveDecision,
 } from "../src/run-operations/index.js";
 import {
@@ -1740,5 +1742,414 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
     expect(fs.existsSync(verifyWt)).toBe(false);
     expect(fs.readFileSync(path.join(repoDir, "results", "metrics.tsv"), "utf8")).toBe("acc=0.95\n");
     fs.accessSync(path.join(repoDir, "results", "metrics.tsv"), fs.constants.W_OK);
+  }, 30000);
+
+  it("resolve --suspend-owned-path suspends omitted interrupted edits via CLI and resolveDecision", () => {
+    const { repoDir, baseSha } = setupTempGitRepo(testEnv.dir);
+    const receiptRoot = planDirectDelivery(repoDir);
+
+    const first = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "suspend-cli-1",
+      stage: "stage_2_work",
+      objective: "Implement 100",
+    });
+    const wt = loadEnvelope(first.envelope_path).environment.working_directory;
+    fs.appendFileSync(path.join(wt, "README.md"), "cli partial\n");
+    fs.writeFileSync(path.join(wt, "extra.txt"), "extra partial\n");
+    fs.writeFileSync(first.receipt_path, "# Blocked without handoff\n");
+
+    // --suspend-owned-path is rejected on complete inline resolve
+    const badComplete = runLifecycleKernelCli([
+      "complete",
+      "--receipt-root", receiptRoot,
+      "--dispatch-id", first.dispatch_id,
+      "--report", JSON.stringify({
+        execution_status: "blocked",
+        result: {},
+        receipt_path: first.receipt_path,
+        summary: "Blocked",
+      }),
+      "--decision", "continue",
+      "--reason", "Retry",
+      "--suspend-owned-path", "README.md",
+    ]);
+    expect(badComplete.status).toBe(1);
+    expect(badComplete.stderr).toContain("Unknown option '--suspend-owned-path'");
+
+    // Completing without workspace_handoff preserves dirty edits in place
+    expect(
+      completeDispatch({
+        receipt_root: receiptRoot,
+        dispatch_id: first.dispatch_id,
+        report: {
+          execution_status: "blocked",
+          result: {},
+          receipt_path: first.receipt_path,
+          summary: "Blocked without declaration",
+        },
+      }),
+    ).toMatchObject({ workspace_handoff: { status: "preserved" } });
+    expect(runGit(wt, "status", "--porcelain")).not.toBe("");
+
+    // CLI resolve --suspend-owned-path suspends cleanly, cleans worktree, and commits decision
+    const cliResolve = runLifecycleKernelCli([
+      "resolve",
+      "--receipt-root", receiptRoot,
+      "--decision", "continue",
+      "--reason", "Suspend worker changes for retry",
+      "--next-stage", "stage_2_work",
+      "--suspend-owned-path", "README.md",
+      "--suspend-owned-path", "extra.txt",
+    ]);
+    expect(cliResolve.status, cliResolve.stderr).toBe(0);
+    expect(JSON.parse(cliResolve.stdout)).toMatchObject({
+      decision: "continue",
+      next_stage: "stage_2_work",
+    });
+    expect(runGit(wt, "status", "--porcelain")).toBe("");
+    expect(runGit(wt, "rev-parse", "HEAD")).toBe(baseSha);
+
+    // Subsequent dispatchTask succeeds on first try and carries workspace_handoff = saved
+    const second = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "suspend-cli-2",
+      stage: "stage_2_work",
+      objective: "Retry 100",
+      attempt_intent: "new",
+    });
+    expect(loadEnvelope(second.envelope_path).inputs.parameters?.workspace_handoff).toEqual({
+      status: "saved",
+    });
+    const secondEnv = loadEnvelope(second.envelope_path);
+    expect(
+      resumeWork({
+        workingDirectory: secondEnv.environment.working_directory,
+        branch: secondEnv.environment.branch!,
+        commit: secondEnv.environment.commit!,
+        scope: issueWorkScope(second.receipt_path, "100"),
+      }),
+    ).toMatchObject({ status: "restored" });
+
+    // Programmatic resolveDecision on reuse_unmerged_feature with blank commit falls back to workspace.commit
+    fs.writeFileSync(path.join(wt, "README.md"), "# Repo\nnew unsuspended edit\n");
+    fs.writeFileSync(second.receipt_path, "# Failed second\n");
+    expect(
+      completeDispatch({
+        receipt_root: receiptRoot,
+        dispatch_id: second.dispatch_id,
+        report: {
+          execution_status: "failed",
+          result: { commit: "   " },
+          receipt_path: second.receipt_path,
+          summary: "Failed with blank commit",
+        },
+      }),
+    ).toMatchObject({ workspace_handoff: { status: "preserved" } });
+
+    const progResolve = resolveDecision({
+      receipt_root: receiptRoot,
+      decision: "continue",
+      reason: "Suspend reuse_unmerged_feature changes",
+      next_stage: "stage_2_work",
+      suspend_owned_paths: ["README.md", "extra.txt"],
+    });
+    expect(progResolve.decision).toBe("continue");
+    expect(runGit(wt, "status", "--porcelain")).toBe("");
+
+    const third = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "suspend-cli-3",
+      stage: "stage_2_work",
+      objective: "Retry 100 again",
+      attempt_intent: "new",
+    });
+    expect(loadEnvelope(third.envelope_path).inputs.parameters?.workspace_handoff).toEqual({
+      status: "saved",
+    });
+  }, 30000);
+
+  it("resolve --suspend-owned-path suspends against advanced HEAD and fails closed on partial owned paths", () => {
+    const { repoDir } = setupTempGitRepo(testEnv.dir);
+    const receiptRoot = planDirectDelivery(repoDir);
+
+    const work = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "adv-head-1",
+      stage: "stage_2_work",
+      objective: "Implement 100",
+    });
+    const wt = loadEnvelope(work.envelope_path).environment.working_directory;
+    fs.appendFileSync(path.join(wt, "README.md"), "committed change\n");
+    runGit(wt, "commit", "-am", "feat: verified commit");
+    const advancedSha = runGit(wt, "rev-parse", "HEAD");
+
+    fs.writeFileSync(path.join(wt, "draft.txt"), "untracked work\n");
+    fs.appendFileSync(path.join(wt, "README.md"), "unstaged follow-up\n");
+    fs.writeFileSync(work.receipt_path, "# Interrupted with advanced HEAD\n");
+
+    expect(
+      completeDispatch({
+        receipt_root: receiptRoot,
+        dispatch_id: work.dispatch_id,
+        report: {
+          execution_status: "blocked",
+          result: { commit: advancedSha },
+          receipt_path: work.receipt_path,
+          summary: "Blocked after commit",
+        },
+      }),
+    ).toMatchObject({ workspace_handoff: { status: "preserved" } });
+
+    // Partial owned paths misses README.md -> fail closed, state.json untouched
+    const stateBeforeFail = fs.readFileSync(path.join(receiptRoot, "state.json"), "utf8");
+    expect(() =>
+      resolveDecision({
+        receipt_root: receiptRoot,
+        decision: "continue",
+        reason: "Partial suspend should fail",
+        next_stage: "stage_2_work",
+        suspend_owned_paths: ["draft.txt"],
+      }),
+    ).toThrow(/Cannot suspend workspace changes:/);
+    expect(fs.readFileSync(path.join(receiptRoot, "state.json"), "utf8")).toBe(stateBeforeFail);
+
+    // Full owned paths suspends cleanly against advanced HEAD
+    const resolved = resolveDecision({
+      receipt_root: receiptRoot,
+      decision: "continue",
+      reason: "Suspend against advanced HEAD",
+      next_stage: "stage_2_work",
+      suspend_owned_paths: ["draft.txt", "README.md"],
+    });
+    expect(resolved.decision).toBe("continue");
+    expect(runGit(wt, "status", "--porcelain")).toBe("");
+    expect(runGit(wt, "rev-parse", "HEAD")).toBe(advancedSha);
+
+    const retry = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "adv-head-2",
+      stage: "stage_2_work",
+      objective: "Resume from advanced HEAD",
+      attempt_intent: "new",
+    });
+    const retryEnv = loadEnvelope(retry.envelope_path);
+    expect(retryEnv.environment.commit).toBe(advancedSha);
+    expect(retryEnv.inputs.parameters?.workspace_handoff).toEqual({ status: "saved" });
+  }, 30000);
+
+  it("validates suspend_owned_paths flags and missing interrupted feature workspace guards", () => {
+    // parseResolveOptions validation
+    expect(
+      parseResolveOptions({
+        decision: "continue",
+        reason: "Kebab key accepted",
+        "suspend-owned-path": [" README.md "],
+      }),
+    ).toMatchObject({ suspend_owned_paths: ["README.md"] });
+
+    for (const bad of ["README.md", [], [123], ["   "]]) {
+      expect(() =>
+        parseResolveOptions({
+          decision: "continue",
+          reason: "Invalid paths",
+          suspend_owned_paths: bad,
+        }),
+      ).toThrow(/Field 'suspend_owned_paths' must be a non-empty array of non-empty strings/);
+    }
+
+    expect(() =>
+      parseResolveOptions({
+        decision: "halt",
+        reason: "Wrong decision",
+        suspend_owned_paths: ["README.md"],
+      }),
+    ).toThrow(/Field 'suspend_owned_paths' is only allowed with decision 'continue', got 'halt'/);
+
+    expect(() =>
+      parseResolveOptions({
+        decision: "continue",
+        reason: "Cannot combine with plan",
+        plan_dispatch_id: "step-01",
+        next_stage: "stage_2_work",
+        suspend_owned_paths: ["README.md"],
+      }),
+    ).toThrow(/Field 'suspend_owned_paths' cannot be combined with 'plan_dispatch_id'/);
+
+    expect(() =>
+      parseResolveOptions({
+        decision: "continue",
+        reason: "Cannot combine kebab with plan",
+        plan_dispatch_id: "step-01",
+        next_stage: "stage_2_work",
+        "suspend-owned-path": ["README.md"],
+      }),
+    ).toThrow(/Field 'suspend-owned-path' cannot be combined with 'plan_dispatch_id'/);
+
+    expect(() =>
+      parseResolveOptions({
+        decision: "continue",
+        reason: "Cannot combine with landing",
+        landing_dispatch_id: "step-03",
+        suspend_owned_paths: ["README.md"],
+      }),
+    ).toThrow(/Field 'suspend_owned_paths' cannot be combined with delivery settlement flags/);
+
+    expect(() =>
+      parseResolveOptions({
+        decision: "continue",
+        reason: "Cannot combine with no-change",
+        no_change_dispatch_id: "step-02",
+        suspend_owned_paths: ["README.md"],
+      }),
+    ).toThrow(/Field 'suspend_owned_paths' cannot be combined with delivery settlement flags/);
+
+    // Active dispatch guard
+    const { repoDir } = setupTempGitRepo(testEnv.dir);
+    const receiptRoot = planDirectDelivery(repoDir);
+
+    // No interrupted issue_work yet (only stage_1_plan completed)
+    expect(() =>
+      resolveDecision({
+        receipt_root: receiptRoot,
+        decision: "continue",
+        reason: "No work yet",
+        suspend_owned_paths: ["README.md"],
+      }),
+    ).toThrow(/Cannot suspend workspace changes: no interrupted feature workspace found for issue '100'/);
+
+    const activeWork = dispatchTask({
+      receipt_root: receiptRoot,
+      request_id: "active-guard-1",
+      stage: "stage_2_work",
+      objective: "Work 100",
+    });
+    expect(() =>
+      resolveDecision({
+        receipt_root: receiptRoot,
+        decision: "continue",
+        reason: "Active dispatch guard",
+        suspend_owned_paths: ["README.md"],
+      }),
+    ).toThrow(/Cannot change suspend_owned_paths while dispatch '.*' is active/);
+    expect(() =>
+      resolveDecision({
+        receipt_root: receiptRoot,
+        decision: "continue",
+        reason: "Active dispatch guard without suspend",
+        next_stage: "stage_2_work",
+      }),
+    ).toThrow(/Cannot change next_stage while dispatch '.*' is active/);
+
+    // Succeeded issue_work is not interrupted
+    const wt = loadEnvelope(activeWork.envelope_path).environment.working_directory;
+    fs.appendFileSync(path.join(wt, "README.md"), "done\n");
+    runGit(wt, "commit", "-am", "feat: done");
+    const doneSha = runGit(wt, "rev-parse", "HEAD");
+    fs.writeFileSync(activeWork.receipt_path, "# Done\n");
+    completeDispatch({
+      receipt_root: receiptRoot,
+      dispatch_id: activeWork.dispatch_id,
+      report: {
+        execution_status: "succeeded",
+        result: {
+          outcome: "completed",
+          commit: doneSha,
+          quality_gates: "passed",
+          self_review: "completed",
+          external_compute: "none",
+          research_state_impact: "none",
+          research_impact_reason: "Done.",
+        },
+        receipt_path: activeWork.receipt_path,
+        summary: "Succeeded",
+      },
+    });
+    expect(() =>
+      resolveDecision({
+        receipt_root: receiptRoot,
+        decision: "continue",
+        reason: "Already succeeded",
+        suspend_owned_paths: ["README.md"],
+      }),
+    ).toThrow(/Cannot suspend workspace changes: no interrupted feature workspace found for issue '100'/);
+
+    // Manual workdir run without prepared_workspaces (covers prepared_workspaces?.findLast undefined branch)
+    const manualRoot = path.join(testEnv.dir, "receipts-manual");
+    initWorkflow({ receipt_root: manualRoot, root_issue: "105" });
+    const manualPlan = dispatchTask({
+      receipt_root: manualRoot,
+      request_id: "mp-1",
+      stage: "stage_1_plan",
+      objective: "Plan 105",
+      workdir: manualRoot,
+    });
+    fs.writeFileSync(manualPlan.receipt_path, "# Plan\n");
+    completeDispatch({
+      receipt_root: manualRoot,
+      dispatch_id: manualPlan.dispatch_id,
+      report: {
+        execution_status: "succeeded",
+        result: { outcome: "direct" },
+        receipt_path: manualPlan.receipt_path,
+        summary: "Direct",
+      },
+      inline_resolve: {
+        decision: "continue",
+        reason: "Direct plan",
+        plan_dispatch_id: manualPlan.dispatch_id,
+        next_stage: "stage_2_work",
+      },
+    });
+    const manualWork = dispatchTask({
+      receipt_root: manualRoot,
+      request_id: "mw-1",
+      stage: "stage_2_work",
+      objective: "Manual work",
+      workdir: manualRoot,
+    });
+    fs.writeFileSync(manualWork.receipt_path, "# Interrupted manual work\n");
+    completeDispatch({
+      receipt_root: manualRoot,
+      dispatch_id: manualWork.dispatch_id,
+      report: {
+        execution_status: "blocked",
+        result: {},
+        receipt_path: manualWork.receipt_path,
+        summary: "Blocked",
+      },
+    });
+    expect(() =>
+      resolveDecision({
+        receipt_root: manualRoot,
+        decision: "continue",
+        reason: "No prepared workspace",
+        suspend_owned_paths: ["README.md"],
+      }),
+    ).toThrow(/Cannot suspend workspace changes: no interrupted feature workspace found for issue '105'/);
+
+    // Non-feature prepared workspace (e.g. primary_checkout) is rejected
+    const statePath = path.join(manualRoot, "state.json");
+    const manualState = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    manualState.prepared_workspaces = [
+      {
+        step_index: manualWork.step_index,
+        stage: "stage_2_work",
+        issue_id: "105",
+        kind: "primary_checkout",
+        worktree: repoDir,
+        branch: "main",
+        commit: doneSha,
+      },
+    ];
+    fs.writeFileSync(statePath, JSON.stringify(manualState, null, 2));
+    expect(() =>
+      resolveDecision({
+        receipt_root: manualRoot,
+        decision: "continue",
+        reason: "Non-feature workspace rejected",
+        suspend_owned_paths: ["README.md"],
+      }),
+    ).toThrow(/Cannot suspend workspace changes: no interrupted feature workspace found for issue '105'/);
   }, 30000);
 });

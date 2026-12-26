@@ -18,6 +18,12 @@ it('rejects incomplete backend bindings and reports missing configured Pixi with
     fs.writeFileSync(path.join(root, 'pixi.lock'), 'lock');
     expect(runRuntimeCli([...common, ...pixi, '--primary', root], true)).toBe(1);
     expect(JSON.parse(error.mock.lastCall![0])).toMatchObject({ code: 'PIXI_UNAVAILABLE' });
+
+    // run subcommand requires --task and reports PIXI_UNAVAILABLE when configured pixi is absent
+    expect(runRuntimeCli(['run', '--repo-dir', root, ...pixi, '--primary', root], true)).toBe(1);
+    expect(JSON.parse(error.mock.lastCall![0])).toMatchObject({ code: 'USAGE_ERROR' });
+    expect(runRuntimeCli(['run', '--repo-dir', root, ...pixi, '--primary', root, '--task', 'check'], true)).toBe(1);
+    expect(JSON.parse(error.mock.lastCall![0])).toMatchObject({ code: 'PIXI_UNAVAILABLE' });
   } finally {
     error.mockRestore();
     fs.rmSync(root, { recursive: true, force: true });

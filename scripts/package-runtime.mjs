@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
-const modules = ['config', 'compute-config', 'git', 'runtime', 'runtime-cli', 'types'];
+const modules = ['config', 'compute-config', 'env-policy', 'git', 'runtime', 'runtime-cli', 'types'];
 const files = new Map([
   ['package.json', '{"type":"module","private":true,"engines":{"node":">=22"}}\n'],
   ['cli.mjs', `import { runRuntimeCli, runtimeUsage } from './runtime-cli.js';

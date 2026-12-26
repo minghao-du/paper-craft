@@ -92,11 +92,28 @@ Keep the primary runtime state private to the operator account.
    pc_project_runtime end --repo-dir "$PRIMARY" --maintenance "$ID"
    ```
 
-Keep `/.pixi` ignored. Omit both `.pixi` and `.pixi/envs` from `shared_paths`.
+Keep `/.pixi` ignored. Omit both `.pixi` and `.pixi/envs` from `shared_paths` and `cleanable_ignored`.
 Pixi checks the installation prefix and can reject symlinked environments as relocated.
 Use the authorized manifest path from acquisition to select the original prefix.
 
 ## Use and release
+
+For **synchronous named tasks** on local or portable remote hosts, `runtime run` wraps `acquire` → `same_manifest` fail-closed check → `--as-is` primary-manifest execution → guaranteed `release` atomically (policy-agnostic, with zero dependency on `compute-config.ts` or `workspace-config.json`):
+
+```bash
+pc_project_runtime run --repo-dir "$CODE" --task <name> [--environment "$NAME"]
+```
+
+For workstation callers operating under `.paper-craft/workspace-config.json` compute boundaries, check authorization and execute via `packages/workspace/src/config-cli.ts`:
+
+```bash
+node --import "$PC_ROOT/node_modules/tsx/dist/loader.mjs" \
+  "$PC_ROOT/packages/workspace/src/config-cli.ts" compute local-check --runtime pixi --task <name> [--environment "$NAME"] --repo-dir "$CODE"
+node --import "$PC_ROOT/node_modules/tsx/dist/loader.mjs" \
+  "$PC_ROOT/packages/workspace/src/config-cli.ts" compute run-local --runtime pixi --task <name> [--environment "$NAME"] [--pixi <abs-path>] --repo-dir "$CODE"
+```
+
+For **queued or long-lived jobs**, manage acquisition and release explicitly:
 
 1. From the assigned code root, acquire each required environment before its first
    use or job submission. Keep the returned token in private, durable run controls
