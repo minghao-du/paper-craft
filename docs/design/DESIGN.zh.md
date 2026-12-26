@@ -97,6 +97,8 @@ Issue 发布负责原样提交草稿，并在创建成功后归档。规划和�
 
 工作环境核验将约定与实际检出目录进行比对。默认工作流从当前交付记录中提取有效审查证据，填入合并任务输入信封的 `inputs.parameters.review_evidence`。派发请求不能指定或覆盖这份证据。合并前，`land` 要求证据覆盖实际 PR HEAD。手动分支或既有证据不足、失效时，`pc-pr-land` 必须提供 `pc-pr-review` 的通过结论及对应的原始 PR 证据。仅捕获 PR 身份不足以授权合并。编排分支还须通过 `--enforce-hygiene` 检查。远端回读确认合并结果。
 
+工作空间提供变更路径、blob 大小和主检出目录中经过校验的本地配置。PR 证据模块在审查时（`hygiene --files-only --review`）和每次尝试合并前执行同一套文件检查，手动审查通过后也要复查。默认上限为 102400 字节。只有 `pr_hygiene.max_blob_bytes_by_path` 可按仓库相对路径精确提高上限。`--max-blob-bytes` 只能收紧限制。大小例外不能放行禁入文件。审查和合并结果在 `appliedBlobExceptions` 中记录实际使用例外的文件路径、大小和生效上限。配置无效、策略文件受 Git 跟踪或经由符号链接加载时，合并会被阻止，文件违规时要求返工。使用工作阶段的审查证据或指定 `--enforce-hygiene` 时，还会检查 PR 元数据。
+
 执行 `resolve --decision finish` 时，`run-operations` 以检查点机制运行 `closeTree` + `cleanup`，保留已完成进度并将 `blocked` 或 `incomplete` 结果升级至决策看板。
 
 新的 `dispatch` 推导 `EnvironmentIntent`、准备/核验目标环境，并将输入信封、尝试次数与 `handed_off` 状态一并提交，授予技能一次在平台上启动 agent 的权限。调用方须串行执行同一次运行内的操作。每个 JSON 请求的 `request_id` 在同一次运行内唯一。`init --force` 仅用于替换尚无派发产物的未使用运行目录（含初始化阶段损坏的状态）；一旦已经派发过任务，新的运行必须使用新的 receipt root。显式指定 receipt root 的 `init` 直接基于已保存的快照与 `workflow_locator` 恢复，不再重新读取外部工作流文件或当前项目配置。内核在准许新工作前检查请求历史。重放原始请求内容会返回已有派发或其完成记录（即使后续派发已处于活动状态），且不会再次授予启动权限。内核拒绝使用同一 ID 提交不同内容。暂停会阻止授予新的启动权限，已有授权与完成记录仍然有效。`inspect` 在业务路由上保持只读观察语义，同时完成未结束的存储 pending commit 恢复并暴露 `gate_dispositions`。

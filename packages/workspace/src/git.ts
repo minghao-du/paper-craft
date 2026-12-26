@@ -13,8 +13,7 @@ export interface WorktreeEntry {
 
 export interface DiffSummary {
   changedPaths: string[];
-  oversizedBlobs: Array<{ path: string; size: number }>;
-  forbiddenCruft: string[];
+  blobs: Array<{ path: string; size: number }>;
 }
 
 /**
@@ -349,29 +348,11 @@ export function removeBranchConfig(directory: string, branch: string): void {
   }
 }
 
-const DEFAULT_MAX_BLOB_BYTES = 102400;
-
-const FORBIDDEN_CRUFT_PATTERNS: RegExp[] = [
-  /(?:^|\/)__pycache__\//,
-  /(?:^|\/)node_modules\//,
-  /(?:^|\/)dist\//,
-  /^output\//,
-  /^results\//,
-  /\.(?:pkl|npy|joblib|pt|html|gz|zip|tar)$/i,
-];
-
-function isForbiddenCruftPath(filePath: string): boolean {
-  return FORBIDDEN_CRUFT_PATTERNS.some((pattern) => pattern.test(filePath));
-}
-
-/**
- * Collect changed paths between baseRef and headCommit, flagging oversized blobs and transient cruft present at headCommit.
- */
+/** Collect changed paths and the sizes of those that are blobs at headCommit. */
 export function collectDiffSummary(
   directory: string,
   baseRef: string,
   headCommit: string,
-  options?: { maxBlobBytes?: number },
 ): DiffSummary {
   if (!baseRef.trim() || !headCommit.trim()) {
     throw new WorkspaceError('COMMAND_FAILED', 'collectDiffSummary requires non-empty baseRef and headCommit.', {
@@ -407,10 +388,9 @@ export function collectDiffSummary(
 
   const changedPaths = diffResult.stdout.split('\0').filter(Boolean);
   if (changedPaths.length === 0) {
-    return { changedPaths: [], oversizedBlobs: [], forbiddenCruft: [] };
+    return { changedPaths, blobs: [] };
   }
 
-  const maxBlobBytes = options?.maxBlobBytes ?? DEFAULT_MAX_BLOB_BYTES;
   const batchInput = changedPaths.map((p) => `${headCommit}:${p}\n`).join('');
   const batchResult = spawnSync('git', ['cat-file', '--batch-check'], {
     cwd: directory,
@@ -439,25 +419,13 @@ export function collectDiffSummary(
     );
   }
 
-  const oversizedBlobs: Array<{ path: string; size: number }> = [];
-  const forbiddenCruft: string[] = [];
-
-  for (let i = 0; i < changedPaths.length; i += 1) {
-    const filePath = changedPaths[i];
-    const line = lines[i];
+  const blobs: DiffSummary['blobs'] = [];
+  for (const [i, line] of lines.entries()) {
     const blobMatch = /^[0-9a-fA-F]{40,64}\s+blob\s+(\d+)$/.exec(line);
-    if (!blobMatch) {
-      // Path was deleted or is a non-blob (tree/submodule) at headCommit; skip size/cruft checks.
-      continue;
-    }
-    const size = Number(blobMatch[1]);
-    if (size > maxBlobBytes) {
-      oversizedBlobs.push({ path: filePath, size });
-    }
-    if (isForbiddenCruftPath(filePath)) {
-      forbiddenCruft.push(filePath);
+    if (blobMatch) {
+      blobs.push({ path: changedPaths[i], size: Number(blobMatch[1]) });
     }
   }
 
-  return { changedPaths, oversizedBlobs, forbiddenCruft };
+  return { changedPaths, blobs };
 }

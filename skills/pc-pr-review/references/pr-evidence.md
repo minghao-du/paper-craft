@@ -26,18 +26,17 @@ the fork. GitHub.com accepts the short `OWNER/REPO` form. Pass an explicit host 
   its current merge state. When reconciling an already-merged PR without a capture file, supply
   all of `--base`, `--branch`, `--head-repository` and `--commit`. Only `merged: true` with a
   verified `mergedCommit` establishes the remote merge result.
-- **`hygiene [--review "<absolute capture JSON path>"]`** runs deterministic pre-merge PR hygiene
+- **`hygiene --files-only --review "<absolute capture JSON path>"`** checks changed blobs at the captured head against the captured base. Only `--worktree` and the capture are needed. The primary checkout’s local, Git-ignored `.paper-craft/workspace-config.json` can set a positive integer byte limit per exact repository-relative path in `pr_hygiene.max_blob_bytes_by_path`. Other paths retain the 102400-byte limit. `--max-blob-bytes` can only tighten these limits. Size exceptions never waive forbidden paths or extensions. Review and landing report each allowed blob above 102400 bytes in `appliedBlobExceptions` with `path`, `size` and effective `maxBytes`. A file defect yields `ok: false` and `defects`. Invalid configuration, a policy loaded from a Git-tracked file or through a symlink or unavailable Git evidence blocks verification.
+- **`hygiene`** with repository and PR runs deterministic pre-merge PR hygiene
   checks against the clean checkout and PR metadata: descriptive non-WIP title (`<= 72` chars),
   squashed PR body (`## Summary`, `## Test plan`, no unsquashed commit-log/review-round noise),
-  and absence of forbidden transient cruft or oversized blobs (`> 102400` bytes) in the PR diff.
+  and the same file checks.
 - **`land --review "<absolute capture JSON path>" --review-evidence "<absolute evidence JSON path>" [--issue <number>] [--enforce-hygiene] [--layout-report <absolute path>]`** is the
   writing operation for the landing skill. A capture alone cannot authorize a merge. Supply one of:
   - The assigned envelope’s `inputs.parameters.review_evidence` object (`commit` and structured `self_review`) saved verbatim. This path always enforces hygiene.
   - A passing PR review saved as `{"verdict":"pass","prEvidence":<original capture object>}` matching the repository, PR number, head and base identities. Use the original capture as `--review`.
 
-  If the base moves after capture, reassess the comparison and refresh evidence before retrying. Supply the [integration layout report](../../lib/project-quality.md#snakemake-source-layout) for applicable changes. It verifies the reviewed/captured version and live checks
-  (plus deterministic `hygiene` checks when `--enforce-hygiene` is passed, as used on orchestrated
-  `pc-issue-work` / `pc-pipeline-refactor` branches) before attempting a guarded squash merge.
+  If the base moves after capture, reassess the comparison and refresh evidence before retrying. Supply the [integration layout report](../../lib/project-quality.md#snakemake-source-layout) for applicable changes. Every merge attempt verifies the reviewed revision, live checks and current file policy. Work evidence or `--enforce-hygiene` also triggers PR metadata checks.
   Readback resolves the outcome, including an already merged PR or an interrupted merge command.
   The JSON outcome is `landed`, `rework_needed`, or `blocked`. Only a confirmed merge exits zero.
   If remote readback fails after an attempt, the result carries `mergeState: "unknown"` and the diagnostic.

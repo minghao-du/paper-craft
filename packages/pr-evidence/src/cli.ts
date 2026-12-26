@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { landReviewed } from './landing.js';
 import { capture, readback, verify, reviewedIdentity } from './evidence.js';
+import { verifyDiffHygiene } from './diff-hygiene.js';
 import { verifyPreMergeHygiene } from './hygiene.js';
 
 const usage = [
@@ -14,6 +15,7 @@ const usage = [
   '  [--review <absolute path to capture JSON>]',
   'verify and land require --review. land requires --review-evidence <absolute JSON path> and accepts --issue <number>, --enforce-hygiene, --layout-report <absolute path>, --max-blob-bytes <n>.',
   'hygiene accepts --repository/--pr or --base-commit <ref> --commit <sha> [--title <text>] [--body <text>] [--issue <number>].',
+  'hygiene --files-only --review <capture path> checks the captured diff. --max-blob-bytes <n> can only tighten limits.',
   'readback requires --review or all four identity flags: --base, --branch, --head-repository and --commit.',
 ].join('\n');
 
@@ -44,6 +46,7 @@ function executeCommand(argv: string[]): number {
       'review-evidence': { type: 'string' },
       issue: { type: 'string' },
       'layout-report': { type: 'string' },
+      'files-only': { type: 'boolean' },
       'enforce-hygiene': { type: 'boolean' },
       'max-blob-bytes': { type: 'string' },
       title: { type: 'string' },
@@ -86,6 +89,15 @@ function executeCommand(argv: string[]): number {
   }
   const maxBlobBytes = parseMaxBlobBytes(values['max-blob-bytes']);
 
+  if (values['files-only']) {
+    if (mode !== 'hygiene' || !reviewed) throw new Error('--files-only requires hygiene and --review');
+    const result = verifyDiffHygiene({
+      workingDirectory: values.worktree, baseCommit: reviewed.baseCommit, headCommit: reviewed.commit, maxBlobBytes,
+    });
+    console.log(JSON.stringify(result));
+    return result.ok ? 0 : 1;
+  }
+
   if (mode === 'hygiene') {
     let baseCommit = values['base-commit'] ?? reviewed?.baseCommit ?? values.base;
     let headCommit = values.commit ?? reviewed?.commit;
@@ -111,13 +123,7 @@ function executeCommand(argv: string[]): number {
       throw new Error('hygiene requires --repository and --pr, or --base-commit and --commit');
     }
     const result = verifyPreMergeHygiene({
-      workingDirectory: values.worktree,
-      baseCommit,
-      headCommit,
-      title,
-      body,
-      issue: values.issue,
-      maxBlobBytes,
+      workingDirectory: values.worktree, baseCommit, headCommit, maxBlobBytes, title, body, issue: values.issue,
     });
     console.log(JSON.stringify(result));
     return result.ok ? 0 : 1;

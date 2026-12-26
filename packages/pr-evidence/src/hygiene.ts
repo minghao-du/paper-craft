@@ -1,23 +1,12 @@
-import { collectDiffSummary } from '../../workspace/src/index.js';
+import { verifyDiffHygiene, type DiffHygieneOptions, type HygieneResult } from './diff-hygiene.js';
 
-export interface HygieneResult {
-  ok: boolean;
-  defects: string[];
-  changedPaths: string[];
-}
-
-export interface PreMergeHygieneOptions {
-  workingDirectory: string;
-  baseCommit: string;
-  headCommit: string;
+export interface PreMergeHygieneOptions extends DiffHygieneOptions {
   title?: string;
   body?: string;
   issue?: string | number;
-  maxBlobBytes?: number;
 }
 
 const MAX_TITLE_LENGTH = 72;
-const DEFAULT_MAX_BLOB_BYTES = 102400;
 const AUTO_CLOSE_PATTERN = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#\d+/i;
 const SUMMARY_HEADING_PATTERN = /^##\s+summary\b/im;
 const TEST_PLAN_HEADING_PATTERN = /^##\s+test\s+plan\b/im;
@@ -31,19 +20,8 @@ function escapeRegExp(value: string): string {
  * Verify deterministic pre-merge diff and PR metadata hygiene.
  */
 export function verifyPreMergeHygiene(options: PreMergeHygieneOptions): HygieneResult {
-  const diff = collectDiffSummary(options.workingDirectory, options.baseCommit, options.headCommit, {
-    maxBlobBytes: options.maxBlobBytes,
-  });
-
-  const defects: string[] = [];
-  const maxBytes = options.maxBlobBytes ?? DEFAULT_MAX_BLOB_BYTES;
-
-  for (const blob of diff.oversizedBlobs) {
-    defects.push(`Oversized blob exceeds ${maxBytes} bytes: ${blob.path} (${blob.size} bytes).`);
-  }
-  for (const cruftPath of diff.forbiddenCruft) {
-    defects.push(`Forbidden transient or binary cruft in diff: ${cruftPath}.`);
-  }
+  const diff = verifyDiffHygiene(options);
+  const { defects } = diff;
 
   const trimmedTitle = typeof options.title === 'string' ? options.title.trim() : '';
   if (!trimmedTitle) {
@@ -81,9 +59,5 @@ export function verifyPreMergeHygiene(options: PreMergeHygieneOptions): HygieneR
     }
   }
 
-  return {
-    ok: defects.length === 0,
-    defects,
-    changedPaths: diff.changedPaths,
-  };
+  return { ...diff, ok: defects.length === 0 };
 }

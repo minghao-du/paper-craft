@@ -3,6 +3,7 @@ import { evaluateReview } from './review-policy.js';
 import { verifyLayoutGate, WorkspaceError } from '../../workspace/src/index.js';
 import { readback, RevisionMismatch, verify, type CaptureOptions, reviewedIdentity } from './evidence.js';
 import { runGitHub } from './github-command.js';
+import { verifyDiffHygiene, type HygieneResult } from './diff-hygiene.js';
 import { verifyPreMergeHygiene } from './hygiene.js';
 
 export interface LandOptions {
@@ -48,7 +49,10 @@ export function landReviewed(
 ) {
   if (issue !== undefined && !/^[1-9][0-9]*$/.test(issue)) throw new Error('Expected a positive issue number');
 
-  const identity = { repository: review.repository, prNumber: review.prNumber, evaluatedCommit: review.commit };
+  const identity = {
+    repository: review.repository, prNumber: review.prNumber, evaluatedCommit: review.commit,
+    appliedBlobExceptions: [] as HygieneResult['appliedBlobExceptions'],
+  };
   let attempted = false;
   let failure: unknown;
   try {
@@ -57,25 +61,24 @@ export function landReviewed(
     if (verified.baseCommit !== review.baseCommit) {
       throw new Error('PR base moved since capture. Refresh the comparison and reassess review coverage.');
     }
-    if (source === 'work' || landOptions?.enforceHygiene) {
-      const hygiene = verifyPreMergeHygiene({
-        workingDirectory: options.workingDirectory,
-        baseCommit: verified.baseCommit,
-        headCommit: verified.commit,
-        title: verified.title,
-        body: verified.body,
-        issue,
-        maxBlobBytes: landOptions?.maxBlobBytes,
-      });
-      if (!hygiene.ok) {
-        return {
-          ...identity,
-          outcome: 'rework_needed' as const,
-          merged: false,
-          hygieneDefects: hygiene.defects,
-          reason: hygiene.defects.join('; '),
-        };
-      }
+    const diff = {
+      workingDirectory: options.workingDirectory,
+      baseCommit: verified.baseCommit,
+      headCommit: verified.commit,
+      maxBlobBytes: landOptions?.maxBlobBytes,
+    };
+    const hygiene = source === 'work' || landOptions?.enforceHygiene
+      ? verifyPreMergeHygiene({ ...diff, title: verified.title, body: verified.body, issue })
+      : verifyDiffHygiene(diff);
+    identity.appliedBlobExceptions = hygiene.appliedBlobExceptions;
+    if (!hygiene.ok) {
+      return {
+        ...identity,
+        outcome: 'rework_needed' as const,
+        merged: false,
+        hygieneDefects: hygiene.defects,
+        reason: hygiene.defects.join('; '),
+      };
     }
     const layout = verifyLayoutGate({
       workingDirectory: options.workingDirectory,

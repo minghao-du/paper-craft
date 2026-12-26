@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { collectDiffSummary } from '../../workspace/src/index.js';
+import { collectDiffSummary, CONFIG_REL_PATH } from '../../workspace/src/index.js';
 import { runCli } from '../src/cli.js';
 import { landReviewed } from '../src/landing.js';
 import { capture, readback, verify } from '../src/evidence.js';
@@ -24,7 +24,7 @@ describe('GitHub pull request evidence', () => {
   let directory: string;
   let options: Parameters<typeof capture>[0];
 
-  function mockGitHub({ headRepo = 'contributor/project', base = 'main', baseCommit = baseSha,
+  function mockGitHub({ headRepo = 'contributor/project', base = 'main', baseCommit = options.commit,
     merged = false, required = false, allReported = false, inaccessible = false, loseReadback = false,
     title, body }: {
     headRepo?: string; base?: string; baseCommit?: string; merged?: boolean;
@@ -213,6 +213,8 @@ console.log(JSON.stringify(response));
     writeRepoFile('src/__pycache__/mod.cpython-312.pyc', 'pyc');
     writeRepoFile('results/metrics.csv', 'a,b\n');
     writeRepoFile('big.bin', Buffer.alloc(102401, 'x'));
+    writeRepoFile('constructor', Buffer.alloc(102401));
+    writeRepoFile('small.bin', Buffer.alloc(102400));
     writeRepoFile('tests/data/smoke/contracts/s1/sample.parquet', 'PAR1-smoke');
     writeRepoFile('tests/data/smoke/raw/s1/bad.pkl', 'smoke-pickle');
     git('add', '-A');
@@ -221,16 +223,8 @@ console.log(JSON.stringify(response));
     const headCommit = git('rev-parse', 'HEAD');
 
     const diff = collectDiffSummary(options.workingDirectory, baseCommit, headCommit);
-    expect(diff.oversizedBlobs).toEqual([{ path: 'big.bin', size: 102401 }]);
-    expect(diff.forbiddenCruft).toEqual(
-      expect.arrayContaining([
-        'src/model.pkl',
-        'src/__pycache__/mod.cpython-312.pyc',
-        'results/metrics.csv',
-        'tests/data/smoke/raw/s1/bad.pkl',
-      ]),
-    );
-    expect(diff.forbiddenCruft).not.toContain('tests/data/smoke/contracts/s1/sample.parquet');
+    expect(diff.blobs).toContainEqual({ path: 'small.bin', size: 102400 });
+    expect(diff.blobs).toContainEqual({ path: 'big.bin', size: 102401 });
 
     const badHygiene = verifyPreMergeHygiene({
       workingDirectory: options.workingDirectory,
@@ -241,13 +235,74 @@ console.log(JSON.stringify(response));
       issue: 42,
     });
     expect(badHygiene.ok).toBe(false);
-    expect(badHygiene.defects.join('\n')).toMatch(/102400/);
-    expect(badHygiene.defects.join('\n')).toMatch(/src\/model\.pkl/);
+    expect(badHygiene.defects.filter((defect) => defect.startsWith('Oversized'))).toEqual([
+      'Oversized blob exceeds 102400 bytes: big.bin (102401 bytes).',
+      'Oversized blob exceeds 102400 bytes: constructor (102401 bytes).',
+    ]);
+    expect(badHygiene.defects.filter((defect) => defect.startsWith('Forbidden'))).toEqual([
+      'results/metrics.csv', 'src/__pycache__/mod.cpython-312.pyc', 'src/model.pkl',
+      'tests/data/smoke/raw/s1/bad.pkl',
+    ].map((file) => `Forbidden transient or binary cruft in diff: ${file}.`));
     expect(badHygiene.defects.join('\n')).toMatch(/72/);
     expect(badHygiene.defects.join('\n')).toMatch(/WIP/);
     expect(badHygiene.defects.join('\n')).toMatch(/## Summary/);
     expect(badHygiene.defects.join('\n')).toMatch(/## Test plan/);
     expect(badHygiene.defects.join('\n')).toMatch(/auto-closing/);
+  });
+
+  it('rechecks the primary checkout’s exact file limits after manual review, before merge', () => {
+    const primary = options.workingDirectory;
+    const cwd = path.join(directory, 'linked');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: primary, encoding: 'utf8' }).trim();
+    const baseCommit = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'main');
+    git('worktree', 'add', '-q', cwd, 'feature');
+    const file = 'fixtures/report.pdf';
+    mkdirSync(path.join(cwd, 'fixtures'));
+    writeFileSync(path.join(cwd, file), Buffer.alloc(102402));
+    git('-C', cwd, 'add', file);
+    git('-C', cwd, '-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+      'commit', '-m', 'Add report');
+    options = { ...options, workingDirectory: cwd, commit: git('-C', cwd, 'rev-parse', 'HEAD') };
+    mockGitHub({ baseCommit });
+    const review = capture(options);
+    const reviewPath = path.join(directory, 'capture.json');
+    writeFileSync(reviewPath, JSON.stringify(review));
+    const config = path.join(primary, CONFIG_REL_PATH);
+    mkdirSync(path.dirname(config));
+    const setLimits = (limits: Record<string, number>) =>
+      writeFileSync(config, JSON.stringify({ pr_hygiene: { max_blob_bytes_by_path: limits } }));
+    const args = ['hygiene', '--worktree', cwd, '--files-only', '--review', reviewPath];
+    const appliedBlobExceptions = [{ path: file, size: 102402, maxBytes: 102402 }];
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      setLimits({ 'report.pdf': 102402 });
+      expect(runCli([...args, '--base-commit', review.commit, '--max-blob-bytes', '999999'])).toBe(1);
+      expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({
+        defects: [expect.stringContaining('102400 bytes')], appliedBlobExceptions: [],
+      });
+      setLimits({ [file]: 102402 });
+      expect(runCli([...args, '--max-blob-bytes', '102401'])).toBe(1);
+      expect(JSON.parse(log.mock.calls.at(-1)![0]).defects).toEqual([expect.stringContaining('102401 bytes')]);
+      expect(runCli(args)).toBe(0);
+      expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({ ok: true, appliedBlobExceptions });
+    } finally {
+      log.mockRestore();
+    }
+    const land = (maxBlobBytes?: number) =>
+      landReviewed(options, review, '42', { reviewEvidence: prPass(review), maxBlobBytes });
+    setLimits({ [file]: 102401 });
+    expect(land(999999)).toMatchObject({
+      outcome: 'rework_needed', hygieneDefects: [expect.stringContaining('102401 bytes')],
+    });
+    setLimits({ [file]: 0 });
+    expect(land()).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('max_blob_bytes_by_path') });
+    setLimits({ [file]: 102402 });
+    expect(land(NaN)).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('--max-blob-bytes') });
+    expect(land(-1)).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('--max-blob-bytes') });
+    expect(existsSync(path.join(directory, 'merges'))).toBe(false);
+    expect(land()).toMatchObject({ outcome: 'landed', mergedCommit: mergedSha, appliedBlobExceptions });
+    expect(readFileSync(path.join(directory, 'merges'), 'utf8')).toBe('attempt\n');
   });
 
   it('requires a layout report for workflow changes and refuses to merge a verified defect', () => {
@@ -306,7 +361,9 @@ console.log(JSON.stringify(response));
       writeFileSync(full, content);
     };
 
-    writeRepoFile('artifact.pkl', 'bad-pkl');
+    writeRepoFile('artifact.pkl', Buffer.alloc(102401));
+    writeRepoFile('.git/info/exclude', `/${CONFIG_REL_PATH}\n`);
+    writeRepoFile(CONFIG_REL_PATH, JSON.stringify({ pr_hygiene: { max_blob_bytes_by_path: { 'artifact.pkl': 200000 } } }));
     writeRepoFile('payload.dat', Buffer.alloc(102401, 'y'));
     git('add', '-A');
     git('-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
@@ -326,7 +383,8 @@ console.log(JSON.stringify(response));
       merged: false,
     });
     const defectsText = 'hygieneDefects' in blocked ? (blocked.hygieneDefects ?? []).join('\n') : '';
-    expect(defectsText).toMatch(/artifact\.pkl/);
+    expect(defectsText).toMatch(/Forbidden.*artifact\.pkl/);
+    expect(blocked).toMatchObject({ appliedBlobExceptions: [] });
     expect(defectsText).toMatch(/payload\.dat/);
     expect(defectsText).toMatch(/auto-closing/);
     expect(existsSync(path.join(directory, 'merges'))).toBe(false);
@@ -345,6 +403,9 @@ console.log(JSON.stringify(response));
       body: '## Summary\nAdds feature.\n\n## Test plan\n- vitest\n\nRefs #42',
     });
     const cleanReview = capture(options);
+    const cleanup = collectDiffSummary(options.workingDirectory, reviewed.commit, cleanReview.commit);
+    expect(cleanup.changedPaths).toContain('artifact.pkl');
+    expect(cleanup.blobs.map(({ path }) => path)).toEqual(['tests/data/smoke/contracts/s1/ok.parquet']);
     const landed = landReviewed(options, cleanReview, '42', { reviewEvidence: workPass(cleanReview.commit) });
     expect(landed).toMatchObject({ outcome: 'landed', mergedCommit: mergedSha });
     expect(readFileSync(path.join(directory, 'merges'), 'utf8')).toBe('attempt\n');

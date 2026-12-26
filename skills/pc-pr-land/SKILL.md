@@ -85,7 +85,7 @@ Check the [applicability of prior evidence](../lib/project-quality.md#reuse-evid
   - A missing envelope projection (including legacy runs), conflicting evidence or changed claims require this path. If the landing helper rejects review evidence, obtain the missing independent review before another merge attempt. Never synthesize a passing verdict from a capture.
 
 #### Handling review or hygiene findings
-- If `pc-pr-review` verdict is **`rework`** or `land --enforce-hygiene` returns **`rework_needed`**:
+- If `pc-pr-review` verdict is **`rework`** or `land` returns **`rework_needed`**:
   - **Do NOT attempt to implement code fixes.**
   - Extract the review/hygiene findings, defect list, and evaluated commit SHA.
   - Return outcome `rework_needed` with:
@@ -102,8 +102,8 @@ On both paths, verify the [integration layout decision](../lib/project-quality.m
 
 Run the [landing command](../pc-pr-review/references/pr-evidence.md) in the assigned checkout with
 `--review <capture path>`, `--review-evidence <review evidence path>`, destination repository, numbered PR, assigned identity flags, `--issue <number>`
-for an assigned issue, and `--enforce-hygiene` (for orchestrated branches, enforcing PR title,
-squashed body, clean worktree, and absence of transient cruft/oversized blobs at merge time). Use its
+for an assigned issue, and `--enforce-hygiene` for orchestrated branches to enforce PR title and squashed body checks.
+Every merge attempt verifies a clean worktree and rechecks file sizes and forbidden cruft against current project policy, including after a manual `pass`. Preserve `appliedBlobExceptions` from the helper in the landing report. Invalid policy blocks the attempt. Use the helper’s
 JSON result even on a nonzero exit. Report `landed` only with the observed merge commit, return
 `rework_needed` on hygiene/check defects, and report the reason on `blocked`. An open or queued PR
 remains pending. If readback is unavailable after a merge attempt, resume with read-only `readback` first.
@@ -112,7 +112,7 @@ Each subsequent authorized landing attempt revalidates the required checks and h
 ## Quality Requirements & Completion Criteria
 
 1. **When landed:**
-   - Pre-merge gate passed (`land --enforce-hygiene` on orchestrated branches, or `pc-pr-review` `pass` on manual/unreviewed branches).
+   - File checks and review gate passed (`land --enforce-hygiene` on orchestrated branches, or `pc-pr-review` `pass` on manual/unreviewed branches).
    - Real-time PR HEAD matched evaluated commit SHA.
    - Guarded squash merge succeeded on GitHub with verified `mergedCommit` SHA.
    - `merged` is `true`.

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isManagedPixiPath } from './env-policy.js';
-import { isParentDir, listRemotes, resolvePath, runGit as gitRunGit } from './git.js';
+import { git, isParentDir, listRemotes, resolvePath, runGit as gitRunGit } from './git.js';
 import { validateCompute, type ComputeConfig } from './compute-config.js';
 
 export const SCHEMA_VERSION = '1.0';
@@ -25,6 +25,7 @@ export const ALLOWED_WORKSPACE_CONFIG_KEYS = [
   'shared_paths',
   'output_paths',
   'cleanable_ignored',
+  'pr_hygiene',
   'compute',
 ] as const;
 const ALLOWED_KEY_SET = new Set<string>(ALLOWED_WORKSPACE_CONFIG_KEYS);
@@ -88,6 +89,10 @@ export type SharedPathHygieneResult =
       message: string;
     };
 
+export interface PrHygieneConfig {
+  max_blob_bytes_by_path: Record<string, number>;
+}
+
 export interface ResolvedWorkspaceConfig {
   schema_version: string;
   delivery_target: string;
@@ -103,6 +108,7 @@ export interface ResolvedWorkspaceConfig {
   shared_paths: string[];
   output_paths: string[];
   cleanable_ignored: string[];
+  pr_hygiene?: PrHygieneConfig;
   compute?: ComputeConfig;
 }
 
@@ -613,7 +619,7 @@ function loadWorkspaceConfigHelper(
     }
   } else {
     resolvedConfigPath = getConfigFilePath(primaryCheckout);
-    if (!fs.existsSync(resolvedConfigPath)) {
+    if (!fs.lstatSync(resolvedConfigPath, { throwIfNoEntry: false })) {
       return {
         primaryCheckout,
         configPath: resolvedConfigPath,
@@ -667,6 +673,42 @@ export function loadWorkspaceConfig(
     configPath: result.configPath,
     data: result.data,
   };
+}
+
+function validatePrHygiene(value: unknown): string[] {
+  if (value === undefined) return [];
+  const field = 'pr_hygiene.max_blob_bytes_by_path';
+  if (!isRecord(value) || !isRecord(value.max_blob_bytes_by_path) || Object.keys(value).length !== 1) {
+    return [`Expected '${field}' to be an object and the only field in 'pr_hygiene'`];
+  }
+
+  const errors: string[] = [];
+  for (const [file, bytes] of Object.entries(value.max_blob_bytes_by_path)) {
+    const { items } = normalizeRelativePathList([file], field);
+    if (items[0] !== file || /[\0\r\n]/.test(file)) {
+      errors.push(`Field '${field}' requires an exact repository-relative path, received ${JSON.stringify(file)}`);
+    }
+    if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes <= 0) {
+      errors.push(`Field '${field}' requires a positive safe integer byte limit for ${JSON.stringify(file)}`);
+    }
+  }
+  return errors;
+}
+
+/** Read the primary checkout's optional PR settings independently of compute and delivery setup. */
+export function loadPrHygieneConfig(repoDir: string): PrHygieneConfig | undefined {
+  const saved = loadWorkspaceConfig({ repoDir });
+  if (saved?.data.pr_hygiene === undefined) return undefined;
+  // A PR checked out in the primary worktree must not grant itself a higher limit.
+  if (fs.realpathSync(saved.configPath) !== saved.configPath ||
+      git(saved.primaryCheckout, 'ls-files', '--', `:(literal,icase)${CONFIG_REL_PATH}`)) {
+    throw new Error(`PR hygiene requires an untracked, non-symlinked configuration at ${saved.configPath}`);
+  }
+  const errors = validatePrHygiene(saved.data.pr_hygiene);
+  if (errors.length) {
+    throw new Error(`Invalid PR hygiene configuration at ${saved.configPath}: ${errors.join('; ')}`);
+  }
+  return saved.data.pr_hygiene as PrHygieneConfig;
 }
 
 function pathsOverlapOrNest(a: string, b: string): boolean {
@@ -742,6 +784,7 @@ export function validateWorkspaceConfig(data: unknown, repoRoot?: string): strin
     }
   }
 
+  errors.push(...validatePrHygiene(data.pr_hygiene));
   if ('compute' in data && data.compute !== undefined) {
     errors.push(...validateCompute(data.compute));
   }
@@ -878,6 +921,7 @@ export function resolveWorkspaceConfig(options: ResolveWorkspaceConfigOptions): 
     shared_paths: resolvePathList('shared_paths', false),
     output_paths: resolvePathList('output_paths', false),
     cleanable_ignored: resolvePathList('cleanable_ignored', true),
+    ...(configData.pr_hygiene !== undefined ? { pr_hygiene: configData.pr_hygiene as PrHygieneConfig } : {}),
     ...(configData.compute !== undefined ? { compute: configData.compute as ComputeConfig } : {}),
   };
 

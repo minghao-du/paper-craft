@@ -18,6 +18,7 @@ import {
   auditWorkspaceProject,
   findPrimaryCheckout,
   findUnknownWorkspaceConfigKeys,
+  loadPrHygieneConfig,
   loadWorkspaceConfig,
   parseRepoFromUrl,
   prepareSnakemakeCleanup,
@@ -171,9 +172,13 @@ describe('workspace-config unit and CLI tests', () => {
       expect(primaryFromLinked).toBe(repoDir);
 
       const configPath = getConfigFilePath(repoDir);
+      const hygiene = { max_blob_bytes_by_path: { 'vendor/lib/pixi.lock': 1048576 } };
+      atomicWriteJson(getConfigFilePath(linkedDir), { pr_hygiene: null });
+      expect(loadPrHygieneConfig(linkedDir)).toBeUndefined();
       atomicWriteJson(configPath, {
         schema_version: SCHEMA_VERSION,
         delivery_target: 'acme/primary-anchor',
+        pr_hygiene: hygiene,
         base_remote: 'origin',
         push_remote: 'origin',
         base_branch: 'main',
@@ -194,6 +199,20 @@ describe('workspace-config unit and CLI tests', () => {
         path.resolve(repoDir, '../project-worktrees'),
       );
       expect(resolvedFromLinked.delivery_target).toBe('acme/primary-anchor');
+      expect(resolvedFromLinked.pr_hygiene).toEqual(hygiene);
+      expect(loadPrHygieneConfig(linkedDir)).toEqual(hygiene);
+      expect(loadPrHygieneConfig(repoDir)).toEqual(hygiene);
+      atomicWriteJson(configPath, { pr_hygiene: hygiene, compute: null });
+      expect(loadPrHygieneConfig(linkedDir)).toEqual(hygiene);
+      git(repoDir, 'add', '-f', configPath);
+      expect(() => loadPrHygieneConfig(linkedDir)).toThrow(/untracked/);
+      atomicWriteJson(configPath, { compute: null });
+      expect(loadPrHygieneConfig(repoDir)).toBeUndefined();
+      git(repoDir, 'reset', '--', configPath);
+      fs.unlinkSync(configPath);
+      atomicWriteJson(path.join(repoDir, 'policy.json'), { pr_hygiene: hygiene });
+      fs.symlinkSync('../policy.json', configPath);
+      expect(() => loadPrHygieneConfig(repoDir)).toThrow(/non-symlinked/);
     });
 
     it('fails clearly when directory is not a git repository', () => {
@@ -349,6 +368,29 @@ describe('workspace-config unit and CLI tests', () => {
   });
 
   describe('Invalid Configuration Handling', () => {
+    it('rejects ambiguous PR paths, invalid limits and malformed settings before applying them', () => {
+      const { repoDir } = setupStandardRepo();
+      const draft = prepareWorkspaceConfigInitialization(repoDir).draft;
+      const field = 'pr_hygiene.max_blob_bytes_by_path';
+      const invalidPaths = ['', '/abs', 'C:/abs', '.git/config', '../file', './file', 'a//b',
+        'a\\b', 'dir/', 'a/*', 'a?b', '[abc]', 'file ', 'a\0b', 'a\nb'];
+      const invalidLimits = ['1', null, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1];
+      for (const pr_hygiene of [
+        null, {}, { max_blob_bytes_by_path: [] }, { max_blob_bytes_by_path: {}, extra: true },
+        ...invalidPaths.map((file) => ({ max_blob_bytes_by_path: { [file]: 1 } })),
+        ...invalidLimits.map((bytes) => ({ max_blob_bytes_by_path: { file: bytes } })),
+      ]) {
+        expect(validateWorkspaceConfig({ ...draft, pr_hygiene })).toEqual([expect.stringContaining(field)]);
+      }
+
+      const configPath = getConfigFilePath(repoDir);
+      atomicWriteJson(configPath, { ...draft, pr_hygiene: { max_blob_bytes_by_path: { 'file': 0 } } });
+      expect(() => loadPrHygieneConfig(repoDir)).toThrow(field);
+      fs.unlinkSync(configPath);
+      fs.symlinkSync('missing.json', configPath);
+      expect(() => loadPrHygieneConfig(repoDir)).toThrow(/Cannot read workspace configuration/);
+    });
+
     it('throws on corrupted JSON in configuration file', () => {
       const { repoDir } = setupStandardRepo('corrupted-json-repo');
       const configPath = getConfigFilePath(repoDir);
@@ -916,6 +958,7 @@ describe('workspace-config unit and CLI tests', () => {
 
       const payload = {
         ...prep.draft,
+        pr_hygiene: { max_blob_bytes_by_path: { 'pixi.lock': 1048576 } },
         default_workflow: 'legacy-flow',
         extra_note: 'should-be-pruned',
       };
@@ -933,6 +976,7 @@ describe('workspace-config unit and CLI tests', () => {
       expect(saved).toBeDefined();
       expect(saved).not.toHaveProperty('default_workflow');
       expect(saved).not.toHaveProperty('extra_note');
+      expect(saved?.pr_hygiene).toEqual(payload.pr_hygiene);
       for (const key of Object.keys(saved!)) {
         expect((ALLOWED_WORKSPACE_CONFIG_KEYS as readonly string[]).includes(key)).toBe(true);
       }

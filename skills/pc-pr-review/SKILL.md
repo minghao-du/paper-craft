@@ -79,11 +79,8 @@ Resolve the [project quality policy](../lib/project-quality.md#resolve-the-polic
 
 ### Step 4: Check for large files and transient cruft in diff
 
-Scan changed files for artifacts that should never be committed:
-- **Forbidden cruft:** HTML renders from notebooks (`.html`), binary archives (`.zip`, `.tar`, `.gz`, `.pkl`, `.npy`), cache artifacts (`__pycache__/`, `dist/`, `node_modules/`), large datasets (>100KB).
-- **Check file sizes:** For each changed blob present at the reviewed commit, pass
-  `<commit>:<path>` as a single argument to `git cat-file -s` and flag sizes above 102400 bytes.
-  Flag any detected cruft or oversized files as blocking issues.
+Save the original capture JSON outside the checkout. Run [`hygiene --files-only --review "<absolute capture JSON path>"`](references/pr-evidence.md) against those exact revisions. The helper reads the current project limits from the primary checkout. A size exception cannot authorize forbidden cruft.
+Return `rework` for file defects and `blocked` if the configuration or comparison cannot be verified. Include `defects` and `appliedBlobExceptions` in the review report, including exceptions on a passing review.
 
 ### Step 5: Quality checks and independent review
 
@@ -115,7 +112,7 @@ Mark only verified items complete. Include scope, purpose and evidence with the 
 - [ ] Worktree clean (git status --short -uall emits zero uncommitted changes/cruft)
 - [ ] PR Title: descriptive and under 70 characters
 - [ ] PR Body: squashed summary (no commit logs or chronological round noise)
-- [ ] No transient cruft or oversized binaries
+- [ ] File checks passed and any applied size exceptions recorded
 - [ ] Source layout decision and report path or inapplicability reason
 - [ ] Quality checks and applicable code audits: `<results>`
 - [ ] Domain-specific audits: `<result or skipped>`
