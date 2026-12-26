@@ -68,3 +68,19 @@ Treat a confirmed blocking defect or `[SUSPECT]` claim as requiring correction. 
 For each requirement, reuse a passing result only if it covers the current scope and purpose and its relevant inputs, configuration, command and required environment still match. Include uncommitted content, data provenance and the exact claim where relevant. After repairs, repeat affected checks and obtain fresh independent review of changed logic, contracts or conclusions. Document why any mechanical edit leaves prior review valid.
 
 Record scope, purpose, checked revision, commands, environments, outcomes, review findings and reuse or skip reasons in the existing report or receipt. Distinguish confirmed defects requiring repair from missing evidence or unavailable execution requiring recovery. A required check with no applicable files or tests needs explicit scope justification. Tool availability, missing results and partial review cannot certify a pass. Report which requirements remain unmet and the next action for each.
+
+## Delivery review evidence
+
+For successful issue work (including zero-diff delivery) and refactor execution, report both dimensions in compact `result.self_review`. Bind them to the full verified `result.commit` after reconciling the frozen review scope with the delivered tree, claims and inputs. Use the same contract for direct invocation.
+
+```json
+{
+  "engineering": { "mode": "independent", "reviewer_id": "<session-qualified worker ID>", "verdict": "pass" },
+  "scientific": { "mode": "independent", "reviewer_id": "<different session-qualified worker ID>", "verdict": "pass" }
+}
+```
+
+- Use actual native reviewer IDs, qualified by the originating session when scoped. Each independent reviewer must be distinct from the author and the other reviewer. Report `pass` only after resolving blocking defects and obtaining support for every retained claim. Keep original findings, per-claim conclusions, withdrawals, fixes, advisory dispositions and re-review evidence in the receipt.
+- For valid [reuse](#reuse-evidence-and-report-gaps), retain the original reviewer ID and passing verdict. Add `reused_from` pointing directly to the original independent review and `reuse_reason` explaining why it covers this revision and purpose. Follow references back to that source before claiming reuse.
+- Only for pure documentation, comments or static text with no producing code newly relied upon, engineering may instead be `{"mode":"inline","reason":"<scope rationale>"}`. Only when no computational conclusion is produced or relied on, scientific may be `{"mode":"not_applicable","reason":"<why>"}`. Assess each dimension independently.
+- Missing capacity, inaccessible reviewers and incomplete required checks must be reported as `blocked` with a recovery action. Do not invent passing evidence. Requests to repair missing evidence require the actual review when it was omitted.

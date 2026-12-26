@@ -67,6 +67,8 @@ The Task Input Envelope schema contains 7 top-level sections:
 6. `contract`: `{ "receipt_path": string, "receipt_template": string }`.
 7. `budgets`: `{ "delivery_attempts_used": int, "delivery_attempts_max": int, "replans_used": int, "replans_max": int }`.
 
+The kernel reserves `inputs.parameters.review_evidence` for landing and redelivery. It binds the validated review to the current work or refactor commit under the default transition policy. Never supply it in a request. Without this evidence, use the [PR review fallback](../pc-pr-land/SKILL.md#step-2-pre-merge-gate-orchestrated-vs-manualunreviewed).
+
 Resolve `receipt_root` once from the initial absolute checkout supplied in the task environment,
 defaulting to `<initial-checkout>-worktrees/.paper-craft/receipts/issue-<root_issue_id>/`.
 An explicit root takes precedence. Keep it fixed across worktrees, stages, and retries.
@@ -150,7 +152,8 @@ Check routing fields and reported execution environment against the dispatched t
 2. For initial `issue_plan`, preserve the verified issue identities and dependencies in `result.plan.tasks` for a decomposed plan. Correct the compact report without repeating verified filing. Only accept a current `direct` or `decomposed` proposal after checking its evidence. An `out_of_scope` report calls for reassessment.
 3. For `issue_work`, follow the [delivery evidence contract](../pc-issue-work/SKILL.md#task-outputs).
    For in-flight compute, have the original worker resume [monitoring the recorded job](../pc-issue-work/SKILL.md#step-3-in-flight-execution-and-passive-first-waiting),
-   verify terminal completion, pass quality gates, and record self-review of the verified HEAD.
+   verify terminal completion and pass quality gates.
+4. For issue work and refactor execution, obtain [structured review evidence](../lib/project-quality.md#delivery-review-evidence) for the verified HEAD from the original worker. If a required review cannot run, have the worker return `blocked` with the recovery action.
 
 If the original worker is unreachable, follow [dispatch recovery](#dispatch-recovery).
 

@@ -1,3 +1,4 @@
+import { evaluateReview, type ReviewEvidence } from "../../../pr-evidence/src/review-policy.js";
 import { isValidCommitSha } from "../../../workspace/src/index.js";
 import { resolveCanonicalStage } from "./definition.js";
 import { resolveIntegratedCommit } from "./delivery-sequence.js";
@@ -24,7 +25,7 @@ interface EvidenceContext {
 }
 
 // Landing is bound to one handoff. Never fall back past a failed or stale work record.
-function landingReceipt(context: EvidenceContext, role: string): string {
+function landingWork(context: EvidenceContext, role: string): RecordView {
   const { workflow, history, sourceId, task, commit } = context;
   const work = history.findLast((record) =>
     record.issue_id === task.issueId &&
@@ -46,7 +47,7 @@ function landingReceipt(context: EvidenceContext, role: string): string {
       `Missing or incompatible ${role} receipt for issue ${task.issueId}, attempt ${task.deliveryAttempt} and delivery HEAD.`,
     );
   }
-  return work.receipt_path;
+  return work;
 }
 
 function verificationReceipts(context: EvidenceContext): string[] {
@@ -95,15 +96,21 @@ function verificationReceipts(context: EvidenceContext): string[] {
 }
 
 /** Bind only the evidence required by the selected policy. Keep request identity untouched. */
-export function requiredPredecessors(context: EvidenceContext): string[] {
+export function requiredPredecessors(context: EvidenceContext): {
+  receipts: string[];
+  reviewEvidence?: ReviewEvidence;
+} {
   const { workflow, supplied, task, history } = context;
-  if (workflow.transition_policy !== "issue_delivery_v1") return supplied;
+  if (workflow.transition_policy !== "issue_delivery_v1") return { receipts: supplied };
   if (task.logicalTask === "issue_land" || task.logicalTask === "pipeline_refactor_redeliver") {
-    const receipt = landingReceipt(context, task.logicalTask === "issue_land" ? "issue_work" : "pipeline_refactor_execute");
+    const work = landingWork(context, task.logicalTask === "issue_land" ? "issue_work" : "pipeline_refactor_execute");
+    const receipt = work.receipt_path;
     if (supplied.some((path) => path !== receipt)) {
       throw new Error(`Landing requires only the current predecessor receipt '${receipt}'.`);
     }
-    return [receipt];
+    // A legacy handoff still identifies the branch but cannot waive a PR review.
+    const { evidence } = evaluateReview(work.result.self_review, work.result.commit);
+    return { receipts: [receipt], reviewEvidence: evidence };
   }
   if (task.logicalTask === "issue_verify") {
     const paths = new Set(verificationReceipts(context));
@@ -113,7 +120,7 @@ export function requiredPredecessors(context: EvidenceContext): string[] {
       }
       paths.add(path);
     }
-    return [...paths];
+    return { receipts: [...paths] };
   }
-  return supplied;
+  return { receipts: supplied };
 }

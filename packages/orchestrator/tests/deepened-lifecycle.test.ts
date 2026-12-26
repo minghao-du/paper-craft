@@ -1,3 +1,4 @@
+import { passingReview } from "../../../tests/support/review.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -158,7 +159,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
     retry();
     const third = start(3);
     expect(loadEnvelope(third.envelope_path).inputs.parameters?.workspace_handoff).toEqual({ status: "saved" });
-    const evidence = { quality_gates: "passed", self_review: "completed", external_compute: "none",
+    const evidence = { quality_gates: "passed", self_review: passingReview, external_compute: "none",
       research_state_impact: "none", research_impact_reason: "Documentation only" };
     expect(complete(third, "succeeded", { ...evidence, commit: baseSha, no_change_base: baseSha }))
       .toMatchObject({ action: "continue_same_dispatch" });
@@ -236,7 +237,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
           outcome: "completed",
           commit: sha1,
           quality_gates: "passed",
-          self_review: "inline_docs_only",
+          self_review: { ...passingReview, engineering: { mode: "inline", reason: "README text only." } },
           external_compute: "none",
           research_state_impact: "none",
           research_impact_reason: "Pure implementation.",
@@ -307,7 +308,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
           outcome: "completed",
           commit: sha2,
           quality_gates: "passed",
-          self_review: "completed",
+          self_review: passingReview,
           external_compute: "none",
         },
         receipt_path: work2.receipt_path,
@@ -427,7 +428,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
         outcome: "completed",
         commit: "a".repeat(40),
         quality_gates: "passed",
-        self_review: "completed",
+        self_review: passingReview,
         external_compute: "none",
       },
       observed_changed_paths: ["src/app.ts"],
@@ -600,7 +601,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
           outcome: "completed",
           commit: wCommit,
           quality_gates: "passed",
-          self_review: "completed",
+          self_review: passingReview,
           external_compute: "none",
           research_state_impact: "none",
         },
@@ -629,7 +630,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
           outcome: "completed",
           commit,
           quality_gates,
-          self_review: "completed",
+          self_review: passingReview,
           external_compute: "none",
           research_state_impact: "none",
           research_impact_reason: "No scientific state changes.",
@@ -732,21 +733,28 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       attempt_intent: "new",
     });
     fs.writeFileSync(rework.receipt_path, "# Rework 20\n");
-    completeDispatch({
+    const submitRework = (commit: string) => completeDispatch({
       receipt_root: receiptRoot,
       dispatch_id: rework.dispatch_id,
       report: {
         execution_status: "succeeded",
         result: {
           outcome: "completed",
-          commit: wCommit,
+          commit,
           quality_gates: "passed",
-          self_review: "completed",
+          self_review: passingReview,
           external_compute: "none",
         },
         receipt_path: rework.receipt_path,
         summary: "Rework done",
       },
+    });
+    const reworkTree = loadEnvelope(rework.envelope_path).environment.working_directory;
+    expect(submitRework(wCommit)).toMatchObject({
+      action: "continue_same_dispatch", missing_evidence: ["commit"],
+    });
+    expect(submitRework(runGit(reworkTree, "rev-parse", "HEAD"))).toMatchObject({
+      execution_status: "succeeded",
     });
     inspected = inspectState({ receipt_root: receiptRoot });
     expect(inspected.gate_dispositions?.issue_verify.resolved).toBe(false);
@@ -805,7 +813,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
           outcome: "completed",
           commit: commitSha,
           quality_gates: "passed",
-          self_review: "completed",
+          self_review: passingReview,
           external_compute: "none",
         },
         receipt_path: work.receipt_path,
@@ -1169,7 +1177,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
           outcome: "completed",
           commit: workSha,
           quality_gates: layoutEvidence(wt, work.receipt_path),
-          self_review: "completed",
+          self_review: passingReview,
           external_compute: "none",
           research_state_impact: "required",
           research_impact_reason: "Pipeline changed.",
@@ -1268,7 +1276,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       report: {
         execution_status: "succeeded",
         result: {
-          outcome: "completed", commit: refactorSha,
+          outcome: "completed", commit: refactorSha, self_review: passingReview,
           quality_gates: layoutEvidence(refactorWt, refactorExec.receipt_path),
         },
         receipt_path: refactorExec.receipt_path,
@@ -1281,6 +1289,8 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
       request_id: "sync-redeliver",
       objective: "Redeliver refactor",
     });
+    expect(loadEnvelope(redeliver.envelope_path).inputs.parameters?.review_evidence)
+      .toEqual({ commit: refactorSha, self_review: passingReview });
     runGit(otherClone, "pull", "--ff-only", "origin", "main");
     fs.writeFileSync(path.join(otherClone, "workflow", "common.smk"), "# common\n");
     runGit(otherClone, "add", "workflow/common.smk");
@@ -1422,7 +1432,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
             outcome: "completed",
             commit: workSha,
             quality_gates: "passed",
-            self_review: "completed",
+            self_review: passingReview,
             external_compute: "none",
             research_state_impact: "none",
             research_impact_reason: "Small pure-code change.",
@@ -1617,7 +1627,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
           outcome: "completed",
           commit: workSha,
           quality_gates: "passed",
-          self_review: "completed",
+          self_review: passingReview,
           external_compute: "none",
           research_state_impact: "none",
           research_impact_reason: "Pure implementation.",
@@ -1642,7 +1652,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
           outcome: "completed",
           commit: workSha,
           quality_gates: "passed",
-          self_review: "completed",
+          self_review: passingReview,
           external_compute: "none",
           research_state_impact: "none",
           research_impact_reason: "Pure implementation.",
@@ -2078,7 +2088,7 @@ describe("Deepened Orchestrator Kernel (EnvironmentIntent, GateDisposition, Inli
           outcome: "completed",
           commit: doneSha,
           quality_gates: "passed",
-          self_review: "completed",
+          self_review: passingReview,
           external_compute: "none",
           research_state_impact: "none",
           research_impact_reason: "Done.",

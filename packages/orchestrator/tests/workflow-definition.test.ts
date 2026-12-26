@@ -11,6 +11,7 @@
  * 7. evaluateDispatch enforces provider override limits for evidence-sensitive stages and scope/template contracts.
  */
 
+import { passingReview } from '../../../tests/support/review.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -202,7 +203,7 @@ describe('Workflow Stage-Provider Decoupling & Definition (W1.1-W1.6)', () => {
             outcome: 'completed',
             commit: 'a'.repeat(40),
             quality_gates: 'passed',
-            self_review: 'completed',
+            self_review: passingReview,
             external_compute: 'none',
           },
           receipt_path: dispatch.receipt_path,

@@ -12,7 +12,7 @@ const usage = [
   '  --repository <[HOST/]OWNER/REPO> --pr <number> [--base-remote <name>]',
   '  [--base <branch>] [--branch <branch>] [--head-repository <[HOST/]OWNER/REPO>] [--commit <sha>]',
   '  [--review <absolute path to capture JSON>]',
-  'verify and land require --review. land accepts --issue <number>, --enforce-hygiene, --layout-report <absolute path>, --max-blob-bytes <n>.',
+  'verify and land require --review. land requires --review-evidence <absolute JSON path> and accepts --issue <number>, --enforce-hygiene, --layout-report <absolute path>, --max-blob-bytes <n>.',
   'hygiene accepts --repository/--pr or --base-commit <ref> --commit <sha> [--title <text>] [--body <text>] [--issue <number>].',
   'readback requires --review or all four identity flags: --base, --branch, --head-repository and --commit.',
 ].join('\n');
@@ -41,6 +41,7 @@ function executeCommand(argv: string[]): number {
       'head-repository': { type: 'string' },
       commit: { type: 'string' },
       review: { type: 'string' },
+      'review-evidence': { type: 'string' },
       issue: { type: 'string' },
       'layout-report': { type: 'string' },
       'enforce-hygiene': { type: 'boolean' },
@@ -67,6 +68,10 @@ function executeCommand(argv: string[]): number {
   }
   if (values.review && (mode === 'capture' || !isAbsolute(values.review))) {
     throw new Error('Use an absolute --review path with verify, readback, land or hygiene');
+  }
+  const proof = values['review-evidence'];
+  if (proof !== undefined && (mode !== 'land' || !isAbsolute(proof))) {
+    throw new Error('Use an absolute --review-evidence path with land');
   }
   const reviewed = values.review ? reviewedIdentity(JSON.parse(readFileSync(values.review, 'utf8'))) : undefined;
   if (values['enforce-hygiene'] && mode !== 'land') throw new Error('--enforce-hygiene requires land');
@@ -126,6 +131,7 @@ function executeCommand(argv: string[]): number {
   if (mode === 'land') {
     if (!reviewed) throw new Error('land requires --review');
     const result = landReviewed(options, reviewed, values.issue, {
+      reviewEvidence: proof ? JSON.parse(readFileSync(proof, 'utf8')) : undefined,
       layoutReport: values['layout-report'],
       enforceHygiene: values['enforce-hygiene'],
       maxBlobBytes,

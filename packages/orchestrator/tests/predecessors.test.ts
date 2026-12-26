@@ -1,3 +1,4 @@
+import { passingReview } from "../../../tests/support/review.js";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -33,10 +34,10 @@ it("binds landing to the current work, preserves replay and verifies only accept
       plan_dispatch_id: plan.dispatch_id, next_stage: "stage_2_work",
     });
     const work = dispatchTask(request("stage_2_work"));
-    const result = { commit, quality_gates: "passed", self_review: "completed", external_compute: "none" };
+    const result = { commit, quality_gates: "passed", self_review: passingReview, external_compute: "none" };
     settle(work, result);
     expect(() => dispatchTask(request("stage_3_verify"))).toThrow(/settled delivery sequence/);
-    const land = request("stage_2_land");
+    const land = { ...request("stage_2_land"), parameters: { review_evidence: { commit: mergedCommit } } };
     expect(() => dispatchTask({ ...land, commit: mergedCommit })).toThrow(/delivery HEAD/);
     expect(() => dispatchTask({ ...land, predecessor_receipts: [plan.receipt_path] })).toThrow(/only the current/);
     fs.unlinkSync(work.receipt_path);
@@ -45,6 +46,8 @@ it("binds landing to the current work, preserves replay and verifies only accept
     fs.writeFileSync(work.receipt_path, "# Task receipt\n");
     const landing = dispatchTask(land);
     expect(loadEnvelope(landing.envelope_path).inputs.predecessor_receipts).toEqual([work.receipt_path]);
+    expect(loadEnvelope(landing.envelope_path).inputs.parameters?.review_evidence)
+      .toEqual({ commit, self_review: passingReview });
     expect(dispatchTask(land).launch_granted).toBe(false);
     settle(landing, { outcome: "landed", merged: true, mergedCommit });
     resolveDecision({
@@ -103,7 +106,7 @@ it("rejects stale refactor handoffs and requires a matching execution for a merg
       environmentIntent: { kind: "reuse_unmerged_feature" as const, issueId: "100", branch: "feature", expectedHead: commit },
     },
   };
-  expect(requiredPredecessors(context)).toEqual(["execute.md"]);
+  expect(requiredPredecessors(context)).toStrictEqual({ receipts: ["execute.md"], reviewEvidence: undefined });
   expect(() => requiredPredecessors({ ...context, sourceId: "stale" })).toThrow(/incompatible/);
   const verify = {
     ...context, planId: "plan", sourceId: "redeliver", history: [...context.history, redelivery],
@@ -112,9 +115,9 @@ it("rejects stale refactor handoffs and requires a matching execution for a merg
       environmentIntent: { kind: "detached_commit" as const, commit: redelivery.result.mergedCommit },
     },
   };
-  expect(requiredPredecessors(verify)).toEqual(["plan.md", "land.md", "execute.md", "redeliver.md"]);
+  expect(requiredPredecessors(verify).receipts).toEqual(["plan.md", "land.md", "execute.md", "redeliver.md"]);
   expect(() => requiredPredecessors({ ...verify, history: [plan, land, redelivery] })).toThrow(/Incomplete refactor/);
   const legacy = { ...workflow };
   delete legacy.transition_policy;
-  expect(requiredPredecessors({ ...verify, workflow: legacy })).toEqual([]);
+  expect(requiredPredecessors({ ...verify, workflow: legacy }).receipts).toEqual([]);
 });

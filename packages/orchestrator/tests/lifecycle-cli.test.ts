@@ -2,6 +2,7 @@
  * Lifecycle Kernel CLI Verification Suite.
  * Validates command-line interface behavior, parameter parsing, and error reporting.
  */
+import { passingReview } from '../../../tests/support/review.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -607,7 +608,7 @@ describe('Lifecycle Kernel CLI Verification', () => {
             commit: base,
             no_change_base: base,
             quality_gates: 'passed',
-            self_review: 'completed',
+            self_review: passingReview,
             external_compute: 'none',
           },
           receipt_path: work.receipt_path,

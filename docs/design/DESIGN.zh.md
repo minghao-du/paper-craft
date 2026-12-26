@@ -86,14 +86,18 @@ Orchestrator 根据当前 Codex 或 Antigravity 会话选择适配器。生命�
   - **RunStore**：负责运行目录文件布局、原子提交（状态与信封）及通过 pending commit 记录进行中断恢复。
   - **CLI（`cli.ts`、`envelope-cli.ts`）**：负责参数解析、输入媒介处理与终端输出格式化，不承载交付规则，不直接修改底层文件。
 - **工作空间与配置辅助代码（`packages/workspace/`）**：TypeScript 模块统一提供 `.paper-craft/workspace-config.json` 管理（通过 `config-cli.ts` 提供 `init`、`show`、`validate`、`audit`、`artifact-policy`、`compute resolve`/`local-check`/`run-local`/`set`、`remote-plan`）、共享运行时环境隔离规则（`env-policy.ts`）、结构化计算配置校验与路由解析（`compute-config.ts`）、SSH 远端运行空间规划（`remote-plan.ts`）、工作树生命周期（通过 `cli.ts` 提供 `prepare`、`handoff`、`cleanup`）、策略无关的可移植受管 Pixi 运行时控制（`runtime.ts`/`runtime-cli.ts`）、仅限主检出目录的运行时环境卫生校验（`env-hygiene.ts`），以及实例级只读验证视图物化与阶段后校验（`readonly-view.ts`、`verify`）。
-- **Issue 与 PR 证据辅助代码（`packages/issues/`、`packages/pr-evidence/`）**：`packages/issues` 负责原样草稿发布、受管理任务清单及自底向上的 `closeTree`/`reopenIssue` 操作。`packages/pr-evidence` 正交依赖 `packages/workspace` 的 Git/远端辅助能力，不与 `orchestrator` 或审查技能耦合，提供 `capture`、`verify`、`readback`、`hygiene` 与 `land --enforce-hygiene` 以执行带保护的压缩合并。
+- **Issue 与 PR 证据辅助代码（`packages/issues/`、`packages/pr-evidence/`）**：`packages/issues` 负责原样草稿发布、受管理任务清单及自底向上的 `closeTree`/`reopenIssue` 操作。`packages/pr-evidence` 正交依赖 `packages/workspace` 的 Git/远端辅助能力，不与 `orchestrator` 或审查技能耦合，提供 `capture`、`verify`、`readback`、`hygiene` 与 `land --review-evidence <file> --enforce-hygiene` 以执行带保护的压缩合并。
 - **专业辅助脚本（`skills/<skill>/scripts/`）**：现有专业任务辅助代码可以继续与技能放在一起，包括 Python 脚本。迁移 orchestrator 代码不要求改写所有技能。
 
-工作流策略在生命周期内核结算实现交付前核验交付证据，而 `run-operations` 直接从 Git 确定性地采集实际变更路径，不再信任 LLM 手工列出的路径。尚未完成的工作保留在当前派发中。编排器负责需要判断的决策。
+专业技能判断工程审查和科学审查各自应覆盖的范围，组织独立审查与修复，并判断既有结论是否仍适用。工作流验收与 PR 合并共用 `packages/pr-evidence` 的纯审查策略。该策略校验结构化证据并将其绑定到交付提交，无需访问运行状态、Git 或平台会话。它能发现缺失或矛盾的声明，无法独立证明审查者已实际执行任务。
+
+`run-operations` 从 Git 采集变更路径。工作流策略对议题实现（包括无变更交付）和流水线重构执行的交付验收要求相同的审查证据。缺少证据时由原执行者在当前派发内补齐。阻塞、失败、返工和超出范围等结论仍按各自路径处理。历史记录可以重放，新的无变更结算仍须满足审查要求。
 
 Issue 发布负责原样提交草稿，并在创建成功后归档。规划和验收共用原生 Issue 关系及受管理任务清单的规则。整篇更新正文时必须保留该清单，发生冲突则向调用方报告。专家决定预期范围以及每个 Issue 是否通过验收。
 
-工作环境核验将约定与实际检出目录进行比对。PR 证据（`packages/pr-evidence`，正交依赖 `packages/workspace`）将审查过或经自审的提交绑定到对应 PR 和目标分支，在由编排器驱动的 `pc-issue-work` / `pc-pipeline-refactor` 分支上于 `land` 阶段直接强制执行 PR 卫生检查（`--enforce-hygiene`，将 `pc-pr-review` 保留给独立或未经自审的 PR），并通过回读远端状态确认合并结果。执行 `resolve --decision finish` 时，`run-operations` 以检查点机制运行 `closeTree` + `cleanup`，保留已完成进度并将 `blocked` 或 `incomplete` 结果升级至决策看板。
+工作环境核验将约定与实际检出目录进行比对。默认工作流从当前交付记录中提取有效审查证据，填入合并任务输入信封的 `inputs.parameters.review_evidence`。派发请求不能指定或覆盖这份证据。合并前，`land` 要求证据覆盖实际 PR HEAD。手动分支或既有证据不足、失效时，`pc-pr-land` 必须提供 `pc-pr-review` 的通过结论及对应的原始 PR 证据。仅捕获 PR 身份不足以授权合并。编排分支还须通过 `--enforce-hygiene` 检查。远端回读确认合并结果。
+
+执行 `resolve --decision finish` 时，`run-operations` 以检查点机制运行 `closeTree` + `cleanup`，保留已完成进度并将 `blocked` 或 `incomplete` 结果升级至决策看板。
 
 新的 `dispatch` 推导 `EnvironmentIntent`、准备/核验目标环境，并将输入信封、尝试次数与 `handed_off` 状态一并提交，授予技能一次在平台上启动 agent 的权限。调用方须串行执行同一次运行内的操作。每个 JSON 请求的 `request_id` 在同一次运行内唯一。`init --force` 仅用于替换尚无派发产物的未使用运行目录（含初始化阶段损坏的状态）；一旦已经派发过任务，新的运行必须使用新的 receipt root。显式指定 receipt root 的 `init` 直接基于已保存的快照与 `workflow_locator` 恢复，不再重新读取外部工作流文件或当前项目配置。内核在准许新工作前检查请求历史。重放原始请求内容会返回已有派发或其完成记录（即使后续派发已处于活动状态），且不会再次授予启动权限。内核拒绝使用同一 ID 提交不同内容。暂停会阻止授予新的启动权限，已有授权与完成记录仍然有效。`inspect` 在业务路由上保持只读观察语义，同时完成未结束的存储 pending commit 恢复并暴露 `gate_dispositions`。
 
@@ -117,9 +121,11 @@ Issue 发布负责原样提交草稿，并在创建成功后归档。规划和�
 该协议强制实行双重报告机制：
 
 - **紧凑执行报告**：机器可解析的 JSON 对象，由 skill 的 agent 返回。`execution_status` 严格限定为 `"succeeded"`、`"blocked"` 或 `"failed"`。有效的专业结论（包括返工结论或 `out_of_scope`）均上报 `"succeeded"`，`"blocked"` 仅用于未满足的前置条件，`"failed"` 用于无法恢复的崩溃。`result` 对象包含领域特定的路由结果（包括实现/验证/重构结果中的 `research_state_impact`）。
-- **持久磁盘回执（Markdown）**：写入 `contract.receipt_path` 并符合 `subagent-receipt.template.md` 精简模板（`Summary & Decisions`、`Verification Evidence`、`Artifacts & Findings`）的增量审计记录。它仅记录本次派发产生的增量决策、验证日志、Git 版本、修改产物和按需筛选的前序引用，不重复复制 `state.json` 元数据头或紧凑报告 JSON。
+- **持久磁盘回执（Markdown）**：遵循 `subagent-receipt.template.md`，在 `contract.receipt_path` 记录本次决策、验证日志、Git 版本、修改产物和相关前序引用。涉及审查时，还要记录审查范围、发现及处置、复审或复用依据以及跳过理由。无需复制 `state.json` 元数据或紧凑报告 JSON。
 
-Orchestrator 校验全部四个报告字段并核验回执文件的物理存在。任何协议违背、无法解析的输出或缺失的回执都会触发快速失败，立即暂停并呈现决策看板，杜绝推测性修复。
+验收交付时，`result.self_review` 分别记录工程和科学审查。独立审查需要审查者标识和通过结论。复用时还需引用原始审查并解释适用性。行内工程审查或科学审查不适用时须说明理由。仅声明 `completed` 无法满足验收要求。
+
+Orchestrator 校验报告的四个字段及指定回执文件。可补正的交付证据缺口触发 `continue_same_dispatch`。报告无法解析或回执缺失时，按协议错误恢复流程处理。
 
 `run-operations` 在已加载的运行快照中，将 `complete` 关联到活动派发或已完成的历史记录。调用方和报告均可提供派发 ID，若同时提供则必须一致。若均未提供，解析后的报告回执路径必须恰好匹配一个已分配的回执路径。报告无法解析时，`run-operations` 需要根据显式提供的 ID 才能为活动派发记录协议错误。
 
