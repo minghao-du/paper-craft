@@ -29,6 +29,7 @@
 | 管理论文，整理领域知识 | [pc-papers](skills/pc-papers/SKILL.md)、[pc-knowledge](skills/pc-knowledge/SKILL.md) |
 | 查找证据或核实论断 | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
 | 判断证据是否充分、哪些实验必须补做 | [pc-research-check](skills/pc-research-check/SKILL.md) |
+| 挖掘遗漏的发现，验证后直接改进分析、图表和论文 | [pc-research-refine](skills/pc-research-refine/SKILL.md) |
 | 判断还值得做什么，试探新想法 | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md)、[pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | 推敲研究想法，制定研究计划 | [pc-research-ideas](skills/pc-research-ideas/SKILL.md)、[pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | 发布 Issue 草稿，协调任务执行 | [pc-issue-file](skills/pc-issue-file/SKILL.md)、[pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
@@ -80,7 +81,13 @@ bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
 
 > 用 pc-manuscript 核对五个随机种子下是否都有提升。如果提升只出现在特定测试条件下，请收窄全文相关结论，并更新对应的图。
 
-每次请 pc-manuscript 起草或改稿时，它会先核对证据，提出修改范围。你确认后，它会一次改完相关段落，并在本地编译 PDF。图表缺失或过期时，它会调用 pc-results 制作所需图表，保留研究报告原样。证据缺口会在对话里指出。单独更新研究报告不会改动论文。
+请 pc-manuscript 起草或改稿时，它会先核对证据，直接撰写或修改你指定的部分，并在本地编译 PDF。图表缺失或过期时，它会调用 pc-results 制作所需图表，保留研究报告原样。证据缺口会在对话里指出。仅要求审阅、规划或更新研究报告时，不会改动论文。
+
+### 精炼已有研究结果
+
+> 用 pc-research-refine 检查合并数据后观察到的提升在各个站点内是否也成立。根据证据更新分析、图表和 Results 部分，限时 30 分钟。
+
+直接调用 `/pc-research-refine` 会检查整个项目，尚无论文初稿也可以使用。它会直接落实验证通过的改进，一旦没有值得继续做的事就停止。默认上限为 60 分钟（含排队）、20 轮、每项计算 10 核时，超出前需征得你的同意。供智能体读取的运行记录和按需生成的实验或 Skill 改进建议保存在 `scratch/research/refine/runs/<run-id>/`，不纳入 Git。
 
 参与文档维护请参阅[双语文档维护指南](docs/i18n/documentation.zh.md#navigation)。
 

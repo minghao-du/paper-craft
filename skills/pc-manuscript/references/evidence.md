@@ -27,8 +27,8 @@ Read each cited passage or table in context. Check the population, task, assumpt
 
 If verification fails, omit or qualify the assertion and tell the author what remains unknown. Search coverage alone cannot establish priority.
 
-## Citations after scope approval
+## Citations
 
 - Respect the template's bibliography engine. Match existing entries by identifier and version, check metadata against the original, and reuse the matching key.
-- For project-managed references, use [pc-papers](../../pc-papers/SKILL.md) to pin each new citation with `cite <id> --project <dir>` and use the returned key. This writes the project catalog. Resolve missing membership or conflicting keys with the author before changing the collection. Export project BibTeX separately and merge only needed entries, preserving manual fields.
+- For project-managed references, use [pc-papers](../../pc-papers/SKILL.md) to pin each new citation with `cite <id> --project <dir>` and use the returned key. This writes the project catalog. If membership is missing or keys conflict, leave the affected entries unchanged and report the gap. Export project BibTeX separately and merge only needed entries, preserving manual fields.
 - For a standalone bibliography, add verified metadata under unique keys in the manuscript's `.bib`. Keep library imports separate from manuscript edits. Check that every new key resolves to the intended work.

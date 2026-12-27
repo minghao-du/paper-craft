@@ -29,6 +29,7 @@ Skills guide agents as they weigh evidence and interpret results. Wherever the r
 | Organize papers and curate domain knowledge | [pc-papers](skills/pc-papers/SKILL.md), [pc-knowledge](skills/pc-knowledge/SKILL.md) |
 | Find evidence or check a claim | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
 | Check whether the evidence suffices and which experiments are essential | [pc-research-check](skills/pc-research-check/SKILL.md) |
+| Find overlooked results and apply verified improvements to analyses, figures and the paper | [pc-research-refine](skills/pc-research-refine/SKILL.md) |
 | Decide what is worth doing next or try an idea | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md), [pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | Challenge an idea and plan a study | [pc-research-ideas](skills/pc-research-ideas/SKILL.md), [pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | Publish an issue draft and coordinate delivery | [pc-issue-file](skills/pc-issue-file/SKILL.md), [pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
@@ -80,7 +81,13 @@ You can start with a single comparison or an established method. The skill uses 
 
 > Use pc-manuscript to check whether the gain still holds across all five seeds. If it depends on the test conditions, narrow the claim throughout the paper and update the figure.
 
-Each time you ask for a draft or revision, pc-manuscript checks the evidence and proposes the changes. Once you confirm the scope, it revises the affected passages together and builds a local PDF. It calls pc-results for missing or outdated figures and tables without changing the research report. It flags evidence gaps in chat. Updating the report alone leaves the paper untouched.
+When you ask for a draft or revision, pc-manuscript checks the evidence, edits the requested sections directly and builds a local PDF. It calls pc-results for missing or outdated figures and tables without changing the research report. It flags evidence gaps in chat. Requests for review or planning alone leave the paper untouched, as do research report updates.
+
+### Refine existing results
+
+> Use pc-research-refine to investigate whether the pooled gain holds within each site. Update the analysis, figure and Results section wherever the evidence warrants it. Stop within 30 minutes.
+
+Run `/pc-research-refine` without a brief to consider the whole project, even before a first draft. It applies verified changes directly and stops as soon as no worthwhile improvement remains. The defaults are 60 minutes including queue time, 20 rounds and 10 CPU core-hours per task. It asks before exceeding a limit. The agent log and any experiment or skill recommendations stay outside Git under `scratch/research/refine/runs/<run-id>/`.
 
 For contributors, see [Bilingual documentation maintenance](docs/i18n/documentation.md#navigation).
 
