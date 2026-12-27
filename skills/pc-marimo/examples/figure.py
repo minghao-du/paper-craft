@@ -25,7 +25,8 @@ def _(mo):
 def _(plt, slope):
     fig, _ax = plt.subplots(figsize=(4, 3), layout="constrained")
     _ax.plot([0, 1, 2], [0, slope.value, 2 * slope.value], marker="o")
-    _ax.set(xlabel="x", ylabel="y", ylim=(0, 12), title=f"Slope = {slope.value}")
+    # Keep both endpoint markers inside the axes at every slope.
+    _ax.set(xlabel="x", ylabel="y", ylim=(-0.6, 12.6), title=f"Slope = {slope.value}")
     fig
     return (fig,)
 

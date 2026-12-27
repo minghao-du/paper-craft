@@ -3,7 +3,8 @@
 Use the approved exploration launcher for all commands. Run trusted notebooks only. Use fresh output paths. A missing runtime or input leaves the affected check pending.
 
 - On creation or edit run `marimo check --strict "$notebook"`. For analysis changes, execute headlessly and compare counts and key values with independently selected source records. For consequential results repeat on the target data.
-- For a control change or live request, open the authenticated app, change a meaningful control and check the updated result against the selected data. For comparative plots, confirm the same value retains its position or color across settings unless rescaling is labeled. Check that an empty selection clears the previous result. Restore the default.
+- For a control change or live request, open the authenticated app and check the updated result against the selected data. Change one control at a time. Verify which totals stay fixed and which change, including with unequal group sizes. Check that an empty selection clears the previous result. Restore the default.
+- For comparative plots, check the extremes of the control range. A fixed value should keep its position or color on each shared scale unless rescaling is labeled. Inspect the outermost markers and interval caps for clipping.
 - For a configured Pixi project use the [workstation commands](../SKILL.md#open-a-project-notebook). For standalone local viewing use a free port and a private file containing a random token. Reserve `marimo edit` for explicit code editing.
 
   ```sh
@@ -39,4 +40,4 @@ marimo export html exploration.py -o report.html
 
 Expect 2 of 3 observations with mean 4, then 0 of 3 with a null mean. The snapshot should show the first selection. Switching to B at threshold 2 should give 1 of 1 with mean 10.
 
-For the Matplotlib example run `marimo check --strict figure.py` and `MPLBACKEND=Agg FIGURE_DIR="$output" python figure.py`. Verify the line ends at (2, 4) with the default slope and inspect the PNG, SVG and PDF per [pc-plot](../../pc-plot/SKILL.md).
+For the Matplotlib example run `marimo check --strict figure.py` and `MPLBACKEND=Agg FIGURE_DIR="$output" python figure.py`. Inspect the PNG, SVG and PDF per [pc-plot](../../pc-plot/SKILL.md). Check the endpoint at (2, 4) by default and (2, 12) at slope 6. Both endpoint circles, including the origin, should remain whole on unchanged axes.

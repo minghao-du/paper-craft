@@ -6,11 +6,16 @@ For each principal comparison, trace the statement back to the specific output a
 
 - Match data version, exclusions, baseline, evaluation split, experimental unit and aggregation. Check code and execution settings for the actual method. A default parameter or a proposed analysis may differ from the run.
 - Recompute reported differences from existing values before rounding. Check denominators, units, signs, interval definitions and whether repeated measurements are independent. For example, a rise from 80% to 82% is 2 percentage points or 2.5% relative. Five seeds on a single split measure variation across seeds on that split.
+- For claims such as “usually” or “across datasets,” check which cases the evidence covers and how they were selected. Give counts and denominators when available. A single counterexample can refute an absolute claim without establishing how often it fails.
 - Compare tables with plotted values and captions. Check exceptions, negative outcomes and sensitivity analyses that limit the conclusion. If sources disagree, isolate the differing conditions. Withhold the disputed statement until resolved. Ask for the exact missing result if it matters to the argument. Do not run new experiments or infer precise values from pixels.
+
+Could a reader accept the observation and still reasonably reject the conclusion? Check the assumption linking them. If it lacks support, narrow the claim. For example, a faster parallel kernel may incur extra communication costs. A kernel benchmark alone leaves the effect on total runtime open.
 
 ## Figures and tables
 
-Use prose when it conveys the comparison clearly. For new or refreshed displays, specify the comparison, saved inputs and conditions, required panels or table values, manuscript language and target size. Request publication-ready figures or checked table data without a report update.
+Use prose for a simple comparison, a table for looking up precise values and a graph for seeing patterns. Before reusing a graph, check whether truncated bars or mismatched panel scales distort differences, or connecting lines imply continuity between unrelated categories. Request a simpler schematic if unexplained detail obscures the relationship described in the text.
+
+For new or refreshed displays, specify the comparison, saved inputs and conditions, required panels or table values, manuscript language and target size. Request publication-ready figures or checked table data without a report update.
 
 Check returned values, units and uncertainty against the sources and prose. Place figure exports in the manuscript's figure directory with portable relative paths. Typeset tables in the venue's style. Write captions and cite each display where it advances the argument. If a display cannot be verified, omit it and any unsupported claim, and tell the author what is missing.
 
@@ -18,7 +23,9 @@ Check returned values, units and uncertainty against the sources and prose. Plac
 
 Use [pc-retrieval](../../pc-retrieval/SKILL.md) to find the closest comparable work, original methods and contrary evidence. Request `open` scope for unrestricted literature gaps, respecting narrower author or project limits. Send only public search terms or identifiers externally. Follow the [paper evidence rules](../../lib/paper-evidence.md) for primary verification and locators.
 
-Check the exact passage or table for each attributed claim, including the population, task and assumptions. Keep citation keys next to the clauses they support. Distinguish a cited observation from the paper's interpretation. If access or verification fails, omit or qualify the unsupported assertion and tell the author what remains unknown. Search coverage alone cannot establish priority.
+Read each cited passage or table in context. Check the population, task, assumptions and strength of the claim. Distinguish observations from interpretations and verify whose view the passage presents. Authors may be summarizing or challenging a position they never endorsed. Keep citation keys beside the clauses they support.
+
+If verification fails, omit or qualify the assertion and tell the author what remains unknown. Search coverage alone cannot establish priority.
 
 ## Citations after scope approval
 

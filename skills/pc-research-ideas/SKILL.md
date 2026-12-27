@@ -37,14 +37,20 @@ State which papers, files and domains inform the discussion. Clarify ambiguous p
 
 ### Step 2: Frame a research question
 
-- **Exploration:** connect concrete findings, tensions, or untested assumptions in the corpus to a small set of candidate questions. Explain why each matters and what evidence motivates it; let the user choose what to pursue.
-  When a paper in the corpus offers a worked solution, consider whether the relationship that made the solution possible also holds in another setting. If that analogy motivates a candidate question, name the relationship and the condition most likely to break it.
-  When measurement uncertainty leaves a scientific judgment unresolved, consider the quantity worth measuring more precisely. State which conclusions fit the current uncertainty and how precise the measurement would need to be to distinguish them.
-- **Existing idea:** restate the proposed contribution as a question or falsifiable hypothesis. Identify what it changes relative to the closest work in the corpus.
+- **Exploration.** Derive a few questions from findings, tensions or untested assumptions in the corpus. Use the prompts that fit the evidence.
+  - What distinguishes exceptions hidden by the average from cases that follow the trend?
+  - When studies agree, check for shared data or assumptions and consider what independent evidence could test the conclusion.
+  - Before claiming a contradiction, compare definitions, conditions and uncertainty. Could both findings hold under different conditions? If authors interpret the same observations differently, ask where their predictions diverge.
+  - Where should an effect disappear if the explanation holds? Distinguish evidence of absence from an inconclusive test or an unstudied case.
+  - To transfer a published solution, identify the relationship it relies on and where that relationship might break down in the new setting.
+  - If measurement precision limits a judgment, name the quantity, the conclusions consistent with current uncertainty and the precision needed to distinguish them.
+- **Existing idea.** State the question behind the proposal and what it changes relative to the closest work. Before asking why an effect occurs, check whether the evidence establishes it under the proposed conditions. If uncertain, start with whether or when it occurs.
 
-When a question rests on an apparent anomaly, cite the theory, prior result, or measurement practice that grounds the expectation. State what was expected under which conditions and what was observed. If it is unclear whether the expectation applies under the observed conditions, frame that uncertainty as a research question.
+For a hypothesis, specify what it predicts under which conditions and what would count against it. Sharpen vague predictions such as “X affects Y” with a direction, ranking or boundary only where the rationale supports one. For estimation, name the unknown quantity and conditions.
 
-When deciding whether to pursue an anomaly, explain what learning its cause or scope would change about a scientific judgment or practical decision. If its significance is still unclear, identify the smallest observation that would help decide whether it merits further study.
+For an apparent anomaly, compare the observation with what theory, prior results or measurement practice predict. Cite the basis for that expectation. If its applicability under the observed conditions is uncertain, make that the question. Consider whether measurement or selection could explain the exception.
+
+For each candidate, cite the motivating evidence and explain how an answer could change a broader scientific judgment or practical decision. If its significance is unclear, identify the smallest observation that could show whether it merits further study. Let the user choose what to pursue.
 
 Ask about the user's goals, data, or resource constraints where these change the choice. Use known answers rather than restarting the interview.
 
@@ -65,7 +71,9 @@ Distinguish demonstrated findings, authors' interpretations, and new hypotheses.
 
 If existing results answer the question, cite them and stop without a draft. Otherwise identify the missing observation or comparison. If reanalysis of available data could settle the question, propose that alone and defer further work until the results are known.
 
-For each research task, specify what to measure or compare, how plausible outcomes would change the answer and what would leave it unresolved. For a hypothesis, distinguish supporting from contrary evidence. For characterization, say which conditions to vary and what pattern, boundary or degree of precision would matter. Drop tasks whose outcomes would all leave the scientific judgment unchanged. If none remain, explain why and stop without a draft.
+For each research task, specify what to measure or compare. If using a proxy, check what evidence links it to the target under the proposed conditions. If the link is uncertain, discuss with the user whether to investigate it or narrow the question to the measured quantity.
+
+Explain how plausible outcomes would change the answer and what would leave it unresolved. For a hypothesis, distinguish supporting from contrary evidence. For characterization, say which conditions to vary and what pattern, boundary or degree of precision would matter. Drop tasks whose outcomes would all leave the scientific judgment unchanged. If none remain, explain why and stop without a draft.
 
 Keep supporting tasks such as data preparation or baseline reproduction only if you can name the measurement or comparison that depends on them and explain why.
 
@@ -82,7 +90,7 @@ Keep pursuing questions answerable from the available material instead of ending
 
 Launch a fresh, independent read-only reviewer subagent using [the in-session agent platform](../lib/agent-platform.md) (never reuse any retrieval worker and never fall back to main-agent self-review; if independent reviewer subagent capability or capacity is unavailable, report the platform blocker and wait rather than bypassing Step 4). Give it the question, intended contribution, earlier findings, proposed tasks and how their outcomes bear on the answer, standard workflow, design choices with reasons and source locations, available data and compute budget. Ask it to inspect the evidence independently and report in chat.
 
-Have the reviewer ask what evidence or ability to interpret it would be lost by omitting each task. Require revision if nothing would be lost or if the design cannot address the stated uncertainty at the planned scale. The direction of the result can remain unknown.
+Have the reviewer ask what evidence or ability to interpret it would be lost by omitting each task. When the proposal claims to distinguish explanations, check whether they predict different observations under the proposed conditions. Require revision if a task adds nothing or the design cannot address the stated uncertainty at the planned scale. The direction of the result can remain unknown.
 
 Have the reviewer verify the basis for each method and numeric choice against the cited passage or derivation and flag unsupported choices for revision. Check that the design follows the cited standard workflow and that every step beyond it belongs to the novel component of an intended method contribution; treat any other added step (extra controls, sensitivity or robustness analyses, extra preprocessing) as a blocker to remove. Check data access, sample adequacy, and method assumptions against the project evidence, and verify that custom methods or method implementations appear only for the novel component of an intended method or package contribution or for a verified gap in off-the-shelf packages, tools, and project code. Estimate wall time and peak resource needs at the proposed scale, including repetitions, using relevant measurements or justified bounds and the available hardware. Identify the assumptions that could change the verdict.
 

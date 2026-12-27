@@ -42,6 +42,8 @@ See [exploration.py](examples/exploration.py) for CSV filtering and headless JSO
 - Give each shared name one defining cell. Return shared names as a tuple, pass them as consuming cell arguments and prefix cell-local names with `_`. Keep dependencies acyclic. Read widget values in downstream cells. Display the result as the last expression before the generated return.
 - Keep reactive updates free of writes. Share calculations across interactive, headless and export paths. For quantitative figures use one figure builder and apply [pc-plot's comparison and rendering criteria](../pc-plot/SKILL.md#design-and-review-the-comparison).
 - Set category order, axis limits, bins and colors before filtering. Label adaptive scales or rankings. Show groups together and use the selector for detail. Keep the full distribution visible and distinguish selected observations by shape or fill as well as color.
+- Distinguish controls that redefine the population from those that highlight a subset. Recompute denominators for population filters. For highlights, keep the denominator fixed and show the selected count against it.
+- When exploring simulated outcomes, let one draw ID select a complete outcome across linked panels. Keep the ensemble summary visible. If cycling through a subset, check displayed event frequencies against the full ensemble.
 - At a shared cutoff, report each group's selected count, total and fraction. For sensitivity analysis, align each group's qualifying fractions by cutoff. Mark the active value even at 0% and 100%. Label groups with no samples and omit their undefined fractions.
 
 ## Verify and hand off

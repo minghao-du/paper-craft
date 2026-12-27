@@ -39,17 +39,18 @@ Ask about choices that change which research question to pursue. Empirical quest
 
 ### Step 2: Shape the overview
 
-Organize the plan around these elements, adapting headings to the project:
-- **Research question and motivation:** What the project will investigate, why it matters, and the evidence motivating it.
-- **Intended contribution and scope:** What the research aims to clarify and which questions it covers.
-- **Existing findings:** Where results are available, summarize what was observed and the actual method and evidence needed to interpret it.
-- **Proposed work:** For each idea that has yet to be carried out and has no results, write only one or two sentences stating what to investigate and why it matters. A scientific comparison can express the idea. Do not turn it into an implementation plan with procedures, parameter settings, deliverables, or conditions for moving to another stage.
-- **Open questions and constraints:** Include uncertainties or constraints that affect the scientific direction.
-- **Sources:** Link the research materials supporting the overview rather than reproducing them.
+Lead with the main scientific question and group supporting questions beneath it. For example, put method validation under the inference it enables unless validation is itself the contribution. Adapt headings to the project.
 
-Apply this distinction within each research question, including when a finding motivates further work. For example, “We propose comparing divergence-time estimates with and without a mass-extinction event to assess how sensitive the inferred dates are to that assumption.”
+- **Question and motivation.** What remains unknown, and what does that prevent us from explaining or deciding? Use available evidence to show how the specific gap limits that broader judgment.
+- **Contribution and scope.** Explain what the proposed directions together could establish and what would remain open. If a prediction proves wrong, which inferences depend on it and what could we still learn? For an application, name the decision the findings could inform and any further evidence needed to act on them.
+- **Existing findings.** Summarize observations with the actual method and evidence needed to interpret them. On updates, identify which part of the original question each result answers, what remains open and which questions arose from the result.
+- **Proposed work.** Give each untested idea one or two sentences naming the comparison or question and what it could clarify, including follow-ups embedded among findings. Omit procedures, parameter settings, deliverables and conditions for moving to another stage.
+- **Open questions and constraints.** Place each consequential constraint beside the inference it limits. If the proposed work can answer only a narrower question, state it and leave the broader gap explicit.
+- **Sources.** Link the supporting materials.
 
-**Done:** A reader can identify the evidence behind existing findings and the scientific idea behind each proposed direction.
+For example, suppose the plan asks whether inferred divergence dates depend on a mass-extinction assumption. After the comparison, an update might read “Omitting the event shifted the estimated date from 72 to 73 million years ago. Both estimates could share a bias. Independent age constraints could test whether either date is plausible.”
+
+**Done:** A reader can trace each finding to evidence, each proposed direction to a specific uncertainty in the main question and each intended contribution to work that could support it.
 
 ### Step 3: Update the shared research state
 
@@ -64,7 +65,7 @@ A recorded plan does not authorize research execution.
 
 ### Step 4: Verify and report
 
-Read the updated state against the agreed question, motivation, contribution, scope, and open questions. Check each proposed passage against Step 2, including follow-ups embedded in sections with results. Condense any implementation detail introduced during writing.
+Read the updated state against the agreed question, motivation, contribution, scope and open questions. Move completed comparisons out of proposed work. For any planned replication, state what uncertainty it addresses. Apply Step 2 to follow-ups embedded among results and remove implementation detail from proposals.
 Check that local source links and the discovery pointer resolve, and that unrelated agent guidance is preserved.
 Report missing source access or broken references as gaps rather than implying they were verified.
 
