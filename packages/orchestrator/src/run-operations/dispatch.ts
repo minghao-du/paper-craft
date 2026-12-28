@@ -407,7 +407,7 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     }
     return state.workflow_snapshot.transition_policy ? path.resolve(item) : item;
   });
-  const { receipts: predecessors, reviewEvidence } = requiredPredecessors({
+  const { receipts: predecessors, reviewEvidence, resumeReceipt } = requiredPredecessors({
     workflow: state.workflow_snapshot,
     delivery: evaluation.nextDeliveryState,
     history: state.completed_stages,
@@ -519,6 +519,8 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
   delete parameters.review_evidence;
   if (reviewEvidence) parameters.review_evidence = reviewEvidence;
   if (task.logicalTask === "issue_work") {
+    delete parameters.resume_receipt;
+    if (resumeReceipt) parameters.resume_receipt = resumeReceipt;
     delete parameters.workspace_handoff;
     if (preparedRecord?.kind === "reuse_unmerged_feature" && resolvedBranch && resolvedCommit) {
       const pending = inspectWork({

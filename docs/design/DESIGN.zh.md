@@ -70,6 +70,8 @@ Orchestrator 根据当前 Codex 或 Antigravity 会话选择适配器。生命�
 }
 ```
 
+前序回执提供参考证据。在 `issue_delivery_v1` 策略下，获准重派 `issue_work` 时，内核只检查最近一次已完成的非辅助阶段。若议题和阶段均相同，且执行状态为 `blocked` 或 `failed`，内核将该回执去重纳入 `inputs.predecessor_receipts`，并在保留参数 `inputs.parameters.resume_receipt` 中标明其绝对路径。专业技能从这份回执恢复领域状态，编排器将相关佐证文件留给专业技能处理。
+
 该协议确立了两项运行不变量：
 
 - **标准精简提示词规范（约 15 行）**：派发 LLM 子 agent 时，提示词仅包含所分配的阶段名称、绝对信封路径、目录绑定指令和紧凑 JSON 返回要求。领域上下文、验收标准、前序回执和预算上限均直接从信封文件中读取，消除了提示词漂移。

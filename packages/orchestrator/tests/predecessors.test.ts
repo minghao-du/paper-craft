@@ -8,7 +8,7 @@ import {
 import { loadAndValidateWorkflow, requiredPredecessors } from "../src/workflow-policy/index.js";
 import { createTestDir } from "./helpers.js";
 
-it("binds landing to the current work, preserves replay and verifies only accepted deliveries", () => {
+it("binds retries and landing to current work, preserves replay and verifies only accepted deliveries", () => {
   const env = createTestDir("pc-predecessors-");
   const receipt_root = env.dir;
   const commit = "a".repeat(40);
@@ -16,12 +16,16 @@ it("binds landing to the current work, preserves replay and verifies only accept
   const request = (stage: string) => ({
     receipt_root, stage, request_id: stage, objective: "Deliver issue 100", workdir: receipt_root,
   });
-  function settle(task: ReturnType<typeof dispatchTask>, result: Record<string, unknown>) {
+  function settle(
+    task: ReturnType<typeof dispatchTask>,
+    result: Record<string, unknown>,
+    execution_status: "succeeded" | "blocked" | "failed" = "succeeded",
+  ) {
     fs.writeFileSync(task.receipt_path, "# Task receipt\n");
     completeDispatch({
       receipt_root,
       dispatch_id: task.dispatch_id,
-      report: { execution_status: "succeeded", result, receipt_path: task.receipt_path, summary: "Task complete" },
+      report: { execution_status, result, receipt_path: task.receipt_path, summary: "Task complete" },
     });
   }
   try {
@@ -33,7 +37,42 @@ it("binds landing to the current work, preserves replay and verifies only accept
       receipt_root, decision: "continue", reason: "Accept plan",
       plan_dispatch_id: plan.dispatch_id, next_stage: "stage_2_work",
     });
-    const work = dispatchTask(request("stage_2_work"));
+    const initial = request("stage_2_work");
+    const first = dispatchTask({ ...initial, parameters: { resume_receipt: plan.receipt_path } });
+    expect(loadEnvelope(first.envelope_path).inputs.parameters).not.toHaveProperty("resume_receipt");
+    settle(first, {}, "blocked");
+    const retry = () => resolveDecision({
+      receipt_root, decision: "continue", reason: "Retry authorized", next_stage: initial.stage,
+    });
+    retry();
+    const resume = { ...initial, request_id: "resume", predecessor_receipts: [plan.receipt_path] };
+    const stray = path.join(receipt_root, "notes.md");
+    fs.writeFileSync(stray, "Unregistered notes");
+    expect(() => dispatchTask({ ...resume, predecessor_receipts: [stray] })).toThrow(/does not match any completed stage/);
+    fs.unlinkSync(first.receipt_path);
+    expect(() => dispatchTask(resume)).toThrow(/does not exist/);
+    expect(inspectState({ receipt_root }).active_dispatch).toBeNull();
+    fs.writeFileSync(first.receipt_path, "# Task receipt\n");
+    const second = dispatchTask(resume);
+    expect(loadEnvelope(second.envelope_path).inputs).toMatchObject({
+      predecessor_receipts: [plan.receipt_path, first.receipt_path],
+      parameters: { resume_receipt: first.receipt_path },
+    });
+    settle(second, {}, "failed");
+    retry();
+    const next = {
+      ...initial, request_id: "retry", attempt_intent: "new" as const,
+      parameters: { resume_receipt: first.receipt_path },
+      predecessor_receipts: [path.relative(process.cwd(), second.receipt_path), first.receipt_path],
+    };
+    const work = dispatchTask(next);
+    expect(work.attempt).toBe(2);
+    expect(loadEnvelope(work.envelope_path).inputs).toMatchObject({
+      predecessor_receipts: [second.receipt_path, first.receipt_path],
+      parameters: { resume_receipt: second.receipt_path },
+    });
+    expect(dispatchTask(next)).toMatchObject({ launch_granted: false, envelope_path: work.envelope_path });
+    expect(dispatchTask(resume)).toMatchObject({ launch_granted: false, envelope_path: second.envelope_path });
     const result = { commit, quality_gates: "passed", self_review: passingReview, external_compute: "none" };
     settle(work, result);
     expect(() => dispatchTask(request("stage_3_verify"))).toThrow(/settled delivery sequence/);
@@ -65,6 +104,34 @@ it("binds landing to the current work, preserves replay and verifies only accept
   } finally {
     env.cleanup();
   }
+});
+
+it("resumes across auxiliary work but never reaches past another issue, main stage or settled work", () => {
+  const workflow = loadAndValidateWorkflow();
+  workflow.stages.push({
+    id: "prepare", logical_task: "workspace_prepare", provider: { type: "skill", target: "pc-workspace" },
+  });
+  const work = {
+    stage: "stage_2_work", issue_id: "100", execution_status: "blocked",
+    step_index: 1, dispatch_id: "work", receipt_path: "work.md", result: {},
+  };
+  const context = {
+    workflow, supplied: [],
+    delivery: {
+      rootIssueId: "100", currentIssueId: "100", rootBudgets: { delivery_attempts_used: 1, delivery_attempts_max: 3 },
+    },
+    task: {
+      stage: work.stage, logicalTask: "issue_work", issueId: "100", deliveryAttempt: 1,
+      environmentIntent: { kind: "reuse_unmerged_feature" as const, issueId: "100", branch: "issue-100" },
+    },
+  };
+  const later = { ...work, step_index: 2, dispatch_id: "later", receipt_path: "later.md" };
+  const after = (record: typeof work) => requiredPredecessors({ ...context, history: [work, record] });
+  expect(after({ ...later, stage: "prepare", execution_status: "succeeded" }))
+    .toEqual({ receipts: ["work.md"], resumeReceipt: "work.md" });
+  expect(after({ ...later, issue_id: "101" })).toEqual({ receipts: [] });
+  expect(after({ ...later, stage: "scope_replan" })).toEqual({ receipts: [] });
+  expect(after({ ...later, execution_status: "succeeded" })).toEqual({ receipts: [] });
 });
 
 it("rejects stale refactor handoffs and requires a matching execution for a merged refactor", () => {
@@ -102,7 +169,7 @@ it("rejects stale refactor handoffs and requires a matching execution for a merg
   const context = {
     workflow, delivery, supplied: [], history: [plan, land, execute], sourceId: "execute",
     task: {
-      issueId: "100", deliveryAttempt: 1, logicalTask: "pipeline_refactor_redeliver",
+      stage: redelivery.stage, issueId: "100", deliveryAttempt: 1, logicalTask: "pipeline_refactor_redeliver",
       environmentIntent: { kind: "reuse_unmerged_feature" as const, issueId: "100", branch: "feature", expectedHead: commit },
     },
   };
@@ -111,7 +178,7 @@ it("rejects stale refactor handoffs and requires a matching execution for a merg
   const verify = {
     ...context, planId: "plan", sourceId: "redeliver", history: [...context.history, redelivery],
     task: {
-      ...context.task, logicalTask: "issue_verify",
+      ...context.task, stage: "stage_3_verify", logicalTask: "issue_verify",
       environmentIntent: { kind: "detached_commit" as const, commit: redelivery.result.mergedCommit },
     },
   };

@@ -70,6 +70,8 @@ The Task Input Envelope adheres to a standardized 7-block schema (`schema_versio
 }
 ```
 
+Predecessor receipts provide reference evidence. On an authorized `issue_work` retry under `issue_delivery_v1`, the kernel selects the last non-auxiliary completion only if it was `blocked` or `failed` for the same issue and stage. It includes that receipt once in `inputs.predecessor_receipts` and marks its absolute path in the reserved `inputs.parameters.resume_receipt`. The specialist uses that receipt to recover domain state. The Orchestrator leaves supporting files to the specialist.
+
 This protocol establishes two operational invariants:
 
 - **Standardized slim prompt standard (~15 lines)**: When dispatching LLM subagents, the prompt contains only the assigned stage name, the absolute envelope path, directory binding instructions, and the compact JSON return requirement. Domain context, acceptance criteria, predecessor receipts, and budget limits are read directly from the envelope file, eliminating prompt drift.

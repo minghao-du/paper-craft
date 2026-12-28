@@ -1,6 +1,6 @@
 import { evaluateReview, type ReviewEvidence } from "../../../pr-evidence/src/review-policy.js";
 import { isValidCommitSha } from "../../../workspace/src/index.js";
-import { resolveCanonicalStage } from "./definition.js";
+import { isAuxiliaryStage, resolveCanonicalStage } from "./definition.js";
 import { resolveIntegratedCommit } from "./delivery-sequence.js";
 import { isAcceptedCompletion, validateItemDelivery, validateLandingRecord } from "./evidence-and-completion.js";
 import type { CompletionRecordView, DeliveryState, EvaluatedTask, WorkflowDefinition } from "./types.js";
@@ -19,7 +19,7 @@ interface EvidenceContext {
   history: readonly RecordView[];
   planId?: string;
   sourceId?: string;
-  task: Pick<EvaluatedTask, "logicalTask" | "issueId" | "deliveryAttempt" | "environmentIntent">;
+  task: Pick<EvaluatedTask, "stage" | "logicalTask" | "issueId" | "deliveryAttempt" | "environmentIntent">;
   commit?: string | null;
   supplied: string[];
 }
@@ -99,9 +99,25 @@ function verificationReceipts(context: EvidenceContext): string[] {
 export function requiredPredecessors(context: EvidenceContext): {
   receipts: string[];
   reviewEvidence?: ReviewEvidence;
+  resumeReceipt?: string;
 } {
   const { workflow, supplied, task, history } = context;
   if (workflow.transition_policy !== "issue_delivery_v1") return { receipts: supplied };
+  if (task.logicalTask === "issue_work") {
+    // A retry may consume a new attempt. Only auxiliary work is transparent:
+    // never search past a later success, another issue, or a change of stage.
+    const previous = history.findLast((record) =>
+      !isAuxiliaryStage(resolveCanonicalStage(workflow, record.stage)),
+    );
+    if (
+      previous?.stage === task.stage && previous.issue_id === task.issueId &&
+      (previous.execution_status === "blocked" || previous.execution_status === "failed")
+    ) {
+      const resumeReceipt = previous.receipt_path;
+      return { receipts: [...new Set([...supplied, resumeReceipt])], resumeReceipt };
+    }
+    return { receipts: supplied };
+  }
   if (task.logicalTask === "issue_land" || task.logicalTask === "pipeline_refactor_redeliver") {
     const work = landingWork(context, task.logicalTask === "issue_land" ? "issue_work" : "pipeline_refactor_execute");
     const receipt = work.receipt_path;
