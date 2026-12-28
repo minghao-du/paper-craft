@@ -100,11 +100,11 @@ function isMainEntry(): boolean {
 if (isMainEntry()) {
   main(process.argv.slice(2))
     .then((code) => {
-      process.exit(code);
+      process.exitCode = code;
     })
     .catch((err) => {
       console.error(String(err));
-      process.exit(1);
+      process.exitCode = 1;
     });
 }
 /* v8 ignore stop */

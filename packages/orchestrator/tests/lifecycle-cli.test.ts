@@ -17,6 +17,7 @@ import {
 } from '../src/run-operations/index.js';
 import {
   createTestDir,
+  LIFECYCLE_KERNEL_SCRIPT,
   runDispatchTaskCli,
   runLifecycleKernelCli,
 } from './helpers.js';
@@ -35,6 +36,90 @@ describe('Lifecycle Kernel CLI Verification', () => {
       'Usage: node --import tsx packages/orchestrator/src/cli.ts dispatch ' +
       '--receipt-root <absolute-directory> --request <absolute-json-path> [options]',
     );
+  });
+
+  it('pipes full job evidence and routing, and projects compact completion and dispatch replays', () => {
+    const env = createTestDir('pc-cli-pipe-');
+    const jobs = Array.from({ length: 720 }, (_, i) => ({
+      status: 'completed', job_id: String(i + 1), exit_code: '0:0',
+      provenance: `Job ${i + 1} produced results/job-${i}.tsv in fresh scratch.`,
+      artifact_delivery: { outcome: 'delivered', project_root: '/project',
+        verified_files: 1, checked_artifacts: [`/project/results/job-${i}.tsv`] },
+    }));
+    const result = { outcome: 'implemented', commit: 'a'.repeat(40), quality_gates: 'passed', self_review: passingReview };
+    function prepare(mode: string) {
+      const receipt_root = path.join(env.dir, mode);
+      initWorkflow({ receipt_root, root_issue: '42' });
+      const plan = dispatchTask({ receipt_root, request_id: 'plan', objective: 'Plan', workdir: env.dir });
+      fs.writeFileSync(plan.receipt_path, '# Plan\n');
+      completeDispatch({ receipt_root, report: {
+        execution_status: 'succeeded', result: { outcome: 'direct' },
+        receipt_path: plan.receipt_path, summary: 'Direct plan',
+      } });
+      resolveDecision({ receipt_root, decision: 'continue', reason: 'Accept plan',
+        plan_dispatch_id: plan.dispatch_id, next_stage: 'stage_2_work' });
+
+      const request = path.join(receipt_root, 'work.json');
+      fs.writeFileSync(request, JSON.stringify({
+        request_id: 'work', stage: 'stage_2_work', objective: 'Deliver', workdir: env.dir,
+      }));
+      const dispatchArgs = ['dispatch', '--receipt-root', receipt_root, '--request', request];
+      const dispatch = runLifecycleKernelCli([...dispatchArgs, '--compact']);
+      expect(dispatch.status, dispatch.stderr).toBe(0);
+      const work = JSON.parse(dispatch.stdout);
+      expect(work).toMatchObject({ replayed: false, launch_granted: true });
+      fs.writeFileSync(work.receipt_path, '# Work\n');
+      const base = { execution_status: 'succeeded', receipt_path: work.receipt_path, summary: 'Delivered' };
+      const incomplete = runLifecycleKernelCli(['complete', '--compact', '--receipt-root', receipt_root,
+        '--report', JSON.stringify({ ...base, result })]);
+      expect(incomplete.status, incomplete.stderr).toBe(0);
+      expect(JSON.parse(incomplete.stdout)).toMatchObject({
+        action: 'continue_same_dispatch', dispatch_id: work.dispatch_id, missing_evidence: ['external_compute'],
+      });
+      const report = path.join(receipt_root, 'report.json');
+      fs.writeFileSync(report, JSON.stringify({ ...base, result: { ...result, external_compute: jobs } }));
+      const completeArgs = ['complete', '--receipt-root', receipt_root, '--dispatch-id', work.dispatch_id, '--report', report];
+      return { work, dispatchArgs, completeArgs, statePath: path.join(receipt_root, 'state.json') };
+    }
+
+    try {
+      const standard = prepare('standard');
+      // Run the bootstrap with a real pipe. In-process console capture cannot detect premature exit.
+      const stdout = execFileSync(process.execPath, ['--import', 'tsx', LIFECYCLE_KERNEL_SCRIPT, ...standard.completeArgs],
+        { encoding: 'utf8', timeout: 10_000 });
+      const full = JSON.parse(stdout);
+      const next_action = { action: 'decide' };
+      expect(full.next_action).toEqual(next_action);
+      expect(full.result.external_compute).toEqual(jobs);
+      expect(full).not.toHaveProperty('replayed');
+      expect(JSON.parse(fs.readFileSync(standard.statePath, 'utf8')).completed_stages.at(-1)).toEqual(full);
+
+      const { completeArgs, dispatchArgs, statePath, work } = prepare('compact');
+      const summary = { dispatch_id: work.dispatch_id, external_compute_job_count: jobs.length, result };
+      const complete = (replayed: boolean) => {
+        const compact = runLifecycleKernelCli([...completeArgs, '--compact']);
+        expect(compact.status, compact.stderr).toBe(0);
+        expect(JSON.parse(compact.stdout)).toMatchObject({
+          ...summary, next_action, replayed, execution_status: full.execution_status, receipt_path: work.receipt_path,
+        });
+        expect(compact.stdout).not.toContain('artifact_delivery');
+      };
+      complete(false);
+      const saved = fs.readFileSync(statePath, 'utf8');
+      const recorded = JSON.parse(saved).completed_stages.at(-1);
+      expect(recorded.result).toEqual(full.result);
+      expect(recorded.next_action).toEqual(full.next_action);
+      complete(true);
+      const replay = runLifecycleKernelCli([...dispatchArgs, '--compact']);
+      expect(replay.status, replay.stderr).toBe(0);
+      expect(JSON.parse(replay.stdout)).toMatchObject({
+        completion: summary, next_action, replayed: true, launch_granted: false,
+      });
+      expect(replay.stdout).not.toContain('artifact_delivery');
+      expect(fs.readFileSync(statePath, 'utf8')).toBe(saved);
+    } finally {
+      env.cleanup();
+    }
   });
 
   it('rejects unknown options even when help is requested', () => {

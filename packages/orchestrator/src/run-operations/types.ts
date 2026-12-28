@@ -195,7 +195,14 @@ export interface DispatchOptions {
   rework_issue?: string | number | null;
 }
 
-interface DispatchResultFields {
+interface OperationView {
+  replayed?: boolean;
+  next_action?: NextAction;
+}
+
+export type CompletionView = Completion & OperationView & { external_compute_job_count?: number };
+
+interface DispatchResultFields extends OperationView {
   dispatch_id: string;
   step_index: number;
   envelope_path: string;
@@ -208,7 +215,7 @@ interface DispatchResultFields {
 export type DispatchResult = DispatchResultFields &
   (
     | { status: "handed_off" | "running"; launch_granted: boolean }
-    | { status: "completed"; launch_granted: false; completion: CompletedDispatch }
+    | { status: "completed"; launch_granted: false; completion: CompletionView }
   );
 
 export interface CompleteOptions {

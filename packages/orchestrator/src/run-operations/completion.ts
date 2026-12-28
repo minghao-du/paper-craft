@@ -24,10 +24,12 @@ import {
 import { compareCompleteReports, parseResolveOptions } from "./requests.js";
 import { parseReportInput, ProtocolError, isObject, isNonEmptyString } from "../protocol/index.js";
 import { applyControlDecision, isPaused, nextAction } from "./control.js";
-import { resolveDecision } from "./resolve.js";
+import { completionResponse } from "./responses.js";
+import { resolveOperation } from "./resolve.js";
 import type {
   CompactReport,
   CompletedDispatch,
+  CompletionView,
   CompleteOptions,
   DecisionRecord,
   ResolveOptions,
@@ -193,7 +195,8 @@ function completionDecision(
 
 export function completeDispatch(
   o: CompleteOptions,
-): CompletedDispatch | IncompleteWork {
+  { compact = false } = {},
+): CompletionView | IncompleteWork {
   const explicitId = o.dispatch_id?.trim();
   if (o.dispatch_id !== undefined && !explicitId) {
     throw new Error("--dispatch-id must be a non-empty string when provided");
@@ -283,20 +286,20 @@ export function completeDispatch(
     dispatchId = match.dispatch_id;
   }
 
+  function respond(current: RuntimeState, entry: CompletedDispatch, replayed: boolean) {
+    // A policy replay never reapplies steering. Manual workflows retain explicit resolve.
+    const skipSteering = replayed ? current.workflow_snapshot.transition_policy : entry.next_action;
+    if (!skipSteering && o.inline_resolve) {
+      const { state, record } = resolveOperation({ receipt_root: root, ...o.inline_resolve });
+      return completionResponse(state, { ...entry, decision_record: record }, replayed, compact);
+    }
+    return completionResponse(current, entry, replayed, compact);
+  }
+
   const settled = history.findLast((entry) => entry.dispatch_id === dispatchId);
   if (settled) {
     if (compareCompleteReports(settled, report)) {
-      if (state.workflow_snapshot.transition_policy) {
-        return settled;
-      }
-      if (o.inline_resolve) {
-        const decision_record = resolveDecision({
-          receipt_root: root,
-          ...o.inline_resolve,
-        });
-        return { ...settled, decision_record };
-      }
-      return settled;
+      return respond(state, settled, true);
     }
     throw new Error(
       `Conflicting report for already settled dispatch '${settled.dispatch_id}': execution_status, result, receipt_path, or summary differs. The recorded completion is unchanged.`,
@@ -567,15 +570,5 @@ export function completeDispatch(
     target_state: nextState,
   });
 
-  if (entry.next_action) return entry;
-
-  if (o.inline_resolve) {
-    const decision_record = resolveDecision({
-      receipt_root: root,
-      ...o.inline_resolve,
-    });
-    return { ...entry, decision_record };
-  }
-
-  return entry;
+  return respond(nextState, entry, false);
 }

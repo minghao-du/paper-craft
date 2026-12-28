@@ -91,6 +91,7 @@ const INIT_OPTIONS: Record<string, ArgOption> = {
 };
 
 const DISPATCH_OPTIONS: Record<string, ArgOption> = {
+  compact: { type: "boolean" },
   "receipt-root": {
     type: "string",
     valueLabel: "absolute-directory",
@@ -101,6 +102,7 @@ const DISPATCH_OPTIONS: Record<string, ArgOption> = {
 };
 
 const COMPLETE_OPTIONS: Record<string, ArgOption> = {
+  compact: { type: "boolean" },
   "receipt-root": { type: "string", valueLabel: "directory", required: true },
   "dispatch-id": { type: "string", valueLabel: "id" },
   report: { type: "string", valueLabel: "inline-json|file-path", required: true },
@@ -288,7 +290,7 @@ export function runCli(
       result = dispatchTask({
         ...requestRecord,
         receipt_root: receiptRoot,
-      } as DispatchOptions);
+      } as DispatchOptions, { compact: o.compact === true });
     } else if (command === "complete") {
       const reportArg = optStr(o, "report");
       if (!reportArg) throw new Error("--report is required");
@@ -340,7 +342,7 @@ export function runCli(
         dispatch_id: optStr(o, "dispatch_id"),
         report: reportText,
         ...(inlineResolve ? { inline_resolve: inlineResolve } : {}),
-      });
+      }, { compact: o.compact === true });
     } else if (command === "resolve") {
       const decision = optStr(o, "decision");
       const reason = optStr(o, "reason");
@@ -409,11 +411,11 @@ function isMainEntry(): boolean {
 if (isMainEntry()) {
   main(process.argv.slice(2))
     .then((code) => {
-      process.exit(code);
+      process.exitCode = code;
     })
     .catch((err) => {
       process.stderr.write(String(err) + "\n");
-      process.exit(1);
+      process.exitCode = 1;
     });
 }
 /* v8 ignore stop */

@@ -24,7 +24,7 @@ The Orchestrator's sole responsibilities are:
 1. Receiving the root Issue and goal from the user.
 2. Maintaining workflow runtime state exclusively via the lifecycle kernel helper (`packages/orchestrator/src/cli.ts`), never editing `<receipt_root>/state.json` directly.
 3. Requesting Task Input Envelopes and launch authorization from the kernel and launching specialist subagents through the platform adapter.
-4. Checking compact execution reports and consuming professional conclusions.
+4. Checking execution reports and consuming professional conclusions.
 5. Following the selected stage and deciding discretionary routes and repairs.
 6. Halting and presenting a Blocker Decision Board when blocked, failed, or when retry budgets expire. Request a concise blocker or decision-options summary from a specialist when needed for the board.
 
@@ -77,8 +77,7 @@ Use filenames:
 - Durable Markdown Receipt: `<receipt_root>/<step_index>-<task_name>-issue-<current_issue_id>-try-<attempt>.md`
 Assign a unique, increasing `step_index` to every invocation in the run and retain it on recovery; `task.attempt` (and `-try-<attempt>` in the receipt filename) reflects the active issue's current `delivery_attempt` (or replan count on replanning roles) rather than per-stage invocation count.
 Use the receipt basename as `dispatch_id`. Rework tasks also identify `original_dispatch_id`.
-The assigned absolute path authorizes the report write. Providers create parent directories as needed.
-Envelopes and receipts remain outside source checkouts and source commits.
+Before launch, assign a dedicated absolute JSON path `<receipt_root>/<step_index>-report.json` in the prompt, separate from the Markdown receipt. Keep it fixed for corrections within this dispatch. The assigned paths authorize these writes. Providers create parent directories as needed. Keep envelopes, reports and receipts outside source checkouts and commits.
 
 ### Standardized Slim Prompt Standard (~15 lines)
 
@@ -94,21 +93,13 @@ Instructions:
 2. Bind your execution to `environment.working_directory` (using `environment.primary_checkout` when referencing unlinked primary-repo assets), read `AGENTS.md` (or `CLAUDE.md` if absent) there plus any project/compute policies it references before running domain commands or editing repository files, and follow `<absolute_provider_skill_path>`. Project language rules for documentation/receipts do not override deterministic CLI-generated mechanical receipts.
 3. Complete the assigned objective adhering to `inputs.acceptance_criteria`.
 4. Ensure a durable Markdown receipt exists at `contract.receipt_path` matching `contract.receipt_template` — if a deterministic skill CLI already wrote it, preserve that file verbatim without translating, enriching, or rewriting it.
-5. Return ONLY the standard compact JSON execution report:
-```json
-{
-  "execution_status": "succeeded" | "blocked" | "failed",
-  "result": { "outcome": "<domain_outcome>", ... },
-  "receipt_path": "<assigned_receipt_path>",
-  "summary": "<one_sentence_summary>"
-}
-```
+5. Prepare the full JSON execution report with execution_status (succeeded, blocked or failed), result (all required evidence), receipt_path (assigned Markdown path) and summary (one sentence).
+6. For large reports, write that JSON to `<absolute_report_path>` and return only the same four fields with result limited to report_path (that absolute JSON path) and key conclusions. For small reports return only the full JSON inline.
 ```
 
 ### Execution Report Contract
 
-Save the full report using [the receipt template](templates/subagent-receipt.template.md).
-Return only this compact JSON object, with task-specific routing fields in `result`.
+The Markdown [receipt](templates/subagent-receipt.template.md) and machine-readable execution report serve different purposes. A small report can travel inline:
 
 ```json
 {
@@ -118,6 +109,8 @@ Return only this compact JSON object, with task-specific routing fields in `resu
   "summary": "Integrated acceptance verified"
 }
 ```
+
+Use the assigned file for large evidence such as per-job deliveries. Preserve every job and its original structured evidence in the full report. Return only a four-field message with identical status, receipt path and summary. Include `result.report_path` and the key conclusions needed for the stage (e.g. verified commit, outcome, blockers or recovery action). The path is a handoff instruction for the Orchestrator. Keep it out of the submitted evidence.
 
 - `succeeded` — The assigned evaluation or work produced a valid professional conclusion.
   Review findings, unmet acceptance criteria, and `out_of_scope` can all be valid conclusions.
@@ -139,25 +132,25 @@ such as the verified implementation commit or updated record paths.
 
 Before routing, check the four required fields (`execution_status`, `result`, `receipt_path`, and `summary`),
 the execution-status enum, an object-valued `result`, the assigned absolute receipt path, and a one-sentence summary.
-Check routing fields and reported execution environment against the dispatched task requirements.
+Match the worker and dispatch, any reported ID, the assigned nonempty Markdown receipt, and the reported environment to the grant. For file handoff, require the exact assigned JSON path and check the full report's identity, status, receipt path, summary and required conclusions against the message and task. Read only the fields needed for these checks and judgment. Leave bulk evidence validation to the kernel. For mismatched identities or inconsistent summaries, halt without submitting either version. Never submit a message summary, a compact CLI response or reconstructed evidence as the report.
 
 #### Same-Conversation Continuation for Incomplete Evidence
 
-1. Send the compact report to `complete`. An `action: "continue_same_dispatch"` response
+1. Submit the full report with `complete --compact --receipt-root "<receipt_root>" --dispatch-id "<dispatch_id>" --report "<absolute_report_path>"` (or pass the full inline JSON to `--report`). An `action: "continue_same_dispatch"` response
    identifies evidence to correct and leaves the dispatch open. Forward `missing_evidence` and
    `diagnostics` (when present) verbatim to the original worker via the adapter, and resubmit
-   that worker's corrected report with the same dispatch ID and assigned receipt path. Do NOT
+   that worker's corrected full report with the same dispatch ID and assigned paths. Recheck the updated handoff before resubmission. Do NOT
    inspect Paper-Craft source code or guess internal validation rules to diagnose the error
    yourself.
-2. For initial `issue_plan`, preserve the verified issue identities and dependencies in `result.plan.tasks` for a decomposed plan. Correct the compact report without repeating verified filing. Only accept a current `direct` or `decomposed` proposal after checking its evidence. An `out_of_scope` report calls for reassessment.
+2. For initial `issue_plan`, preserve the verified issue identities and dependencies in `result.plan.tasks` for a decomposed plan. Correct the full report without repeating verified filing. Only accept a current `direct` or `decomposed` proposal after checking its evidence. An `out_of_scope` report calls for reassessment.
 3. For `issue_work`, follow the [delivery evidence contract](../pc-issue-work/SKILL.md#task-outputs).
 4. For issue work and refactor execution, obtain [structured review evidence](../lib/project-quality.md#delivery-review-evidence) for the verified HEAD from the original worker. If a required review cannot run, have the worker return `blocked` with the recovery action.
 
 If the original worker is unreachable, follow [dispatch recovery](#dispatch-recovery).
 
-If a compact report is missing, unparseable, contradictory, or the referenced receipt file does not exist,
+If a report is missing, unparseable, contradictory, or the referenced receipt file does not exist,
 the Orchestrator follows Constitution's **Fail Fast**:
-- Pass a malformed but readable report for the known active dispatch to `complete --dispatch-id "<dispatch_id>"` so the helper can record the protocol error. The helper also records missing or empty assigned receipts for a correlated active dispatch. Missing or unreadable report files and conflicting IDs leave run state untouched. Never edit `state.json` directly.
+- Pass a malformed but readable full report for the known active dispatch to `complete --compact --dispatch-id "<dispatch_id>"` so the helper can record the protocol error. The helper also records missing or empty assigned receipts for a correlated active dispatch. Missing or unreadable report files and conflicting IDs leave run state untouched. Never edit `state.json` directly.
 - Halt immediately and present the Blocker Decision Board to the user with the observed defect and last confirmed state.
 - Do not dispatch speculative repair agents to guess missing conclusions.
 
@@ -188,25 +181,28 @@ Before creating task worktrees or dispatching stages, initialize or resume the r
 
 ### 3. Execution Loop
 
-For the default v3 workflow, submit the compact report to `complete` without routing flags. Follow `next_action` directly on new `init`, `complete`, and `resolve` responses; read `inspect.next_action` on resume without `init` or on replayed completions/decisions (which describe the historical step).
+Use `dispatch --compact` and `complete --compact` by default. For v3, submit the full report without routing flags.
+
+1. Handle `action: "continue_same_dispatch"` first. Return corrections to the original worker before any routing.
+2. Launch only on a fresh grant (`replayed: false` and `launch_granted: true`). `replayed` refers to the dispatch or completion. Even a fresh completion can include a historical inline `decision_record`. Never relaunch a replayed dispatch or route from a nested decision.
+3. Follow the top-level `next_action` on compact responses, including replays, and on `init` and fresh `resolve`. Use `inspect.next_action` on resume without `init`, replayed standalone decisions, or replayed noncompact operations.
 
 - `dispatch` supplies the selected `stage`. Request that stage and launch only on a fresh grant. When a selection is pending, the request may omit `stage`.
 - `decide` calls for the judgment or explicit settlement described in the workflow. Use `resolve` with the appropriate evidence and rationale. Never infer a deliverable diff from an absent baseline field.
 - `wait_user` requires a Decision Board and actual user input. `blocked` requires recovery or escalation. For `await_worker`, recover the existing worker. `finished` is terminal.
-- `action: "continue_same_dispatch"` takes precedence. Return the requested evidence corrections to the same worker.
 
 Snapshots without this policy retain explicit routing and caller-supplied predecessor lists.
 
 For each cognitive stage defined in the loaded workflow:
 1. **Identify Stage Contract, Scoped Predecessors & Resolve Provider**: Read the stage's `logical_stage`, `provider` (`type: "skill"`, `target`, `args`), inputs, expected revision, expected `result`, and routing rules. Before requesting a grant, check that the applicable target resolves to a readable absolute `SKILL.md` path. Use the bundled skill path for bundled providers and the installed skill location for custom providers. For v3, omit predecessor lists on both landing roles. Verification receives accepted plan, delivery, audit and refactor evidence automatically. Supply only additional external context there. For other roles, select directly relevant receipts, such as deliveries touching pipeline scope for audit. Missing required evidence blocks launch.
 2. **Dispatch and Launch (with Automatic `EnvironmentIntent`)**:
-   - Write the [dispatch request](#dispatch-request) with a JSON serializer, then run the [`dispatch` operation](#lifecycle-operations). The kernel automatically resolves the stage's state-driven `EnvironmentIntent` (`primary_checkout`, `fresh_feature_branch`, `reuse_unmerged_feature`, or `detached_commit`), prepares/validates the target directory via [Workspace lifecycle and dispatch](references/workspaces.md), and records the bound environment in `<step_index>-input.json`.
-   - Launch one fresh specialist subagent only from a response with `"launch_granted": true`. Resolve the returned provider target to its absolute installed `SKILL.md` path. Use that path and the returned envelope path with the [Standardized Slim Prompt](#standardized-slim-prompt-standard-15-lines).
+   - Write the [dispatch request](#dispatch-request) with a JSON serializer, then run the [`dispatch --compact` operation](#lifecycle-operations). The kernel automatically resolves the stage's state-driven `EnvironmentIntent` (`primary_checkout`, `fresh_feature_branch`, `reuse_unmerged_feature`, or `detached_commit`), prepares/validates the target directory via [Workspace lifecycle and dispatch](references/workspaces.md), and records the bound environment in `<step_index>-input.json`.
+   - Launch one fresh specialist subagent only on the fresh grant above. Resolve the returned provider target to its absolute installed `SKILL.md` path. Use that path and the returned envelope path with the [Standardized Slim Prompt](#standardized-slim-prompt-standard-15-lines).
    - Record the returned worker handle immediately in `<receipt_root>/<step_index>-worker.json` with `dispatch_id`, `platform`, and `worker_id`. Include the native parent session ID when the handle is session-scoped and the host exposes it. Serialize to JSON and publish atomically. Reuse an identical record and escalate a conflicting one. The adapter owns this recovery reference. Kernel state remains authoritative for dispatch and completion. Await the final report through the selected adapter.
    - If the response is lost or grants no launch, follow [Dispatch recovery](#dispatch-recovery).
 3. **Complete Dispatch, Verify Receipt & Settle/Route Inline**:
-   - Run `complete`. Inline steering flags remain available for explicit settlements and older workflows.
-     `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" complete --receipt-root "<receipt_root>" --report '<compact_json_report>' [--decision <continue|wait_user|halt|finish> --reason "<reason>" [--next-stage <stage>] [--plan-dispatch-id <dispatch_id>] [--landing-dispatch-id <dispatch_id>] [--no-change-dispatch-id <work_dispatch_id>] [--skip-stage <stage>]]`.
+   - Run `complete --compact` with the checked full report. Inline steering flags remain available for explicit settlements and older workflows.
+     `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" complete --compact --receipt-root "<receipt_root>" --dispatch-id "<dispatch_id>" --report "<absolute_report_path>" [--decision <continue|wait_user|halt|finish> --reason "<reason>" [--next-stage <stage>] [--plan-dispatch-id <dispatch_id>] [--landing-dispatch-id <dispatch_id>] [--no-change-dispatch-id <work_dispatch_id>] [--skip-stage <stage>]]`.
    - On `continue_same_dispatch`, follow the [same-conversation continuation](#same-conversation-continuation-for-incomplete-evidence) before routing.
    - The kernel validates report integrity (the 4 required fields), tags completion with the active dispatch's `issue_id`, physically verifies that the assigned receipt file exists on disk and is non-empty (`st_size > 0`), runs post-stage `workspace.verify` hygiene/integrity checks when applicable, and commits a deterministic decision together with its completion. Explicit settlement remains a separate decision even when requested inline. If malformed, missing, or empty, halt to the Decision Board.
    - Completing a task preserves any existing pause decision (`halt`/`wait_user`). If execution outcome is unknown or in flight, verify against original execution rather than guessing or restarting.
@@ -216,7 +212,7 @@ For each cognitive stage defined in the loaded workflow:
    - **Plan Acceptance Rule**:
      - Accept a completed planning result via `--decision continue --plan-dispatch-id <dispatch_id> --next-stage stage_2_work --reason "<reason>"` (inline on `complete` or via `resolve`). It references an existing succeeded completion record for `issue_plan` by its `dispatch_id`. Passing file paths, raw JSON, or the removed `--plan`/`--child-issue` parameters is rejected.
      - A `direct` planning result initializes a single-item delivery sequence containing `root_issue_id`. A `decomposed` planning result validates task dependencies and constructs the ordered sequence of child issues. In both cases, the first issue in the sequence becomes `current_issue_id`, and `current_stage` transitions to `next_stage`.
-     - **Idempotency & Replay**: Repeating the acceptance request with the identical `plan_dispatch_id` returns the previously accepted `DecisionRecord`. Current runtime state should always be queried via `inspect`. Replaying an acceptance request does not alter control status, does not unpause a subsequent halt/wait_user, and does not rewind stages.
+     - **Idempotency & Replay**: Repeating the acceptance request with the identical `plan_dispatch_id` returns the previously accepted `DecisionRecord`. Use the current route in the compact response or `inspect` after standalone `resolve` replay. Replaying an acceptance request does not alter control status, does not unpause a subsequent halt/wait_user, and does not rewind stages.
      - **Structural Replanning Boundary**: Structural replanning (modifying, adding, or deleting child tasks in an existing sequence) is outside this initial plan acceptance protocol and cannot overwrite an established delivery sequence via `plan_dispatch_id`. In-place implementation strategy adjustments route via regular `resolve`.
    - **Landing Acceptance Rule**: Accept a merged PR in `stage_2_land` via `--decision continue --landing-dispatch-id <dispatch_id> --reason "<reason>" [--next-stage <stage>] [--skip-stage <stage>]`. The referenced dispatch must be a succeeded completion record for `issue_land` (`pc-pr-land`) whose result satisfies `{ outcome: "landed", merged: true, mergedCommit: "<sha>" }`.
      - When unsettled child items remain in the delivery sequence, the kernel atomically records the landing, advances `current_issue_id` to the next unsettled child in topological order, and selects `stage_2_work` (unless overridden).
@@ -277,14 +273,16 @@ The lifecycle kernel (`packages/orchestrator/src/cli.ts`) provides five operatio
 
   - **`init`**: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" init --receipt-root "<receipt_root>" --root-issue <root_id> [--repo-dir <repo_dir>] [--require-config] [--force]`
     Creates workflow run state in `<receipt_root>/state.json` or resumes an existing run, returning the projected `RunInspection` view (including `next_action` on v3 workflows) without exposing internal `state.json` storage fields. When `--require-config` is passed on a new run, `init` validates `.paper-craft/workspace-config.json` in the same call. When an explicit `--receipt-root` already holds a saved run and `--force` is omitted, `init` restores directly from the saved snapshot without resolving project configuration or re-reading external workflow files, rejecting conflicting workflow locators or creation overrides. `init --force` only replaces an unused run directory (including corrupt initialization state with no dispatch artifacts); once work has been dispatched, use a new `--receipt-root` for a new run. Shortcut plan parameters (`--plan`, `--child-issue`, `--current-issue`, `--initial-stage`) are removed and rejected.
-  - **`dispatch`**: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" dispatch --receipt-root "<absolute_receipt_root>" --request "<absolute_request_path>"`
+  - **`dispatch`**: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" dispatch [--compact] --receipt-root "<absolute_receipt_root>" --request "<absolute_request_path>"`
     Automatically resolves the stage's `EnvironmentIntent` (`primary_checkout`, `fresh_feature_branch`, `reuse_unmerged_feature`, or `detached_commit`), prepares/validates the target Git environment, allocates the step index, and updates attempt budgets in one commit with the envelope and `handed_off` state. Returns `dispatch_id`, `status`, resolved `provider`, `envelope_path`, `receipt_path`, and `launch_granted`. The CLI `--receipt-root` flag is authoritative: task JSON cannot specify `receipt_root`. The skill performs the platform launch.
-  - **`complete`**: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" complete --receipt-root "<receipt_root>" --report '<compact_json|report_path>' [--dispatch-id <id>] [--decision <wait_user|continue|halt|finish> --reason "<reason>" ...]`
+  - **`complete`**: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" complete [--compact] --receipt-root "<receipt_root>" --report '<full_json|report_path>' [--dispatch-id <id>] [--decision <wait_user|continue|halt|finish> --reason "<reason>" ...]`
     Lifecycle validates `execution_status`, `result`, `receipt_path`, and `summary`. It uses `--dispatch-id` or the report's optional `dispatch_id`. If both are supplied, they must agree. With neither, the resolved `receipt_path` must uniquely match an assigned path in the active dispatch or completed history. Completing an active dispatch requires its assigned receipt to exist and be non-empty. Explicit inline `resolve` flags (`--decision`, `--reason`, `--next-stage`, `--plan-dispatch-id`, `--landing-dispatch-id`, `--no-change-dispatch-id`, `--skip-stage`) record the completion and then apply explicit steering. Only automatic decisions share the completion commit. A malformed report records `protocol_error` when `--dispatch-id` identifies the active dispatch. Unreadable report files and uncorrelated reports leave run state untouched. Identical reports replay a recorded completion even while a later dispatch is active. Conflicting reports are rejected.
   - **`resolve`**: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" resolve --receipt-root "<receipt_root>" --decision <wait_user|continue|halt|finish> --reason "<reason>" [--option "<option>"] [--next-stage <stage>] [--plan-dispatch-id <id>] [--landing-dispatch-id <id>] [--no-change-dispatch-id <work_dispatch_id>] [--skip-stage <stage>] [--suspend-owned-path <path> ...]`
     Records orchestrator steering decisions (v3 `resolve` responses include `next_action`, and `--decision finish` returns the decision record with `finalization` when present). Execution facts (`completed_stages`) and orchestrator decisions (`decisions`) are stored separately. Decisions are strictly constrained to `wait_user`, `continue`, `halt`, or `finish`; explicit stage selection uses `--decision continue --next-stage <stage>` (canonicalizing unique `logical_task` aliases and rejecting ambiguous ones identically to plan acceptance). `--skip-stage <stage>` skips a `discretionary` gate (`stage_4_refactor_audit`, `stage_3_verify`, or `stage_6_research_record`) when permitted by `inspect.gate_dispositions` and is rejected on `mandatory` gates. `--suspend-owned-path <path>` is repeatable on `resolve --decision continue` only after user confirmation to suspend `preserved` uncommitted work on the active issue's interrupted feature worktree. Plan acceptance requires `--decision continue --plan-dispatch-id <id> --next-stage stage_2_work --reason "<reason>"`, which references the recorded planning dispatch, constructs the delivery sequence, and behaves idempotently on repeated submissions without mutating active runtime state. Deprecated `--plan` and `--child-issue` parameters are removed and rejected. `plan_dispatch_id`, `landing_dispatch_id`, and `no_change_dispatch_id` are mutually exclusive dispatch-ID anchors for plan acceptance, PR landing settlement in `stage_2_land`, and no-change delivery settlement in `stage_2_work`; bare `resolve --decision continue` only resumes from a pause without mutating the delivery sequence or current stage. `--decision finish` executes checkpointed `closeTree` + `cleanup` deterministically in code before marking the run terminal.
   - **`inspect`**: `node --import "<paper-craft-root>/node_modules/tsx/dist/loader.mjs" "<paper-craft-root>/packages/orchestrator/src/cli.ts" inspect --receipt-root "<receipt_root>" [--json] [--field <path>]`
     Finishes any interrupted pending storage commit without changing workflow routing and returns the public `RunInspection` view (`next_action`, `current_stage`, `stage_status`, `orchestrator_decision`, `active_dispatch`, `last_decision`, `protocol_error`, active-issue `budgets`, `completed_stages_count`, `blocking_reasons`, `gate_dispositions`, `delivery_facts`, `finish_check`, and conditional `finalization` (containing `closure` and `cleanup`) and `delivery_sequence`; legacy read-only v1.0 runs add `legacy: true`; legacy finalization-stage workflows add top-level `cleanup`). `--field <path>` projects any defined dot-path or array index directly from this `RunInspection` view (e.g. `next_action`, `gate_dispositions`, `finish_check`, `finalization`).
+
+`--compact` changes output only. It adds `replayed` and the current policy route when available, except for unchanged evidence corrections. For accepted issue work it replaces job objects or arrays in `result.external_compute` with `external_compute_job_count` alongside `result` (inside `completion` on dispatch replay). The full record remains available without the flag. Blocked and failed reports retain their result and any workspace handoff for recovery.
 
 ### Runtime References
 
@@ -327,7 +325,7 @@ Pass all task parameters in the JSON request (without `receipt_root`, which is C
 
 Serialize calls that operate on the same run. The kernel checks request history before checking whether a new dispatch can proceed. Reusing the same `request_id` and original payload returns the existing dispatch with `launch_granted: false`, including the completion record if completed. Changing the payload under the same ID is rejected. `init --force` only replaces an unused run directory (including corrupt initialization state with no dispatch artifacts); once work has been dispatched, start a new run in a fresh `--receipt-root`.
 
-If a response is lost, use `inspect` or replay the original request. If completion is already recorded, use it to resume routing. Otherwise, match the saved worker record to the active dispatch ID and current platform before using its nonempty worker handle. For a session-scoped handle, confirm the originating session. If the session identity or handle is missing, require native launch evidence that uniquely ties the worker to the absolute envelope path. A matching task name in a new session is insufficient. Await in-flight execution and submit its verified final report to `complete`. A receipt by itself supplies evidence without establishing what compact report the original worker returned.
+If a response is lost, replay the original request with `--compact` or use `inspect`. Follow the current route. A replayed completion can belong to an older dispatch while `await_worker` refers to a later one. If the active identity is unclear, use `inspect --field active_dispatch`. For `await_worker` or an active dispatch without a policy route, match the saved worker record to the active dispatch ID and current platform before using its nonempty worker handle. For a session-scoped handle, confirm the originating session. If the session identity or handle is missing, require native launch evidence that uniquely ties the worker to the absolute envelope path. A matching task name in a new session is insufficient. Await in-flight execution and submit its verified final report to `complete`. A receipt by itself supplies evidence without establishing what full report the original worker returned.
 
 When the original execution or report cannot be verified, record the observed blocker with `resolve --decision halt` or `wait_user` and preserve the active dispatch and worker reference. Present the last confirmed state and the access or evidence needed to resume. A missing handle, a launch error with uncertain side effects, or an unreachable worker gives no authority to launch a replacement. A new request ID or `attempt_intent: "same"` cannot recover an earlier launch grant. A pause blocks new grants until `resolve --decision continue`. Previously granted dispatches can still execute and complete.
 

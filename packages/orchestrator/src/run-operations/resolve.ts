@@ -323,6 +323,11 @@ function withFinishFinalization(
 }
 
 export function resolveDecision(o: ResolveOptions): ResolveResult {
+  return resolveOperation(o).record;
+}
+
+// Inline completion needs the current state even when resolve replays an older decision.
+export function resolveOperation(o: ResolveOptions): { record: ResolveResult; state: RuntimeState } {
   const { hooks, ...rawWithoutHooks } = o as ResolveOptions &
     Record<string, unknown>;
   const options = parseResolveOptions(rawWithoutHooks);
@@ -344,7 +349,7 @@ export function resolveDecision(o: ResolveOptions): ResolveResult {
     accepted: DecisionRecord,
     label: string,
     dispatchId: string,
-  ): DecisionRecord => {
+  ): { record: DecisionRecord; state: RuntimeState } => {
     if (
       accepted.decision !== options.decision ||
       accepted.reason !== options.reason
@@ -373,7 +378,7 @@ export function resolveDecision(o: ResolveOptions): ResolveResult {
         `Conflicting ${label} acceptance retry for dispatch '${dispatchId}': skip_stages mismatch.`,
       );
     }
-    return accepted;
+    return { record: accepted, state };
   };
 
   if (options.no_change_dispatch_id) {
@@ -404,7 +409,7 @@ export function resolveDecision(o: ResolveOptions): ResolveResult {
       .reverse()
       .find((d) => d.decision === "finish");
     if (options.decision === "finish" && existing) {
-      return withFinishFinalization(existing, state.finalization);
+      return { record: withFinishFinalization(existing, state.finalization), state };
     }
     throw new Error(
       "Workflow is already finished. Use 'inspect' to read it, or start a new run in a new receipt root.",
@@ -446,7 +451,7 @@ export function resolveDecision(o: ResolveOptions): ResolveResult {
           "Inconsistent state: plan acceptance record exists but delivery sequence is missing.",
         );
       }
-      return accepted;
+      return { record: accepted, state };
     }
 
     if (state.active_dispatch) {
@@ -543,7 +548,7 @@ export function resolveDecision(o: ResolveOptions): ResolveResult {
       target_state: committed.state,
     });
 
-    return committed.record;
+    return committed;
   }
 
   // --- Regular Resolve Branch ---
@@ -1007,7 +1012,10 @@ export function resolveDecision(o: ResolveOptions): ResolveResult {
       target_state: committed.state,
     });
 
-    return withFinishFinalization(committed.record, committed.state.finalization);
+    return {
+      record: withFinishFinalization(committed.record, committed.state.finalization),
+      state: committed.state,
+    };
   }
 
   if (options.suspend_owned_paths?.length) {
@@ -1092,5 +1100,5 @@ export function resolveDecision(o: ResolveOptions): ResolveResult {
     target_state: committed.state,
   });
 
-  return committed.record;
+  return committed;
 }

@@ -14,6 +14,7 @@ import type {
   EnvironmentIntent,
   PreparedWorkspaceRecord,
 } from "../workflow-policy/types.js";
+import { dispatchResponse } from "./responses.js";
 import { createEnvelope } from "./envelope.js";
 import { toDeliveryState, applyNextDeliveryState } from "./domain-state.js";
 import {
@@ -221,7 +222,10 @@ function materializeEnvironmentIntent(params: {
   };
 }
 
-export function dispatchTask(options: DispatchOptions): DispatchResult {
+export function dispatchTask(
+  options: DispatchOptions,
+  { compact = false } = {},
+): DispatchResult {
   if (!options || typeof options !== "object" || Array.isArray(options)) {
     throw new Error("Dispatch options must be a JSON object");
   }
@@ -293,7 +297,7 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
           `Completed dispatch '${completed.dispatch_id}' is missing replay metadata.`,
         );
       }
-      return {
+      return dispatchResponse(state, {
         dispatch_id: completed.dispatch_id,
         step_index: completed.step_index,
         attempt: completed.attempt,
@@ -304,7 +308,7 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
         envelope_path: completed.envelope_path,
         receipt_path: completed.receipt_path,
         completion: completed,
-      };
+      }, compact);
     }
 
     if (active) {
@@ -318,7 +322,7 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
           `Active dispatch '${active.dispatch_id}' is missing replay metadata.`,
         );
       }
-      return {
+      return dispatchResponse(state, {
         dispatch_id: active.dispatch_id,
         step_index: active.step_index,
         attempt: active.attempt,
@@ -328,7 +332,7 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
         provider: active.provider,
         envelope_path: active.envelope_path,
         receipt_path: active.receipt_path,
-      };
+      }, compact);
     }
   }
 
@@ -619,7 +623,7 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     },
   });
 
-  return {
+  return dispatchResponse(nextState, {
     dispatch_id: dispatchId,
     step_index: step,
     envelope_path: envelopePath,
@@ -629,5 +633,5 @@ export function dispatchTask(options: DispatchOptions): DispatchResult {
     launch_granted: true,
     stage: task.stage,
     provider: task.provider,
-  };
+  }, compact);
 }

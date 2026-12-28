@@ -50,7 +50,7 @@ The Orchestrator chooses the adapter from the current Codex or Antigravity sessi
 
 ## Configuration and structured data
 
-Project-defined configuration, workflow definitions, state snapshots, task inputs, and compact execution reports use JSON. Use JSONL only for append-only event or log records and keyed reference catalogs (`refs.jsonl`) that benefit from line-oriented diffs and Git merges, with one complete JSON value per line. JSONL is not a configuration format. Existing project-defined YAML is migrated to JSON; do not introduce YAML for these files. Formats required by external tools, including package-manager files, platform skill metadata, and downstream Snakemake or Conda files, follow those tools' contracts. Markdown instructions and durable receipts remain Markdown.
+Project-defined configuration, workflow definitions, state snapshots, task inputs, and execution reports use JSON. Use JSONL only for append-only event or log records and keyed reference catalogs (`refs.jsonl`) that benefit from line-oriented diffs and Git merges, with one complete JSON value per line. JSONL is not a configuration format. Existing project-defined YAML is migrated to JSON; do not introduce YAML for these files. Formats required by external tools, including package-manager files, platform skill metadata, and downstream Snakemake or Conda files, follow those tools' contracts. Markdown instructions and durable receipts remain Markdown.
 
 ## Task input envelope
 
@@ -74,7 +74,7 @@ Predecessor receipts provide reference evidence. On an authorized `issue_work` r
 
 This protocol establishes two operational invariants:
 
-- **Standardized slim prompt standard (~15 lines)**: When dispatching LLM subagents, the prompt contains only the assigned stage name, the absolute envelope path, directory binding instructions, and the compact JSON return requirement. Domain context, acceptance criteria, predecessor receipts, and budget limits are read directly from the envelope file, eliminating prompt drift.
+- **Standardized slim prompt standard (~15 lines)**: When dispatching LLM subagents, the prompt contains only the assigned stage name, absolute envelope, skill and report paths, directory binding instructions, and the JSON handoff requirements. Domain context, acceptance criteria, predecessor receipts, and budget limits are read directly from the envelope file, eliminating prompt drift.
 - **Atomic write and isolation**: Envelopes and state files are written atomically using temporary files, buffer flush, fsync, and atomic replace within `<receipt_root>`. `<receipt_root>` resides outside disposable git worktrees to prevent accidental deletion during branch switches or worktree pruning.
 
 ## Deterministic steps within skills
@@ -124,14 +124,18 @@ Every execution provider concludes by fulfilling the Unified Receipt Contract ac
 
 The contract enforces dual reporting:
 
-- **Compact execution report**: A machine-parseable JSON object returned by the skill agent. `execution_status` is strictly constrained to `"succeeded"`, `"blocked"`, or `"failed"`. Valid professional conclusions (including rework findings or `out_of_scope`) report `"succeeded"`, reserving `"blocked"` for unmet prerequisites and `"failed"` for unrecoverable crashes. The `result` object contains domain-specific routing outcomes (including `research_state_impact` on implementation/verification/refactor outcomes).
-- **Durable disk receipt (Markdown)**: Follow `subagent-receipt.template.md` at `contract.receipt_path` to record incremental decisions, verification logs, Git revisions, modified artifacts and relevant predecessor references. Where review applies, include scope, findings and dispositions, re-review or reuse evidence and reasons for skips. Omit duplicate `state.json` metadata and compact report JSON.
+- **Execution report**: A machine-parseable JSON object returned by the skill agent. `execution_status` is strictly constrained to `"succeeded"`, `"blocked"`, or `"failed"`. Valid professional conclusions (including rework findings or `out_of_scope`) report `"succeeded"`, reserving `"blocked"` for unmet prerequisites and `"failed"` for unrecoverable crashes. The `result` object contains domain-specific routing outcomes (including `research_state_impact` on implementation/verification/refactor outcomes).
+- **Durable disk receipt (Markdown)**: Follow `subagent-receipt.template.md` at `contract.receipt_path` to record incremental decisions, verification logs, Git revisions, modified artifacts and relevant predecessor references. Where review applies, include scope, findings and dispositions, re-review or reuse evidence and reasons for skips. Omit duplicate `state.json` metadata and execution report JSON.
 
 For delivery acceptance, `result.self_review` records engineering and scientific review separately. Independent reviews require reviewer identity and a passing verdict. Reuse also requires a reference to the original review and an applicability rationale. Inline engineering review and inapplicable scientific review each require a reason. A bare `completed` declaration cannot satisfy acceptance.
+
+Small reports can travel inline. For large reports the Orchestrator assigns a separate absolute JSON path before launch. The worker writes the full report there, preserving each job and its original delivery evidence. Its four-field message carries the same status, Markdown receipt path and summary, with `result.report_path` and key conclusions in `result`. The Orchestrator verifies dispatch identity, receipt, message consistency and required conclusions, then submits the full report via `complete --dispatch-id <id> --report <path>`. The message alone cannot satisfy the evidence contract.
 
 The Orchestrator checks all four report fields and the assigned receipt file. Correctable gaps in delivery evidence trigger `continue_same_dispatch`. Unparseable reports and missing receipts follow protocol error recovery.
 
 `run-operations` correlates `complete` to the active dispatch or completed history in the loaded run snapshot. The caller and report may each supply a dispatch ID and must agree if both do. Without either ID, the resolved report receipt path must match exactly one assigned receipt path. An unparseable report requires an explicit ID for `run-operations` to record a protocol error against the active dispatch.
+
+The kernel stores the full execution record. The Orchestrator normally requests `dispatch --compact` and `complete --compact` for a view of the operation result and current execution state. Accepted issue work exposes `external_compute_job_count` alongside `result` in place of job payloads. Blockers and failures retain recovery details. Handle evidence corrections first. Otherwise `replayed` identifies historical results and the top-level policy `next_action` gives the current route even on replay. Only a fresh grant permits launch. Default output remains unchanged. Use `inspect` for current routing after replaying standalone `resolve` or noncompact operations.
 
 ## Workspace ownership
 

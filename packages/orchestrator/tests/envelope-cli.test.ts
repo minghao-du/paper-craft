@@ -6,12 +6,14 @@
  * state inheritance, as well as boundary and corner cases (B2.1-B2.8).
  */
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { dispatchTask, initWorkflow } from '../src/run-operations/index.js';
 import {
   createTestDir,
+  ENVELOPE_SCRIPT,
   writeManualWorkflow,
   runEnvelopeCli,
   runLifecycleKernelCli,
@@ -126,6 +128,7 @@ describe('Task Input Envelope Core Features', () => {
     const prepRes = runDispatchTaskCli(testEnv.dir, {
       stage: 'issue_verify',
       objective: 'Run acceptance tests',
+      parameters: { context: 'synthetic evidence '.repeat(20_000) },
       provider: {
         type: 'skill',
         target: 'pc-issue-verify',
@@ -141,9 +144,10 @@ describe('Task Input Envelope Core Features', () => {
     expect(showText.stdout).toMatch(/Task: (stage_3_verify|issue_verify) \(step 1, attempt 1\)/);
     expect(showText.stdout).toContain('Provider: skill -> pc-issue-verify');
 
-    const showJson = runEnvelopeCli(['show', envelopePath, '--json']);
-    expect(showJson.status).toBe(0);
-    const parsed = JSON.parse(showJson.stdout);
+    const stdout = execFileSync(process.execPath, ['--import', 'tsx', ENVELOPE_SCRIPT, 'show', envelopePath, '--json'],
+      { encoding: 'utf8', timeout: 10_000 });
+    const parsed = JSON.parse(stdout);
+    expect(parsed).toEqual(JSON.parse(fs.readFileSync(envelopePath, 'utf8')));
     expect(parsed.task.logical_stage).toBe('stage_3_verify');
   });
 

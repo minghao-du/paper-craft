@@ -1,6 +1,6 @@
 # Subagent Receipt
 
-Write only incremental evidence produced by this dispatch. Do not duplicate run metadata already recorded in `state.json` (such as `root_issue_id`, `attempt`, or `budgets`), `N/A` boilerplate rows, or a verbatim copy of the compact JSON report.
+Write only incremental evidence produced by this dispatch. Do not duplicate run metadata already recorded in `state.json` (such as `root_issue_id`, `attempt`, or `budgets`), `N/A` boilerplate rows, or a verbatim copy of the JSON execution report.
 
 ## Summary & Decisions
 

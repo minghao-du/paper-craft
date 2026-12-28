@@ -50,7 +50,7 @@ Orchestrator 根据当前 Codex 或 Antigravity 会话选择适配器。生命�
 
 ## 配置与结构化数据
 
-项目自定义的配置、工作流定义、状态快照、任务输入和紧凑执行报告统一使用 JSON。JSONL 仅用于逐条追加的事件或日志，以及需要面向行差异比较与 Git 合并的按键索引文献目录（`refs.jsonl`），每行是一个完整的 JSON 值，不作为配置格式。现有项目自定义 YAML 迁为 JSON，此类文件不再新增 YAML。外部工具要求的格式，包括包管理器文件、平台技能元数据以及下游 Snakemake 或 Conda 文件，遵循相应工具的契约。Markdown 指令和持久回执继续使用 Markdown。
+项目自定义的配置、工作流定义、状态快照、任务输入和执行报告统一使用 JSON。JSONL 仅用于逐条追加的事件或日志，以及需要面向行差异比较与 Git 合并的按键索引文献目录（`refs.jsonl`），每行是一个完整的 JSON 值，不作为配置格式。现有项目自定义 YAML 迁为 JSON，此类文件不再新增 YAML。外部工具要求的格式，包括包管理器文件、平台技能元数据以及下游 Snakemake 或 Conda 文件，遵循相应工具的契约。Markdown 指令和持久回执继续使用 Markdown。
 
 ## 任务输入信封
 
@@ -74,7 +74,7 @@ Orchestrator 根据当前 Codex 或 Antigravity 会话选择适配器。生命�
 
 该协议确立了两项运行不变量：
 
-- **标准精简提示词规范（约 15 行）**：派发 LLM 子 agent 时，提示词仅包含所分配的阶段名称、绝对信封路径、目录绑定指令和紧凑 JSON 返回要求。领域上下文、验收标准、前序回执和预算上限均直接从信封文件中读取，消除了提示词漂移。
+- **标准精简提示词规范（约 15 行）**：派发 LLM 子 agent 时，提示词仅包含所分配的阶段名称、信封、技能和报告的绝对路径、目录绑定指令和 JSON 交接要求。领域上下文、验收标准、前序回执和预算上限均直接从信封文件中读取，消除了提示词漂移。
 - **原子写入与环境隔离**：信封与状态文件在 `<receipt_root>` 内通过临时文件、缓冲区刷新、fsync 和原子替换进行安全写入。`<receipt_root>` 位于可丢弃的 Git worktree 外部，以防止在分支切换或 worktree 修剪期间被意外删除。
 
 ## 技能内部的确定性步骤
@@ -124,14 +124,18 @@ Issue 发布负责原样提交草稿，并在创建成功后归档。规划和�
 
 该协议强制实行双重报告机制：
 
-- **紧凑执行报告**：机器可解析的 JSON 对象，由 skill 的 agent 返回。`execution_status` 严格限定为 `"succeeded"`、`"blocked"` 或 `"failed"`。有效的专业结论（包括返工结论或 `out_of_scope`）均上报 `"succeeded"`，`"blocked"` 仅用于未满足的前置条件，`"failed"` 用于无法恢复的崩溃。`result` 对象包含领域特定的路由结果（包括实现/验证/重构结果中的 `research_state_impact`）。
-- **持久磁盘回执（Markdown）**：遵循 `subagent-receipt.template.md`，在 `contract.receipt_path` 记录本次决策、验证日志、Git 版本、修改产物和相关前序引用。涉及审查时，还要记录审查范围、发现及处置、复审或复用依据以及跳过理由。无需复制 `state.json` 元数据或紧凑报告 JSON。
+- **执行报告**：机器可解析的 JSON 对象，由 skill 的 agent 返回。`execution_status` 严格限定为 `"succeeded"`、`"blocked"` 或 `"failed"`。有效的专业结论（包括返工结论或 `out_of_scope`）均上报 `"succeeded"`，`"blocked"` 仅用于未满足的前置条件，`"failed"` 用于无法恢复的崩溃。`result` 对象包含领域特定的路由结果（包括实现/验证/重构结果中的 `research_state_impact`）。
+- **持久磁盘回执（Markdown）**：遵循 `subagent-receipt.template.md`，在 `contract.receipt_path` 记录本次决策、验证日志、Git 版本、修改产物和相关前序引用。涉及审查时，还要记录审查范围、发现及处置、复审或复用依据以及跳过理由。无需复制 `state.json` 元数据或执行报告 JSON。
 
 验收交付时，`result.self_review` 分别记录工程和科学审查。独立审查需要审查者标识和通过结论。复用时还需引用原始审查并解释适用性。行内工程审查或科学审查不适用时须说明理由。仅声明 `completed` 无法满足验收要求。
 
-Orchestrator 校验报告的四个字段及指定回执文件。可补正的交付证据缺口触发 `continue_same_dispatch`。报告无法解析或回执缺失时，按协议错误恢复流程处理。
+小型报告可内联返回。大型报告由编排器在启动前另行指定 JSON 文件的绝对路径。执行者将完整报告写入该文件，保留每项作业及其原始交付证据。四字段消息中的状态、Markdown 回执路径和摘要与文件一致，`result` 中仅提供 `report_path` 和关键结论。编排器核对派发身份、回执、消息与报告的一致性及所需结论后，通过 `complete --dispatch-id <id> --report <path>` 提交完整报告。消息本身不能替代交付证据。
+
+编排器校验报告的四个字段及指定回执文件。可补正的交付证据缺口触发 `continue_same_dispatch`。报告无法解析或回执缺失时，按协议错误恢复流程处理。
 
 `run-operations` 在已加载的运行快照中，将 `complete` 关联到活动派发或已完成的历史记录。调用方和报告均可提供派发 ID，若同时提供则必须一致。若均未提供，解析后的报告回执路径必须恰好匹配一个已分配的回执路径。报告无法解析时，`run-operations` 需要根据显式提供的 ID 才能为活动派发记录协议错误。
+
+内核保存完整执行记录。编排器通常通过 `dispatch --compact` 和 `complete --compact` 查看操作结果及当前执行状态。通过校验的议题实现结果在 `result` 同层提供 `external_compute_job_count`，省略作业明细。阻塞和失败结果保留恢复信息。优先处理补证请求。其他响应通过 `replayed` 标明是否重放历史结果，策略给出的顶层 `next_action` 在重放时也指向当前路由。只有新授予的启动许可允许启动任务。默认输出保持不变。重放独立的 `resolve` 或未启用紧凑输出的操作后，通过 `inspect` 查询当前路由。
 
 ## 工作空间归属
 

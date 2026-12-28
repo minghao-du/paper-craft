@@ -38,6 +38,7 @@ and durable execution receipts:
     ├── 01-input.json                   # Step 1 Task Input Envelope
     ├── 01-stage_1_plan-issue-1-try-1.md # Step 1 Receipt
     ├── 02-input.json                   # Step 2 Task Input Envelope
+    ├── 02-report.json                  # Step 2 full execution report when large
     ├── 02-stage_2_work-issue-1-try-1.md # Step 2 Receipt
     └── ...
 ```
@@ -94,27 +95,7 @@ The envelope encapsulates 7 mandatory sections:
 7. `schema_version`: `"1.0"`
 
 ### Binding Execution Across Providers
-- **Skill Providers (Subagents)**:
-  Dispatched with the Standardized Slim Prompt directing the agent to read the envelope:
-  ```markdown
-  You are the specialist agent executing stage: `<logical_stage>`.
-  Task Input Envelope: `<receipt_root>/<step_index>-input.json`
-
-  Instructions:
-  1. Read the Task Input Envelope at the path above to obtain your full task context, inputs, predecessor receipts, environment, and contract requirements.
-  2. Bind your execution to `environment.working_directory` (using `environment.primary_checkout` when referencing unlinked primary-repo assets), read `AGENTS.md` (or `CLAUDE.md` if absent) there plus any project/compute policies it references before running domain commands or editing repository files, and follow the specialized instructions in the installed `<skill_name>` skill’s `SKILL.md`. Project language rules do not override deterministic CLI-generated mechanical receipts.
-  3. Complete the assigned objective adhering to `inputs.acceptance_criteria`.
-  4. Ensure a durable Markdown receipt exists at `contract.receipt_path` matching `contract.receipt_template` — if a deterministic skill CLI already wrote it, preserve that file verbatim without translating, enriching, or rewriting it.
-  5. Return ONLY the standard compact JSON execution report:
-  ```json
-  {
-    "execution_status": "succeeded" | "blocked" | "failed",
-    "result": { "outcome": "<domain_outcome>", ... },
-    "receipt_path": "<assigned_receipt_path>",
-    "summary": "<one_sentence_summary>"
-  }
-  ```
-  ```
+Use the [standardized slim prompt](../SKILL.md#standardized-slim-prompt-standard-15-lines) with the absolute envelope, skill and dispatch-specific report paths.
 
 ### Directory Binding Contract
 Supply `environment.working_directory` as an explicit absolute directory. Bind the native launch directory when
@@ -133,37 +114,7 @@ state blocks professional execution and follows the fail-fast halt protocol.
 
 ## Unified Receipt Contract
 
-Every execution provider (Specialist Subagent) MUST adhere to the Unified Receipt Contract upon completing execution.
-
-### Compact Execution Report (stdout)
-Return only this compact JSON object on standard output:
-```json
-{
-  "execution_status": "succeeded" | "blocked" | "failed",
-  "result": {
-    "outcome": "<domain_outcome>",
-    "worktree": "/path/to/worktree",
-    "commit": "<commit_sha>"
-  },
-  "receipt_path": "/absolute/path/to/receipt.md",
-  "summary": "<one-sentence summary of work performed and result>"
-}
-```
-
-- `succeeded`: The assigned evaluation or work produced a valid professional conclusion. Review findings, unmet
-  acceptance criteria, and `out_of_scope` can all be valid conclusions.
-- `blocked`: A missing prerequisite, access barrier, or environment conflict prevents completing the assigned task.
-  Preserves partial findings and identifies required intervention.
-- `failed`: An execution error or unrecoverable defect prevents a reliable result.
-
-### Physical Markdown Receipt
-The provider must ensure a complete Markdown receipt exists at `contract.receipt_path` conforming to `subagent-receipt.template.md`.
-Receipts record only incremental evidence produced by the dispatch (`## Summary & Decisions`, `## Verification Evidence`, `## Artifacts & Findings`) without duplicating `state.json` metadata headers or compact report JSON.
-
-### Protocol Verification Gate
-The Orchestrator checks all 4 report fields (`execution_status`, `result`, `receipt_path`, `summary`) and verifies the
-physical presence of the receipt file. If the report is unparseable, missing, or contradictory, the Orchestrator
-immediately records the defect via `packages/orchestrator/src/cli.ts complete` and halts to the Blocker Decision Board without guessing missing conclusions.
+Follow the [execution report contract](../SKILL.md#execution-report-contract) and [protocol checks](../SKILL.md#report-checks-and-protocol-integrity). Keep the full JSON report separate from the Markdown receipt at `contract.receipt_path`. A large report travels by file. Its message summary cannot serve as input to `complete`.
 
 ---
 

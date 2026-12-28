@@ -8,5 +8,5 @@ export * from "./envelope.js";
 export * from "./init.js";
 export * from "./dispatch.js";
 export * from "./completion.js";
-export * from "./resolve.js";
+export { resolveDecision } from "./resolve.js";
 export * from "./inspect.js";
