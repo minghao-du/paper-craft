@@ -93,7 +93,7 @@ Use for greenfield pipeline design or `/pc-issue-next` `planning-only` invocatio
 
 ### Remote execution and verification
 
-Apply the [deployment selection](references/architecture.md#deployment-selection) to planning, smoke tests, production and recovery. Adapt the command examples to the configured launcher and platform. Check the actual client tools needed by dry-runs and audits before selecting the execution node.
+For experiments, apply [experiment execution](../lib/experiment-execution.md) to the whole DAG. Apply the [deployment selection](references/architecture.md#deployment-selection) to planning, smoke tests, production and recovery. Adapt the command examples to the configured launcher and platform. Check the actual client tools needed by dry-runs and audits before selecting the execution node.
 
 - **Before delivery**, check idempotence by repeating the completed target with `-n` in the original run with the same launcher, profile, configuration, paths and intact `.snakemake/` metadata. Investigate unexpected jobs before accepting the run.
 - **After delivery or in a fresh checkout**, follow [durable input and result verification](../pc-workspace/references/remote-delivery.md#durable-inputs-and-verification). Check inputs passed via parameters or manifests even when the DAG omits them. If a dry-run targets durable outputs, keep them read-only and inspect all rebuild reasons. A fresh DAG can lack prior metadata. A no-op alone cannot establish provenance. Never force a match by retiming inputs, deleting metadata, restricting triggers to `mtime` or marking all inputs ancient.

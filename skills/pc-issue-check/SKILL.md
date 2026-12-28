@@ -34,13 +34,13 @@ Read the target file. If the file does not exist or cannot be read, fail fast wi
 
 The subagent executes the following concrete investigations:
 1. **Reference & Symbol Verification**: For every file path, directory, function name, config key, and CLI flag mentioned in the draft:
-   - Check file existence (`git ls-files --error-unmatch <path>` or local read).
+   - Check existing sources in place using the [reference index](../lib/issue-brief.md#reference-index). Batch remote checks and distinguish planned outputs from missing inputs.
    - Trace CLI flags to their parser definitions and consumers to ensure they exist, parse, and are not dead knobs or defaults.
 2. **Code Reuse Check**: Search the existing codebase (`packages/`, `skills/`, scripts, pipelines) for helpers, utilities, or workflows that already solve part of the proposed work. Identify opportunities to simplify the draft and shrink scope.
 3. **Duplicate & In-Flight Work Search**:
    - Run `gh issue list --state all --search "<keywords>" --limit 30` using 3–5 key terms from the draft. Flag open duplicates, overlapping parent/child scopes, or closed issues that already solved the deliverable.
    - Run `gh pr list --state open --limit 50` to check for open PRs touching the same components or files.
-4. **Cost & Complexity Arithmetic**: For any algorithmic complexity claims (e.g., $O(N \log N)$), memory bounds, or execution runtime claims, calculate concrete numbers for expected real-world input scales. Flag claims that fail basic arithmetic by >2x or encounter scaling cliffs.
+4. **Cost & Complexity Arithmetic**: For any algorithmic complexity claims (e.g., $O(N \log N)$), memory bounds, or execution runtime claims, check the supporting arithmetic at the proposed scale. Calculate missing or disputed estimates. Flag estimates treated as deadlines, arithmetic discrepancies over 2× and scaling cliffs.
 5. **Decision rationale**: Apply the [decision rationale](../lib/issue-brief.md#decision-rationale) to the full draft, including consequential defaults found in referenced configurations or tools. For each choice, check what the cited passage actually supports or trace the stated derivation. Flag missing grounds, citations that support only part of a claim, and specialized methods whose stated requirement the common method already meets.
 
 The subagent returns a consolidated fact-check report citing exact file paths, lines, and commands executed.
@@ -145,7 +145,7 @@ After modifying the file:
 ## Quality Requirements & Completion Criteria
 
 1. **Explicit File Input**: Always requires user-provided file path; halts if missing.
-2. **Subagent Grounding**: All referenced paths, flags, and duplicates are validated against the actual repository tree, and the cold read is performed, by a dedicated subagent without the drafting conversation.
+2. **Subagent Grounding**: A dedicated subagent without the drafting conversation performs the cold read and checks references, flags and duplicate risks at their sources.
 3. **Sequential Numbering**: All findings across all severities are sequentially numbered (`#1` to `#[N]`) for frictionless human steering.
 4. **Human-Controlled Fixes**: Edits to the draft file are applied only after explicit user confirmation or instructions.
 5. **Decoupled Handoff**: The skill repairs and polishes the draft; submission is cleanly handed off to `/pc-issue-file`.

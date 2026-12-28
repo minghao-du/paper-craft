@@ -28,7 +28,7 @@ Use another language or tool only for a necessary capability, an existing projec
 
 Identify the uncertainty that matters and what would count for or against the idea. Choose an informative approach freely. Existing results, a derivation, an estimate or [literature retrieval](../pc-retrieval/SKILL.md#scope-contract) may suffice. For retrieval, pass the project directory and any user restrictions. Default to `local-global`. Expand only with user approval. When useful, write temporary code, draw plots, sample data, simulate, or compare candidates on comparable inputs.
 
-Size the work to reveal a meaningful signal. Adapt and iterate autonomously within a moderate **cumulative** budget, including retries and side findings. Before substantial computation, present estimated cost, time, resources and expected information gain and wait for user approval. Respect any stricter project limits.
+Apply [experiment execution](../lib/experiment-execution.md) within the private workspace and size the work to reveal a meaningful signal. Adapt and iterate autonomously within a moderate **cumulative** budget, including retries and side findings. Before substantial computation, present estimated cost, time, resources and expected information gain and wait for user approval. Respect any stricter project limits.
 
 Check for simpler explanations and contrary evidence. Account for missing or failed cases that could distort the comparison. Follow a relevant surprise briefly within budget. Stop once the evidence supports a decision, a blocker prevents interpretation, further exploration adds little, or the next step needs formal study.
 

@@ -4,9 +4,9 @@ Resolve the project compute route and read the selected platform skill before co
 
 ## Workflow contract
 
-- Represent each independent wildcard unit as a separate job. Express dependencies in the DAG. Keep step-level submission scripts and loops out of the workflow.
+- Represent each independent wildcard unit as a separate job. Express only real dependencies in the DAG so the executor can launch ready jobs concurrently and batch short jobs without hiding their outputs or status. Keep step-level submission scripts and loops out of the workflow.
 - Declare each rule's workload requirements with `threads:` and `resources:`. Use `set-threads:` and `set-resources:` for profile overrides. Restrict `localrules` to trivial orchestration work.
-- Leave scheduling, concurrency, launch parameters and monitoring to the selected platform skill. Apply explicit user and project limits. Recheck inherited profile values and command-line overrides on every launch, including retries. Do not persist a run-specific limit as a project default.
+- Leave scheduling, concurrency, launch parameters and monitoring to the selected platform skill. Apply explicit user and project limits. Check inherited profile values and command-line overrides on every launch, including retries, for accidental serialization or [unnecessary time limits](../../lib/experiment-execution.md#plan-and-monitor). Do not persist a run-specific limit as a project default.
 
 ## Launch and verification
 

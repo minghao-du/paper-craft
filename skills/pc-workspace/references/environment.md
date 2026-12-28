@@ -60,10 +60,12 @@ control scripts outside it.
 
 - **HPC / remote work:** Follow [remote run workspaces and artifact delivery](remote-delivery.md)
   to stage run-owned code, bind output scratch, publish artifacts, and release run resources.
-- **Local work:** Verify each required output against the producing task before delivery. When
+- **Local work:** For experiments, [validate the output set](../../lib/experiment-execution.md#validate-and-deliver)
+  against the producing task before delivery. For other tasks, verify each required output. When
   working in a feature worktree with configured `output_paths` symlinks, writes to those paths land
-  directly in the primary checkout; for unlinked locations, publish to the same relative path in
-  the primary checkout using physical verification. Workspace `cleanup` is zero-copy and
+  directly in the primary checkout. Stage replacements separately until validated. For unlinked
+  locations, publish to the same relative path in the primary checkout using physical verification.
+  Workspace `cleanup` is zero-copy and
   fail-closed—it unlinks managed symlinks and retains worktrees with any uncleaned or conflicting
   non-cleanable files.
 

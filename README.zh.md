@@ -87,7 +87,7 @@ bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
 
 > 用 pc-research-refine 检查合并数据后观察到的提升在各个站点内是否也成立。根据证据更新分析、图表和 Results 部分，限时 30 分钟。
 
-直接调用 `/pc-research-refine` 会检查整个项目，尚无论文初稿也可以使用。它会直接落实验证通过的改进，一旦没有值得继续做的事就停止。默认上限为 60 分钟（含排队）、20 轮、每项计算 10 核时，超出前需征得你的同意。供智能体读取的运行记录和按需生成的实验或 Skill 改进建议保存在 `scratch/research/refine/runs/<run-id>/`，不纳入 Git。
+直接调用 `/pc-research-refine` 会检查整个项目，尚无论文初稿也可以使用。它会直接落实验证通过的改进，一旦没有值得继续做的事就停止。运行满 60 分钟（含排队）时会复盘进度，无需中断正在进行的工作即可继续。它遵守你和项目指定的截止时间，超过 20 轮或每项任务 10 个 CPU 核时前需征得你的同意。供智能体读取的运行记录和按需生成的实验或 Skill 改进建议保存在 `scratch/research/refine/runs/<run-id>/`，不纳入 Git。
 
 参与文档维护请参阅[双语文档维护指南](docs/i18n/documentation.zh.md#navigation)。
 

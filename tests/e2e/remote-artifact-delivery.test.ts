@@ -145,3 +145,55 @@ it('supports stdin declarations and disposable glob patterns while still blockin
     fixture.cleanup();
   }
 });
+
+it('switches only an accepted, unchanged, exclusively owned batch and retires obsolete members', () => {
+  const fixture = createTestDir();
+  try {
+    const project = path.join(fixture.dir, 'remote');
+    const scratch = path.join(fixture.dir, 'scratch');
+    const batch = 'results/batch';
+    const durable = path.join(project, batch);
+    const source = path.join(scratch, batch);
+    fs.mkdirSync(path.join(durable, 'prior'), { recursive: true });
+    fs.mkdirSync(source, { recursive: true });
+    const old = path.join(durable, 'prior', 'obsolete');
+    fs.writeFileSync(old, 'old');
+    fs.writeFileSync(path.join(durable, 'table'), 'before');
+    fs.writeFileSync(path.join(project, 'results', 'sibling'), 'keep');
+    fs.writeFileSync(path.join(source, 'table'), 'after');
+    const policy = { outputs: ['results'], shared: [], required: [batch, batch + '/done'] };
+    const run = (extra: Record<string, unknown> = {}, ...args: string[]) => {
+      const result = spawnSync('python3', [
+        path.join(REPO_ROOT, 'skills/pc-workspace/scripts/deliver-artifacts.py'),
+        '--scratch', scratch, '--project', project, '--declaration', '-', ...args,
+      ], { input: JSON.stringify({ ...policy, ...extra }), encoding: 'utf8', timeout: 5_000 });
+      if (result.error) throw result.error;
+      return JSON.parse(result.stdout);
+    };
+    const snapshot = () => run({}, '--snapshot', batch);
+    const first = snapshot();
+    expect(run(first)).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('Missing required') });
+    expect(fs.readFileSync(old, 'utf8')).toBe('old');
+    fs.writeFileSync(path.join(source, 'done'), 'ok');
+    fs.writeFileSync(old, 'concurrent change');
+    expect(run(first)).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('Changed') });
+    const next = snapshot();
+    expect(run({ ...next, shared: [batch + '/prior'] })).toMatchObject({ outcome: 'blocked' });
+    fs.mkdirSync(path.join(source, 'coverage'));
+    expect(run({ ...next, disposable: ['coverage'] })).toMatchObject({
+      outcome: 'blocked', reason: expect.stringContaining('Disposable entry'),
+    });
+    fs.rmdirSync(path.join(source, 'coverage'));
+    expect(fs.readFileSync(old, 'utf8')).toBe('concurrent change');
+    expect(fs.readFileSync(path.join(durable, 'table'), 'utf8')).toBe('before');
+    expect(run(next)).toMatchObject({ outcome: 'delivered', verified_files: 2 });
+    expect(fs.readdirSync(durable).sort()).toEqual(['done', 'table']);
+    expect(fs.readdirSync(path.dirname(durable)).sort()).toEqual(['batch', 'sibling']);
+    expect(fs.readFileSync(path.join(durable, 'table'), 'utf8')).toBe('after');
+    expect(fs.readFileSync(path.join(source, 'table'), 'utf8')).toBe('after');
+    expect(run(next)).toMatchObject({ outcome: 'blocked', reason: expect.stringContaining('generation') });
+    expect(run()).toMatchObject({ outcome: 'delivered', verified_files: 2 });
+  } finally {
+    fixture.cleanup();
+  }
+});

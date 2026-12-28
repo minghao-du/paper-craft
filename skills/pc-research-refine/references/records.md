@@ -18,7 +18,7 @@ Use terse entries for the next agent. Fill the header at startup, append one ent
 
 ```md
 # <run-id>
-- Scope and limits | <question, requested sections, restrictions, start UTC, deadline, approvals>
+- Scope and limits | <question, requested sections, restrictions, start UTC, any hard deadline, approvals>
 - Baseline | <checkout, commit, relevant local changes, input versions, prior run>
 
 ## <round> · <question> · <kept / ruled out / reverted / blocked>

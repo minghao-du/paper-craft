@@ -27,8 +27,8 @@ In paper-craft, the root issue represents a concrete scientific question or comp
 
 Superficial software hygiene (e.g., passing unit tests or linter checks) is necessary but insufficient. Verification must confirm that:
 1. Scientific pipelines ran on real data and generated real, authentic outputs.
-2. Scientific hypotheses and quantitative metric thresholds were actually met.
-3. Results are fully reproducible from the integrated Git HEAD.
+2. The evidence answers the stated question and meets every required threshold. A negative finding can settle the question.
+3. Results are reproducible from the integrated Git HEAD.
 
 ## Task Inputs & Invocability Modes
 
@@ -67,13 +67,13 @@ Verify repository integrity and automated checks on the integrated commit:
 ### Tier 2: Scientific Artifact Authenticity & Non-Triviality
 Verify that the declared research artifacts exist in the named environment and represent legitimate computational work:
 - Reconcile every required result with its producing job, revision and durable location, or with explicitly permitted reuse and prior acceptance evidence. Report missing outputs even when a previous run left the same pathname.
-- Inspect file sizes and headers: ensure artifacts are **non-empty**, **valid**, and **not mock/placeholder data**.
+- Apply the [validation rules](../lib/experiment-execution.md#validate-and-deliver) in place. Use batch evidence of coverage, failures and key summaries to establish that results are substantive and valid. Investigate gaps or suspected placeholders directly.
 - Verify that pipeline outputs align structurally with modular standards (e.g., 1:1 mirroring between analytical scripts and result subdirectories).
 
 ### Tier 3: Scientific Goal & Reproducibility Check
-Actively execute verification commands on the integrated Git HEAD to validate the primary scientific claims:
-- Run the designated reproduction or evaluation command (e.g., `snakemake --cores 1 <target>`, benchmark evaluation script, or statistical hypothesis test), routing any temporary outputs and logs to `./scratch/` (or `$TMPDIR`) so read-only `output_paths` / non-env `shared_paths` projections remain untouched.
-- Compare the computed metrics against the quantitative thresholds defined in the parent issue (e.g., accuracy, loss, effect size, execution time, invariance bounds).
+Independently assess the parent criteria against the integrated Git HEAD:
+- Run a read-only check against actual outputs or supporting execution records. A single query may cover multiple criteria. Credit [applicable checks](../lib/project-quality.md#reuse-evidence-and-report-gaps) and run the designated evaluation or reproduction for unresolved criteria or when a fresh run is explicitly required. Keep any authorized reproduction isolated from delivered results.
+- Compare observed metrics with the parent thresholds. For central claims or publication, trace decisive values through affected analyses, tables and figures.
 - **Test Discovery Rule**: If the issue does not specify an explicit command, inspect workflow targets, benchmark scripts, or test suites. If no automated or falsifiable verification command can be established, reject verification with `rework_needed` citing missing falsifiable gates. Never issue `verified` without verifiable execution evidence.
 
 ## Task Outputs

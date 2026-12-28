@@ -72,9 +72,10 @@ lifecycle for each execution attempt.
 
 The workspace lifecycle owns these path and release rules. Use the selected platform skill
 for host access, transfer, environment preparation, submission, monitoring, and confirmation
-of job or process state. Default to sequential tasks. Advance to a dependent task after its
-predecessor meets acceptance criteria and delivers every required artifact. Cleanup may
-remain pending after accepted delivery.
+of job or process state. Within one experiment, follow [experiment execution](../../lib/experiment-execution.md).
+Run independent jobs and transfers concurrently in disjoint allocations. Deliver each batch
+once its writers exit and checks pass. Keep cross-Issue order and start dependent work after
+its prerequisites are accepted and delivered. Cleanup may remain pending.
 
 ## Durable inputs and verification
 
@@ -100,24 +101,53 @@ the local checkout from the project's effective preservation and cleanable-cache
 node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-root>/packages/workspace/src/config-cli.ts artifact-policy --repo-dir "$checkout" > "$declaration"
 ```
 
-This exports `{ "outputs": [...], "required": [], "disposable": [...] }`, where `outputs` comes
+This exports `{ "outputs": [...], "shared": [...], "required": [], "disposable": [...] }`.
+Preserve `shared` from `shared_paths` unchanged. The `outputs` list comes
 from `output_paths` and `disposable` combines the standard regenerable cache/ignore defaults
 (`DEFAULT_CLEANABLE_IGNORED`, such as `__pycache__`, `*.pyc`, `.snakemake`) with
 `cleanable_ignored`. Keep the user-private `_ignore/` outside artifact delivery. A job scratch directory containing it blocks delivery without traversing it.
 
 Keep its `outputs` and `disposable`, add any task-specific output roots or disposable patterns
 (for example, `"tmp"`, `"*.tmp"`), and set `required` from the task's acceptance criteria (for
-example, `["results/table.tsv"]`). `required` must list at least one file evidencing this run;
+example, `["results/table.tsv"]`). For large batches, list nonempty directories and key
+evidence files. A directory requires at least one file below it. Verify expected coverage and
+scientific validity separately before publication. At least one result is mandatory;
 the exported `"required": []` is a template placeholder, and `deliver-artifacts.py` blocks an empty
 `required`. `outputs` and `required` must be safe relative paths; `disposable` supports both
 relative paths and `ignored-policy` glob patterns (segment match when no `/`, full-path prefix or
 glob match when `/` is present).
 
-Start with an empty output scratch. If the task authorizes reuse, record why the earlier result
-applies to this revision, inputs, and parameters, and declare its previously verified digest in
-`"reuse": {"results/table.tsv": "<sha256>"}`. Take the digest from that accepted evidence.
-Stage the finished declaration as `control/artifacts.json` alongside
-[deliver-artifacts.py](../scripts/deliver-artifacts.py) in `control` on the execution host.
+Stage the declaration as `control/artifacts.json` alongside
+[deliver-artifacts.py](../scripts/deliver-artifacts.py) from the same installation as the CLI
+on the execution host. Start with empty scratch.
+
+- **New outputs** use fresh destinations. Existing files must match on a retry.
+- **Reuse** requires evidence for this revision, inputs and parameters. Supply a previously
+  accepted digest as `"reuse": {"results/table.tsv": "<sha256>"}`.
+- **Replacement** requires task authorization or an existing project rule covering one
+  complete, exclusively owned output directory, including obsolete members. Record that
+  basis and confirm sole access through cleanup. An output root alone grants no deletion
+  rights. For unknown contents, active readers or writers, shared or partial results, use
+  a fresh destination. Selective retrieval never replaces a batch.
+
+For replacement, **before computation** append `--snapshot results/batch` to the bound
+`deliver_command` with the baseline policy and this batch's `required` paths. Save the returned
+`{"replace": {...}}` in control. This captures directory identity and time without walking the
+tree. Only **after acceptance** merge that field into the declaration and run the original
+command. Keep all outputs and required evidence for this handoff inside that directory.
+Use separate declarations for reuse and other batches. Keep disposable entries outside the
+replacement directory. A match inside it blocks replacement to avoid silently omitting results.
+
+The helper stages and verifies new bytes beside the destination, checks the previous tree's
+metadata once for changes and protected entries, then atomically exchanges directories
+and removes the old tree. It never compares new bytes with the previous batch. This requires
+space for both generations, compatible host and filesystem clocks, advisory directory locking
+and atomic exchange (Linux or macOS). Staging can overlap. Final replacement checks, switch
+and retirement wait for exclusive access among helpers on that project. Metadata cannot
+prove ownership or exclude outside writers. On conflict, keep both results and reconcile
+before retrying. After a lost response, check the durable result and any retained
+`.pc-delivery-*` directory against the run record. Retry an already published batch without
+`replace`. Report any cleanup warning on stderr separately from accepted delivery.
 
 ## Verification-only runs
 
@@ -146,7 +176,7 @@ reading the declaration from standard input).
 
 The helper inspects the entire scratch directory, skips entries matching `disposable`, checks
 `required` outputs and `reuse` digests, and atomically publishes regular files at their original
-relative paths. Equal existing files are accepted; rerunning the same handoff is idempotent. An
+relative paths. Ordinary delivery accepts identical existing files on retry. An
 unclassified entry, unsupported file type, conflicting destination content/type, tracked Git
 destination, missing required result, or failed reuse verification exits `1` with `blocked` and
 leaves scratch intact. Report the affected host and path immediately for user resolution.

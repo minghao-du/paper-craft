@@ -15,7 +15,7 @@ Work from the target repository. Set `catalog` to the absolute path of [catalog.
 
 ## Register or rebuild
 
-Retain results useful for future work even when scientific understanding has not changed. Skip transient runs. Reuse existing provenance when available. For a new retained batch lacking equivalent metadata, have its producer include a small `manifest.json` alongside outputs **before** normal verification and delivery. Use a stable ID per analysis and batch, a durable storage backend name (or `local`), versioned inputs, reproducible source and environment identifiers, saved analysis settings and project-relative paths. Omit `notebook` for other producers.
+Retain results useful for future work even when scientific understanding has not changed. Skip transient runs. Reuse existing provenance when available. For a new retained batch lacking equivalent metadata, have its producer include a small `manifest.json` alongside outputs **before** normal verification and delivery. Use a stable ID per analysis and batch, a durable storage backend name (or `local`), versioned inputs, reproducible source and environment identifiers, saved analysis settings and project-relative paths. For large batches, list the owned output directories and key evidence in `artifacts`. Omit `notebook` for other producers.
 
 ```json
 {
@@ -32,5 +32,5 @@ Retain results useful for future work even when scientific understanding has not
 ```
 
 1. Confirm the batch against accepted delivery evidence or verified local outputs. For remote batches bring back only permitted metadata. Project equivalent provenance into this shape locally when needed. Keep each record under 64 KiB, excluding secrets, datasets, private paths and scientific conclusions. Leave incomplete batches unindexed and report gaps.
-2. Run `python3 "$catalog" register "$manifest"` with one or more explicit local manifest paths. Rebuild a missing cache with the same command over all retained manifests. Repeated registrations preserve other batches. A conflict blocks the whole update. Reconcile conflicting provenance before retrying. If the cache is damaged, preserve it separately before rebuilding. Index failure leaves accepted results intact.
-3. Search each registered ID and compare the exact record with its source. Report indexed IDs and any missing coverage. Registration neither verifies scientific claims nor requires a research report.
+2. Pass all explicit local manifests together to `python3 "$catalog" register "$manifest" …`. Rebuild a missing cache with the same command over all retained manifests. Repeated registrations preserve other batches. A conflict blocks the whole update. Reconcile conflicting provenance before retrying. If the cache is damaged, preserve it separately before rebuilding. Index failure leaves accepted results intact.
+3. Check `verified_manifests` against the submitted count. Registration validates every manifest and reads back the saved index once under lock. Report indexed IDs and any missing coverage. Registration neither verifies scientific claims nor requires a research report.

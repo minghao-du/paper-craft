@@ -113,6 +113,7 @@ export interface ResolvedWorkspaceConfig {
 }
 
 export interface ArtifactDeclaration {
+  shared: string[];
   outputs: string[];
   required: string[];
   disposable: string[];
@@ -120,9 +121,10 @@ export interface ArtifactDeclaration {
 
 /** Build the effective artifact handoff declaration shared by `artifact-policy` and `remote-plan`. */
 export function buildArtifactDeclaration(
-  config: Pick<ResolvedWorkspaceConfig, 'output_paths' | 'cleanable_ignored'>,
+  config: Pick<ResolvedWorkspaceConfig, 'output_paths' | 'cleanable_ignored' | 'shared_paths'>,
 ): ArtifactDeclaration {
   return {
+    shared: config.shared_paths,
     outputs: config.output_paths,
     required: [],
     disposable: resolveCleanableIgnored(config.cleanable_ignored),

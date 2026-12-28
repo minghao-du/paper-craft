@@ -78,7 +78,7 @@ Root status establishes hierarchy depth. For a root, decide delivery granularity
 Always run this assessment on root issues. Default to `direct` for single cohesive modules or tightly coupled changes where intermediate splits would create partial interfaces or redundant PR churn.
 
 Decompose a root issue (`outcome: "decomposed"`) only when at least one of these **3 Correctness & Risk-Driven Decomposition criteria** applies:
-1. **Pre-compute / experimental feasibility gate:** Expensive compute, long-running training/HPC jobs, or multi-configuration sweeps require an explicit feasibility, wiring, or contract-repair gate before launching downstream runs.
+1. **Pre-compute / experimental feasibility gate:** Before expensive runs or sweeps, require evidence of feasibility and correct wiring. Credit applicable prior checks. Split out unresolved prerequisites that need a separate deliverable. Leave parallel execution within an experiment to [experiment execution](../lib/experiment-execution.md).
 2. **Orthogonal deep-module boundaries:** Distinct subsystems or pipeline modules have clean seams whose intermediate states are independently verifiable and safely mergeable on `main` without dangling partial interfaces.
 3. **Single-PR cognitive / context ceiling:** Keeping the work in a single PR would exceed review/context limits and risk missed edge cases, conflated failure modes, or review overload.
 
@@ -109,17 +109,17 @@ Incorporate strategic review discipline before finalizing children:
 - **Stage deliverables:** Explicitly list expected artifacts or state evidence and their paths where applicable.
 - **Scope discipline:** Define each child's bounded responsibility.
 - **Falsifiable gates:** Every child task must have an observable, automated acceptance gate. Assign behavioral checks to implementation children and integrated scientific thresholds to the final evaluation child. When prerequisites are unavailable, defer only the affected checks, identify their prerequisites and responsible downstream stage, and require them to pass before dependent expensive work begins. Preserve every parent threshold and applicable project quality gate.
-- **Cost & complexity check:** Verify any algorithmic complexity or resource claims with back-of-the-envelope calculations. Flag scaling cliffs or unrealistic performance assumptions.
+- **Cost & complexity check:** Reuse supported estimates at the same scale. Check changed assumptions and unsupported claims with back-of-the-envelope calculations. Flag scaling cliffs or unrealistic performance assumptions.
 - **Dependency & collision graph:** Distinguish strict prerequisites (`blockedBy`) from resource/file collision constraints.
 - **Launch feasibility:** When a probe must establish how to launch a downstream run, plan a smaller workload using the production launcher, profile, deployment method, environment and argument construction wherever possible. Require the probe to deliver the verified invocation and its coverage. Assign checks for remaining differences to the downstream child before launch.
 
 #### Sub-issue drafting and filing
 1. For each planned child, draft a stage-specific issue following the [issue brief](../lib/issue-brief.md), with the stage's artifacts or state evidence and its own falsifiable success criteria.
    - 将适用于本阶段的父级决定、约束、实现自由度和假设写入子 issue 对应章节。若依赖其他阶段，写清上游交付物在哪里、何时可用、需要哪些字段或接口，以及本阶段怎样使用它并验证输出。
-   - 涉及领域方法、模拟规则或基准评测时，从父任务和已提供的材料中提取本阶段的规则、参数及验收依据，写入子 issue 正文。按[引用索引规则](../lib/issue-brief.md#local-reference-index)核实并收录已有引用。仅核对已给出的论文和知识条目，不另行检索。
+   - 涉及领域方法、模拟规则或基准评测时，从父任务和已提供的材料中提取本阶段的规则、参数及验收依据，写入子 issue 正文。按[引用索引规则](../lib/issue-brief.md#reference-index)核实并收录已有引用。仅核对已给出的论文和知识条目，不另行检索。
 2. 将各子任务存到主检出目录的 `.paper-craft/issues/drafts/ISSUE-<slug>.md`。标记就绪或发布前，完成以下检查：
    - 沿依赖关系核对父任务及下游要求的接口契约。确认现有实现或上游计划交付的能力覆盖下游实际用法，且验收用例以代表性输入验证关键行为。测试或探针可以缩小规模，但须保留影响兼容性的输入结构和语义。若契约不兼容、实现或验收责任不明确，先修订计划。
-   - 逐份对照 issue brief 做冷启动检查，确认实现者无需打开父 issue、兄弟 issue 或引用即可实施并验收该阶段。对照阶段输入和验收证据核实 GitHub 引用及本地文件，区分已有材料和待创建的输出。缺少必要来源时，指出具体缺口并将该子任务保留为待定。
+   - 逐份对照 issue brief 做冷启动检查，确认实现者无需打开父 issue、兄弟 issue 或引用即可实施并验收该阶段。复用适用的引用核查结果，原位核实缺口，区分复用、新增和替换。缺少必要来源时，指出具体缺口并将该子任务保留为待定。
 3. A request to execute or deliver the root issue authorizes creating the necessary children: complete filing and relationship verification before returning the execution plan. Explicit assessment-only or draft-only requests stop at the report and local drafts. Reconcile the plan with existing native children and tasklist entries before creating anything. Reuse matching issues. Submit new drafts via `/pc-issue-file` with explicit CREATE intent and target repository, distinguishing the parent reference from an issue to update.
 4. Run `plan` from the [Issue tree helper](references/issue-tree.md) with the full set of authorized
    child identities. Supply only children from the accepted plan. On partial failure, report filed

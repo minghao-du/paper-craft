@@ -78,8 +78,9 @@ def collect(paths, records):
             raise ValueError(f"expected a small manifest at {path}")
         record = validate(load(path))
         key = record["id"]
-        if encode(records.setdefault(key, record)) != encode(record):
+        if key in records and encode(records[key]) != encode(record):
             raise ValueError(f"conflicting result {key}, review provenance")
+        records[key] = record
     return records
 
 
@@ -104,12 +105,15 @@ def merge(index, paths):
     ) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         records = collect(paths, read_index(index) if index.exists() else {})
+        payload = encode(records) + "\n"
         with tempfile.NamedTemporaryFile(
             dir=index.parent, mode="w", encoding="utf-8", delete=False
         ) as stream:
-            stream.write(encode(records) + "\n")
+            stream.write(payload)
         os.replace(stream.name, index)
-        print(encode({"indexed": len(records)}))
+        if index.read_text(encoding="utf-8") != payload:
+            raise ValueError("registration readback failed, check the saved cache")
+        print(encode({"indexed": len(records), "verified_manifests": len(paths)}))
 
 
 def main():

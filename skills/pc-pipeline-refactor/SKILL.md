@@ -8,7 +8,7 @@ allowed-tools: Bash, Read, Edit, Write, Glob, Grep, Task
 # /pc-pipeline-refactor
 
 Refactor existing scientific computing workflows from ad-hoc, flat, or sequentially numbered directory layouts into clean, modular, tiered architectures adhering to [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md).
-Synchronize all code, rules, configurations, and data assets across local workstations and remote HPC environments without interrupting reproducible execution or losing data.
+Keep code and data paths consistent across the affected environments. Move data in place on its owning host.
 This skill can be invoked directly by a human or agent with a target path or task prompt.
 
 ## Working directory
@@ -73,7 +73,7 @@ Phase 5: Verification & Commit  <──  Phase 4: Atomic Migration & Sanitize  <
 
 ### Phase 1: Audit & Inventory
 
-Benchmark the target repository against [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md) and [architecture.md](../pc-pipeline-snakemake/references/architecture.md), and run the layout validator:
+Benchmark the target repository against [pc-pipeline-snakemake](../pc-pipeline-snakemake/SKILL.md) and [architecture.md](../pc-pipeline-snakemake/references/architecture.md), and reuse a full layout report only if it covers the current tree and environment. Otherwise run the layout validator:
 
 ```bash
 python3 <skills-root>/pc-pipeline-snakemake/scripts/check_pipeline_layout.py --repo-dir <repo-root>
@@ -100,7 +100,7 @@ Synthesize audit findings into an explicit migration contract before touching co
 Ensure `.paper-craft/pipeline-refactor/` exists under the target repository root, then populate the migration ledger at `<repo-root>/.paper-craft/pipeline-refactor/migration-ledger.md` (or caller-supplied ledger path) following the template in [templates/migration-ledger.md](templates/migration-ledger.md).
 
 The ledger must specify:
-1. **Source-to-Target Mappings**: Full path pairs for every rule, script, directory, output artifact, and configuration reference.
+1. **Source-to-Target Mappings**: Map all affected paths. Use one directory pair or unambiguous pattern for a uniform move, listing exceptions separately.
 2. **Action Specifications**: Mark each action as `Rename`, `Move`, `Split`, `Consolidate`, or `Delete`.
 3. **Dual-Environment Scope**: Indicate whether each path applies to Local, Remote HPC, or both.
 4. **Code and Orchestration Rewiring Matrix**: Enumerate every configuration file (`config/config.yaml`, `config/test.yaml`, `config/schema.json`), workflow definition (`Snakefile`, `workflow/rules/_contracts.smk`, `workflow/rules/**/*.smk`), `src/<pkg>/` import, `workflow/AGENTS.md` Stage Registry update, test fixture, profile (`config/profiles/<executor>/config.yaml`), and retired step submission script or non-canonical root (`resources/`, `workflow/report/`).
@@ -137,7 +137,7 @@ A repository-wide text search confirms no stale paths or `cutover` shims persist
 ### Phase 4: Atomic Dual-Environment Migration & Sanitization
 
 Execute filesystem relocations across local and remote environments as specified in the migration ledger.
-Ensure changes occur atomically so neither environment is left in a broken intermediate state.
+Check destinations for conflicts before moving anything. Prefer atomic renames. When crossing filesystems, verify the copy before removing the source. Preserve unrelated data and coordinate cutover across environments.
 
 Execution sequence:
 1. **Local Filesystem Relocation**:
@@ -145,7 +145,7 @@ Execution sequence:
    - Reorganize local test and smoke fixtures into `tests/<stage>[/<substage>]/` and `tests/data/smoke/{raw,contracts}/<stage>/`.
    - Relocate any needed files from `resources/` into `data/` (external inputs) or `processed/` (derived indexes), and remove `workflow/**/__init__.py`, `workflow/report/`, and empty temporal leaf folders.
 2. **Remote HPC Filesystem Relocation**:
-   - Connect to remote compute host via SSH.
+   - Use the configured platform procedure.
    - Create required target `<stage>[/<substage>]` and Hive `key=value` directories (`mkdir -p`).
    - Move production datasets, intermediate processed features, and result directories into the 6-plane hierarchy, leaving no legacy directories or compatibility symlinks behind.
 3. **Environment Sanitization**:
@@ -170,7 +170,7 @@ Verification steps:
      - Run the project’s applicable unit tests for moved or rewired modules in every affected language.
      - Set `PROFILE` to the selected executor profile. Verify `snakemake --profile "$PROFILE" -n` through the project runner and check for standalone step scripts using the platform procedure.
 2. **Production Path & Cutover Checks**:
-   - Verify the ledger's actual local and remote path mappings and input locations; confirm legacy paths are absent on both local and remote filesystems and active code/config contain only canonical targets with zero stale references or `cutover` shims.
+   - Batch-check the approved mappings and inputs in place using [risk-based validation](../lib/experiment-execution.md#validate-and-deliver). Verify intact moves using filesystem evidence and check affected consumers. Confirm legacy paths are absent on both local and remote filesystems and active code/config contain only canonical targets with zero stale references or `cutover` shims.
 3. **Risk-Based Expansion**:
    - Expand DAG checks only for a specific migration risk the fixtures and path checks cannot cover, such as production-only sample discovery or a changed production configuration branch. Record the risk, target, and result in `verificationEvidence`.
    - Check the affected target or a supported batch first; expand to the full production DAG when that risk requires it, rather than checking every stage by default.

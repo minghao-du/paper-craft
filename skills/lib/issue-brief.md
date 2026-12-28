@@ -24,35 +24,35 @@ Write an imperative H1 title, an opening paragraph starting with `🤖 **Goal.**
 6. **Proposed implementation** (required) — Numbered phases with explicit gates when complex. Name exact file paths and function names. Add a **File structure** subsection when the work changes a Snakemake workflow.
 7. **Files to modify** (required) — Bullets with the intended change to each file.
 8. **Test plan** (required) — Tests that catch implementation mistakes, with expected outcomes. Include a fast config (< 1 minute) when the project expects one.
-9. **Experiment** (when applicable) — Question, Hypothesis, Conditions table, Dataset, Running instructions, Diagnostics. Give the exact CLI unless an upstream probe must determine how to launch. In that case, specify the target, inputs, outputs, settled parameters and constraints. Defer only the unresolved launch details, naming the probe and the evidence required before launch.
+9. **Experiment** (when applicable) — Question, Hypothesis, Conditions table, Dataset, Running instructions, Diagnostics. Specify the project command or target, inputs, settled parameters, constraints and intended outputs. For existing results, distinguish reuse, addition and replacement. Identify the authority for replacement or preserve the original. Name any prerequisite probe and the uncertainty it must resolve.
 10. **Success criteria** (required) — Numbered, falsifiable criteria with concrete thresholds and the command that checks each.
 11. **Scope boundaries** (required) — **In scope** and **Out of scope** lists.
 12. **Implementer latitude** (required) — Choices specific to this issue that the implementer may make freely, and the points where it must stop and report. General deviation rules live in `/pc-issue-work`.
 13. **Assumptions** (required) — Drafting assumptions the user has not confirmed, each with its rationale.
 14. **Terminology** and **Worked examples** (when applicable, as separate `##` sections) — Terms coined in discussion; concrete inputs and outputs discussed.
 15. **Depends on / Blocked by** (when applicable).
-16. **Reference** (required) — The [local reference index](#local-reference-index).
+16. **Reference** (required) — The [reference index](#reference-index).
 
 ## Writing rules
 
 - **Completeness over brevity.** The cold-start test sets the length.
 - **Lead with the deliverable.** After the Goal, the technical body's first sentence says what will exist afterwards, then why, for a reader who knows the project but not this thread.
 - **State each fact once within the body.** A value that can change (host state, SHAs, line numbers, counts, flags) appears exactly once, preferably inside the runnable command the prose points to.
-- **Check compute commands before drafting.** Reconcile experiment, test and acceptance commands with the project compute policy, resolved backend and platform procedure. Show how to obtain run-specific paths and environment settings. Check nested commands and scheduler requirements even for dry-runs and audits. Flag unresolved prerequisites instead of copying historical launch flags.
+- **Separate requirements from launch choices.** Check project commands against declared interfaces and compute constraints. Carry estimates and their assumptions separately from hard budgets. Leave platform configuration and scheduling to [experiment execution](experiment-execution.md).
 - **Pin every adjective.** "Fast", "scalable", "robust", and "clean" each carry a threshold or a binary observable.
 - **Bullets for enumerations, prose for arguments.**
 - **Show the change site.** Quote the exact line or signature being changed, not its enclosing function.
 - **Write the final state.** Describe the finished artifact in the present tense, with no "Update:" notes or history. When the story changes, rewrite the body.
 - **Keep labels true.** After changing a section, re-read its heading and the title against the new content.
-- **Ground reported quantities.** Give the source of observed counts and measurements, including population, units, and producing command where applicable. Re-derive reported results taken from a subagent or an earlier design round before citing them.
+- **Ground reported quantities.** Give the source of observed counts and measurements, including population, units, and producing command where applicable. Reuse verified evidence for the same version, scope and purpose. Recheck changed assumptions, gaps and discrepancies.
 - **One line per paragraph.** Write each paragraph and bullet as a single line; newlines mark only structural breaks.
 
-## Local reference index
+## Reference index
 
 For every existing material named anywhere in the draft, including in commands, tables, and acceptance criteria, add one entry to the final `## Reference` section using the same name as in the body.
 - For a GitHub PR or issue, its GitHub URL alone is sufficient. When citing a specific review or comment, link directly to it.
-- For all other materials, spell out the absolute local path. Point scripts and functions to their source files and papers to their readable full text, with the DOI or source link alongside the path when available. Include cited datasets, configurations, results, and project documents. If a required file is only available remotely, locate or save a readable local copy. Prefer a path that will survive cleanup of the current task's worktree.
+- For other materials, give the absolute path, qualified by host for remote sources. Point scripts and functions to their source files and papers to their readable full text, with the DOI or source link alongside the path when available. Include cited datasets, configurations, results, and project documents. Prefer durable paths and check remote sources in place.
 
-Check each cited GitHub record or local file for the referenced content. Add a locator such as a function name, paper section, or dataset key when needed.
+Ensure each citation supports the referenced content, using existing checks where applicable. Add a locator such as a function name, paper section, or dataset key when needed.
 
-Mark each planned file or generated output as **to be created** in the body and give its intended path or output pattern. Index the existing inputs and acceptance evidence used to produce or verify it. If required material cannot be located or verified, identify it in the draft and report the gap to the caller. Keep the draft pending until the reference is resolved.
+Mark new files and outputs as **to be created** in the body and give their intended paths or output patterns. Index the existing inputs and acceptance evidence used to produce or verify it. If required material cannot be located or verified, identify it in the draft and report the gap to the caller. Keep the draft pending until the reference is resolved.

@@ -567,6 +567,7 @@ describe('workspace-config unit and CLI tests', () => {
       expect(snapshot.status).toBe(0);
       const policy = JSON.parse(snapshot.stdout);
       expect(policy).toEqual({
+        shared: ['.venv'],
         outputs: ['reports', 'results'],
         required: [],
         disposable: [

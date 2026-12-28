@@ -87,7 +87,7 @@ When you ask for a draft or revision, pc-manuscript checks the evidence, edits t
 
 > Use pc-research-refine to investigate whether the pooled gain holds within each site. Update the analysis, figure and Results section wherever the evidence warrants it. Stop within 30 minutes.
 
-Run `/pc-research-refine` without a brief to consider the whole project, even before a first draft. It applies verified changes directly and stops as soon as no worthwhile improvement remains. The defaults are 60 minutes including queue time, 20 rounds and 10 CPU core-hours per task. It asks before exceeding a limit. The agent log and any experiment or skill recommendations stay outside Git under `scratch/research/refine/runs/<run-id>/`.
+Run `/pc-research-refine` without a brief to consider the whole project, even before a first draft. It applies verified changes directly and stops as soon as no worthwhile improvement remains. At 60 minutes including queue time, it reviews progress and can continue without interrupting active work. It honors user and project deadlines and asks before exceeding 20 rounds or 10 CPU core-hours per task. The agent log and any experiment or skill recommendations stay outside Git under `scratch/research/refine/runs/<run-id>/`.
 
 For contributors, see [Bilingual documentation maintenance](docs/i18n/documentation.md#navigation).
 

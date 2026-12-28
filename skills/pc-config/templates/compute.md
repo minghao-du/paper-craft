@@ -12,7 +12,7 @@ If the needed route is unconfigured, its skill or required environment is missin
 
 ## Platform execution
 
-Apply this protocol to every remote operation, including connection, environment preparation, transfers, workload execution, monitoring, and retrieval.
+For experiments, follow [experiment execution](../../lib/experiment-execution.md) across backends. Apply this protocol to every remote operation, including connection, environment preparation, transfers, workload execution, monitoring, and retrieval.
 
 1. Resolve the configured backend via `compute resolve` using the routing rules below. Read its platform skill and the references required by the applicable procedure.
 2. Construct the operation using that procedure and complete its prerequisites. Keep platform rules in the platform skill; `.paper-craft/workspace-config.json` supplies project backend settings. Use only its permitted fallback procedures; if it does not establish a permitted procedure or execution target, stop the affected operation and report the gap. Before executing project code, apply the [remote run workspace lifecycle](../../pc-workspace/references/remote-delivery.md) from the installed `pc-workspace` skill.
@@ -30,7 +30,7 @@ node --import <paper-craft-root>/node_modules/tsx/dist/loader.mjs <paper-craft-r
 
 Run every GPU stage on the configured GPU backend in GPU mode.
 Route CPU stages to the configured CPU backend by default. In a mixed CPU/GPU task, a continuous CPU stage with an estimated total wall time of at most one hour may run on the GPU backend only after switching its allocation/billing mode to CPU-only. Merely running CPU code in GPU mode does not qualify.
-Sum consecutive CPU steps as one stage when applying this limit. A CPU stage exceeding one hour, or a GPU backend without CPU-only mode, requires the configured CPU backend.
+Sum consecutive CPU steps as one stage for this routing decision. An overrun alone does not interrupt a running stage. A CPU stage exceeding one hour, or a GPU backend without CPU-only mode, requires the configured CPU backend.
 
 The platform skill owns connection, dependency preparation, transfers, scheduling, resource sizing, monitoring, and result retrieval.
 Keep secrets in the platform's authentication mechanism.
@@ -42,7 +42,7 @@ Local source files are authoritative. Stage the complete source needed by each r
 Transfer only required code and inputs, keeping credentials and local environments out of uploads.
 Use the platform procedure to bind resolved `environment_paths` to the project's launchers and tool options. Verify interpreter, source and tool selection in the actual execution context, including workers. Report missing mappings before launch.
 For runs that reuse durable inputs, verify their content against the assigned revision and accepted evidence. Keep those paths read-only and separate from producer outputs. Recheck delivered results against their input records from the durable root.
-Produce outputs in task-owned scratch. Deliver all retained outputs under their original relative paths in the persistent remote workspace. Retrieve only the key results selected by the task. Keep both copies and report conflicts or unclassified scratch entries before cleanup.
+Produce outputs in task-owned scratch. Publish retained outputs in the persistent remote workspace under the [artifact declaration](../../pc-workspace/references/remote-delivery.md#artifact-declaration). Retrieve only the key results selected by the task. Preserve and report unresolved conflicts or unclassified scratch entries before cleanup.
 
 ## Mixed workloads
 

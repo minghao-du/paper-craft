@@ -57,7 +57,7 @@ Use the project's production launcher and [deployment selection](architecture.md
    ```bash
    pixi run --as-is --manifest-path "$MANIFEST" pipeline -n <target> --configfile config/test.yaml
    ```
-3. Execute the same target without `-n` from clean smoke output roots before production batches or when validating changes across an execution chain.
+3. Before production or when validating a changed chain, reuse [matching smoke evidence](../../lib/project-quality.md#reuse-evidence-and-report-gaps) where it covers the required tier and execution route. For gaps, execute the same target without `-n` from clean smoke output roots.
 4. Inspect exit status, logs, and every required output artifact: verify expected schema, columns, row counts, and non-empty identifiers (file existence alone is insufficient). Account for `temp()` intermediates through downstream artifacts and logs.
 
 **Done:** Record the exact command, execution mode (`full-chain` or `isolated_stage=<stage>`), environment, fixture/config, executed stages, and artifact-check results. Dry-runs and unit tests alone leave smoke validation pending; an unavailable execution route leaves the check pending rather than shifting it to another machine.
