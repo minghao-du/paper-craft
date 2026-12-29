@@ -77,11 +77,19 @@ bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
 
 ### 撰写论文
 
-有一组可靠的对比结果或已确定的方法，就可以动笔。这个 Skill 会沿用你的 LaTeX 模板。没有模板时，默认在 `manuscript/main.tex` 中撰写英文论文。
+有一组可靠的对比结果或已确定的方法，就可以动笔。已有稿件沿用原来的风格和编译方式，除非你明确要求迁移。新稿可以指定 LaTeX 模板，也可以使用项目或个人默认模板。没有指定或默认模板时，技能会在 `manuscript/main.tex` 中创建基础稿件。
+
+> 用 pc-manuscript 从 `/path/to/tex-template` 的模板在 `manuscript/` 新建论文，根据本项目的分析脚本起草方法部分。
 
 > 用 pc-manuscript 核对五个随机种子下是否都有提升。如果提升只出现在特定测试条件下，请收窄全文相关结论，并更新对应的图。
 
 请 pc-manuscript 起草或改稿时，它会先核对证据，直接撰写或修改你指定的部分，并在本地编译 PDF。图表缺失或过期时，它会调用 pc-results 制作所需图表，保留研究报告原样。证据缺口会在对话里指出。仅要求审阅、规划或更新研究报告时，不会改动论文。
+
+无论使用哪种模板，pc-manuscript 都按需读取当前安装版本中的[论文写作建议](skills/pc-manuscript/references/writing.md)、[英文润色技巧](skills/pc-manuscript/references/english.md)和[投稿信与审稿回复指南](skills/pc-manuscript/references/correspondence.md)。更新技能不会改写旧稿或已有的本地指南。稿件仍可独立编译。
+
+要让多篇稿件沿用同一风格，可以在本次请求或已有的用户指令里指定自己的风格资料。[个人偏好示例](skills/pc-manuscript/references/author-preferences.example.md)仅在你明确选用时生效。本次要求、期刊规定和团队约定优先于个人偏好。
+
+> 本文的英文写作请用 pc-manuscript 的 author-preferences.example.md，图表沿用出版社的风格。
 
 ### 精炼已有研究结果
 

@@ -77,11 +77,19 @@ The default workflow can open and merge pull requests. Use Codex or Antigravity 
 
 ### Write the paper
 
-You can start with a single comparison or an established method. The skill uses your LaTeX template or starts an English article in `manuscript/main.tex`.
+You can start with a single comparison or an established method. Existing manuscripts keep their own style and build process unless you request a migration. For a new paper, specify a LaTeX template or use your project or personal default. With none selected, the skill starts an article in `manuscript/main.tex`.
+
+> Use pc-manuscript to start a paper in `manuscript/` from the template at `/path/to/tex-template`. Draft the Methods section from this project's analysis scripts.
 
 > Use pc-manuscript to check whether the gain still holds across all five seeds. If it depends on the test conditions, narrow the claim throughout the paper and update the figure.
 
 When you ask for a draft or revision, pc-manuscript checks the evidence, edits the requested sections directly and builds a local PDF. It calls pc-results for missing or outdated figures and tables without changing the research report. It flags evidence gaps in chat. Requests for review or planning alone leave the paper untouched, as do research report updates.
+
+With any template, pc-manuscript reads [writing advice](skills/pc-manuscript/references/writing.md), [English editing tips](skills/pc-manuscript/references/english.md) and [editorial correspondence guidance](skills/pc-manuscript/references/correspondence.md) as needed from the installed version. Updates leave drafts and existing local guides intact. The manuscript builds independently.
+
+To reuse a style across papers, name your style guide in your request or existing user instructions. The [example preferences](skills/pc-manuscript/references/author-preferences.example.md) are opt-in. Your current request, journal requirements and team agreements take priority.
+
+> Use pc-manuscript's author-preferences.example.md for the English prose in this paper. Keep the publisher's figure style.
 
 ### Refine existing results
 
