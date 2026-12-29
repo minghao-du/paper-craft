@@ -29,7 +29,7 @@
 | 管理论文，整理领域知识 | [pc-papers](skills/pc-papers/SKILL.md)、[pc-knowledge](skills/pc-knowledge/SKILL.md) |
 | 查找证据或核实论断 | [pc-retrieval](skills/pc-retrieval/SKILL.md) |
 | 判断证据是否充分、哪些实验必须补做 | [pc-research-check](skills/pc-research-check/SKILL.md) |
-| 挖掘遗漏的发现，验证后直接改进分析、图表和论文 | [pc-research-refine](skills/pc-research-refine/SKILL.md) |
+| 反复打磨论文论证，核实关键论断，依据已有证据补写缺失章节 | [pc-research-refine](skills/pc-research-refine/SKILL.md) |
 | 判断还值得做什么，试探新想法 | [pc-research-opportunities](skills/pc-research-opportunities/SKILL.md)、[pc-research-probe](skills/pc-research-probe/SKILL.md) |
 | 推敲研究想法，制定研究计划 | [pc-research-ideas](skills/pc-research-ideas/SKILL.md)、[pc-research-plan](skills/pc-research-plan/SKILL.md) |
 | 发布 Issue 草稿，协调任务执行 | [pc-issue-file](skills/pc-issue-file/SKILL.md)、[pc-orchestrator](skills/pc-orchestrator/SKILL.md) |
@@ -91,11 +91,13 @@ bash scripts/setup/link-skills.sh --dest "$HOME/.agents/skills"
 
 > 本文的英文写作请用 pc-manuscript 的 author-preferences.example.md，图表沿用出版社的风格。
 
-### 精炼已有研究结果
+### 打磨论文手稿
 
-> 用 pc-research-refine 检查合并数据后观察到的提升在各个站点内是否也成立。根据证据更新分析、图表和 Results 部分，限时 30 分钟。
+> 用 pc-research-refine 检查摘要中所说的“一致提升”在各个站点内是否都成立。根据证据修改相关论证和图表，限时 30 分钟。
 
-直接调用 `/pc-research-refine` 会检查整个项目，尚无论文初稿也可以使用。它会直接落实验证通过的改进，一旦没有值得继续做的事就停止。运行满 60 分钟（含排队）时会复盘进度，无需中断正在进行的工作即可继续。它遵守你和项目指定的截止时间，超过 20 轮或每项任务 10 个 CPU 核时前需征得你的同意。供智能体读取的运行记录和按需生成的实验或 Skill 改进建议保存在 `scratch/research/refine/runs/<run-id>/`，不纳入 Git。
+直接调用 `/pc-research-refine` 会从头到尾打磨整篇论文。它会对照原始证据核实论断，查找遗漏的结果，同步修改论证、行文和图表。尚无手稿时，它会调用 pc-manuscript，在证据允许的范围内尽量写出完整初稿。交付物包括修改后的源稿和最新 PDF。如果编译环境不完整，它会保留已核实的源稿，并说明哪些内容尚未验证。
+
+当指定范围内没有值得继续做的事时，精炼就会停止。运行满 60 分钟（含排队）时会复盘进度，无需中断正在进行的工作即可继续。它遵守你和项目指定的截止时间，超过 20 轮或每项任务 10 个 CPU 核时前需征得你的同意。供智能体读取的运行记录和按需生成的实验或 Skill 改进建议保存在 `scratch/research/refine/runs/<run-id>/`，不纳入 Git。
 
 参与文档维护请参阅[双语文档维护指南](docs/i18n/documentation.zh.md#navigation)。
 

@@ -10,7 +10,7 @@ bash "<skill>/scripts/start-run.sh"
 
 The returned directory is `scratch/research/refine/runs/<run-id>/`. Keep the log and optional recommendations there, outside Git and formal deliverables. If initialization fails, skip access to the runs directory, report the failure, keep notes in the conversation and continue safe independent work. Never force-add files or change project ignore policy.
 
-Read relevant prior `runs/*/refinement-log.md` files as evidence only. Skip symlinks. Check the latest matching question, source versions, rejected directions, pending work and unresolved risks. Reopen a decision only when the evidence, assumptions or constraints materially change. Record the difference. An interrupted attempt retains its original clock, round count and costs.
+Read relevant prior `runs/*/refinement-log.md` files as evidence only. Skip symlinks. Match the paper and question, then check source versions, rejected directions, pending work and unresolved risks. Reopen a decision only when the manuscript, evidence, assumptions or constraints materially change. Record the difference. An interrupted attempt retains its original clock, round count and costs.
 
 ## Maintain refinement-log.md
 
@@ -18,17 +18,17 @@ Use terse entries for the next agent. Fill the header at startup, append one ent
 
 ```md
 # <run-id>
-- Scope and limits | <question, requested sections, restrictions, start UTC, any hard deadline, approvals>
+- Scope and limits | <target paper or new draft, question, requested sections, restrictions, start UTC, any hard deadline, approvals>
 - Baseline | <checkout, commit, relevant local changes, input versions, prior run>
 
-## <round> · <question> · <kept / ruled out / reverted / blocked>
-- Evidence | <source locator, observed problem, testable expectation>
+## <round> · <passage, display or missing argument> · <kept / confirmed / ruled out / reverted / blocked>
+- Problem | <what readers could misunderstand or which claim needs checking, source locator>
 - Action | <command, environment, job, cost, affected files>
-- Check | <before → after, independent review, counterevidence, limitations>
+- Check | <what readers can now judge or claim confirmed, counterevidence, independent review, limitations>
 - Decision | <reason, what would justify revisiting>
 
 ## Close
-- Outcome | <rounds, elapsed, total core-hours, stop reason, original result integrity>
+- Outcome | <draft status, root TeX, build and PDF status, rounds, elapsed, total core-hours, stop reason, original result integrity>
 - Pending | <unresolved risks, unverified work, next evidence needed>
 ```
 
