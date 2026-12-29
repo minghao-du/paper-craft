@@ -15,7 +15,7 @@ By default, check the paper's questions against relevant research records and sa
 
 Trace each material change through the argument, including the title, abstract, methods, results, displays, discussion and supplements wherever affected. Identify the claims to add, revise or retire and the displays to reuse, refresh or create. Leave experiments, remote systems and research records unchanged.
 
-If nothing warrants a revision, explain why and stop without edits. Otherwise proceed directly with the requested work.
+For a whole-paper review, include [argument coverage](references/verification.md#argument-coverage) in the read-only assessment. If no edits appear necessary for a full-paper delivery, go straight to Step 3. For a narrower update with no changes, explain why and stop.
 
 ## 2. Revise the affected passages together
 
@@ -33,6 +33,6 @@ If new evidence changes a conclusion, revise it wherever it appears within scope
 
 Check revised prose and captions against the examples. Rewrite any borrowed phrasing, close paraphrase or imitation of a distinctive argument structure. Independently verify and cite any substantive ideas drawn from prior work.
 
-Run the [revision checks](references/verification.md) and repair mechanical issues. When completing a paper, also run the [whole-paper checks](references/verification.md#whole-paper-checks) across the main text and supplements.
+Run the [revision checks](references/verification.md) and repair mechanical issues. For a complete first draft or final paper, also run the [whole-paper checks](references/verification.md#whole-paper-checks) across the main text and supplements.
 
 Link the root TeX, changed sources, assets and current PDF. Give the build command, summarize what changed and flag unresolved decisions, evidence gaps or failed checks and their impact. Keep changes local and uncommitted. Leave submission to the author.
