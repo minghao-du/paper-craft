@@ -15,7 +15,7 @@ Follow the project's [paths](../pc-config/templates/project-paths.md) and [execu
 
 Read the designated research entry and relevant chapters for questions, planned comparisons, conclusions and limitations. Independently inspect the corresponding analysis outputs, including results absent from the report. Use [pc-artifacts](../pc-artifacts/SKILL.md) to locate prior batches and check their provenance alongside direct sources. An absent report or incomplete index leaves discovery gaps to investigate.
 
-Match results to questions in both directions. Check conditions, analysis versions and batch identities before combining results. Trace affected figures, tables, captions and claims to their inputs. Distinguish superseded runs from valid differences across conditions. Keep partial findings separate from pending work.
+Match results to questions in both directions. Trace affected displays and claims to their inputs. Check conditions, versions, batch identities and [metric comparability](../pc-plot/SKILL.md#metric-comparability) before combining or reusing results. Distinguish superseded runs from valid differences across conditions. Keep partial findings separate from pending work.
 
 Proceed when every in-scope question and consequential output inspected has a counterpart or an explicit gap. Identify uninspected or inaccessible evidence and limit coverage claims accordingly.
 
@@ -29,11 +29,13 @@ For each proposed display, identify the reader's comparison, source, choice of m
 
 ## 3. Produce and verify
 
-Build displays independently from saved project results. Limit computation to lightweight preparation, such as filtering, reshaping and aggregating under established definitions. Report missing experiments, fits, simulations or new statistical analyses as evidence gaps. Label unexpected patterns exploratory and propose checks without running new research.
+Reuse verified summaries when definitions match. When the task and project compute policy permit, derive missing summaries from saved data under established definitions in the required environment. For example, recompute a diagnostic for a specified parameter set from archived draws. Preserve the originals and save the inputs' identities, definition and reproducible calculation with the new output.
+
+Treat new fits, simulations, experiments and new statistical analyses as evidence gaps outside display generation. Label unexpected patterns exploratory and propose checks without running new research.
 
 - Use [pc-plot](../pc-plot/SKILL.md) for quantitative figures and its export checks. Default to research drafts unless finished assets are requested. Use [pc-marimo](../pc-marimo/SKILL.md) only when interactive investigation is useful.
 - Generate and check scientific tables with the [table guide](references/tables.md).
-- Reuse the same transformations and builders across research and publication layouts. Keep reproducible source in the project and full outputs at durable artifact locations. Preserve earlier evidence when replacing a display in the current set.
+- Share transformations and builders across research and publication layouts. Keep reproducible source in the project and full outputs at durable artifact locations.
 
 Verify each retained display against current inputs and inspect changed exports at reading size. Check against the examples for copied artwork, traced marks, replicated distinctive layouts or closely paraphrased captions. Redesign or rewrite any such matches. Withhold stale or unverifiable displays from current evidence and identify what prevents verification.
 

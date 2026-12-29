@@ -24,7 +24,7 @@ Identify the question, what the paper can say now and its strongest limitation.
 
 By default, check the paper's questions against relevant research records and saved analyses, including results missing from the report. Accept sources directly from the author. For a named batch, question or passage, trace just its implications throughout the paper. Use the [evidence guide](references/evidence.md) to verify affected claims and look for counterevidence. Distinguish a replacement analysis from a finding under different conditions.
 
-Trace each material change through the argument, including the title, abstract, methods, results, displays, discussion and supplements wherever affected. Identify the claims to add, revise or retire and the displays to reuse, refresh or create. Leave experiments, remote systems and research records unchanged.
+Trace each material change through the title, abstract, methods, results, displays, discussion and supplements wherever affected. Decide which claims to add, revise or retire and [which panels belong in the main text](references/evidence.md#figures-and-tables). Keep this assessment read-only.
 
 For a whole-paper review, include [argument coverage](references/verification.md#argument-coverage) in the read-only assessment. If no edits appear necessary for a full-paper delivery, go straight to Step 3. For a narrower update with no changes, explain why and stop.
 
@@ -42,7 +42,7 @@ Before drafting or revising prose or captions, ask [pc-retrieval](../pc-retrieva
 
 Write for readers unfamiliar with the project. Rewrite affected passages in place, replacing superseded wording and cutting repetition. Include only what readers need to understand and judge the argument, including consequential null results, counterexamples and limitations. Leave unwritten sections absent. Keep progress notes, evidence inventories and proposed work in chat.
 
-Reuse verified figures and tables. For missing, outdated or unsuitable displays, call [pc-results](../pc-results/SKILL.md) for **generation only** using the [figure and table guidance](references/evidence.md#figures-and-tables). Pass along source limits, applicable figure preferences and relevant example locators. Integrate the text, citations, floats and captions across all affected sections in one pass.
+Reuse verified figures and tables that support the intended comparison. For missing, outdated or unsuitable displays, request **generation only** from [pc-results](../pc-results/SKILL.md#3-produce-and-verify), including authorized summaries of saved data. Pass the [display requirements](references/evidence.md#figures-and-tables), source limits, figure preferences and relevant example locators. Limit remote work to authorized result preparation under project policy. Leave experiments and research records unchanged. Integrate text, citations, floats and captions across affected sections together.
 
 If new evidence changes a conclusion, revise it wherever it appears within scope. Narrow or omit disputed claims, finish independent edits and report any affected passages outside scope. Explain what evidence would resolve important gaps.
 
@@ -52,4 +52,4 @@ When using examples, check revised prose and captions against them. Rewrite any 
 
 Run the [revision checks](references/verification.md) and repair mechanical issues within scope. For submission preparation, include the [submission review](references/verification.md#submission-review). For a complete first draft or final paper, also run the [whole-paper checks](references/verification.md#whole-paper-checks) across the main text and supplements. Report scientific issues outside the requested edit without changing them.
 
-Link the root TeX, changed sources, assets and current PDF. Give the build command, summarize what changed and flag unresolved decisions, evidence gaps or failed checks and their impact. Keep changes local and uncommitted. Leave submission to the author.
+Link the root TeX, changed sources, assets and verified current PDF. Give the build command, summarize what changed and flag unresolved decisions, evidence gaps or failed checks and their impact. Follow the [citation delivery rules](references/evidence.md#newly-cited-papers) for new or blocked citations. Keep changes local and uncommitted. Leave submission to the author.
